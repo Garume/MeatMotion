@@ -1,0 +1,46 @@
+{
+  "name": "TweenPerformance",
+  "rootNamespace": "TweenPerformance",
+  "references": [
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner",
+    "Unity.PerformanceTesting",
+    "Unity.Burst",
+    "MeatMotion",
+    "MeatMotion.UI",
+    "Unity.TextMeshPro",
+    "UnityEngine.UI",
+    "LitMotion",
+    "PrimeTween.Runtime",
+    "MyMotion.Runtime",
+    "MyMotion.Extensions.TextMeshPro",
+    "LitMotion.Extensions",
+    "Unity.Mathematics",
+    "Unity.Collections",
+    "MeatMotion.Integrations.UniTask",
+    "MeatMotion.Integrations.UniRx",
+    "MeatMotion.Integrations.R3",
+    "UniTask",
+    "UniRx",
+    "MyMotion.Extensions.UniTask",
+    "Unity.RenderPipelines.Core.Runtime",
+    "MyMotion.Extensions.Rendering",
+    "com.leantween",
+    "nl.jeffreylanters.tweens"
+  ],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": true,
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "nunit.framework.dll",
+    "R3.dll",
+    "DOTween.dll"
+  ],
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_INCLUDE_TESTS"
+  ],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

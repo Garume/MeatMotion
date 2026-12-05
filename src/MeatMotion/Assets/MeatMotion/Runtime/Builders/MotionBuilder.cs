@@ -1,0 +1,347 @@
+using System;
+using MeatMotion.Adapters;
+using Unity.Collections.LowLevel.Unsafe;
+using UnityEngine;
+
+namespace MeatMotion
+{
+#if UNITY_6000_7_OR_NEWER
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // A pool of cleared buffers.
+#endif
+    public struct MotionBuilder<TValue, TOptions, TAdapter> : IDisposable
+        where TValue : unmanaged
+        where TOptions : unmanaged, IMotionOptions
+        where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+    {
+        struct Settings
+        {
+            internal FloatMotionBuilder Clock;
+            internal TValue From, To;
+            internal TOptions Options;
+            internal IMotionScheduler Scheduler;
+        }
+
+        sealed class Buffer
+        {
+            internal Settings Settings;
+            internal Buffer Next;
+            internal Func<MotionWorld, MotionTimeKind, MotionHandle> Pending;
+            internal ulong Generation;
+        }
+
+        [ThreadStatic] static Buffer pool;
+        Buffer buffer;
+        readonly ulong generation;
+        Buffer Active => buffer != null && buffer.Generation == generation ? buffer :
+            throw new InvalidOperationException("Motion builder is uninitialized, disposed or already bound.");
+        ref FloatMotionBuilder Clock => ref Active.Settings.Clock;
+        internal TOptions Options => Active.Settings.Options;
+        internal void ImportEase(Ease ease, AnimationCurve curve) => Clock.ImportEase(ease, curve);
+        public MotionSettings<TValue, TOptions> ToMotionSettings()
+        {
+            ref var settings = ref Active.Settings;
+            return settings.Clock.Export(settings.From, settings.To, settings.Options, settings.Scheduler);
+        }
+        static readonly bool NativeFloat = typeof(TAdapter) == typeof(FloatMotionAdapter);
+#if !UNITY_EDITOR
+        // A scheduler keeps the world of this motion type until that world is disposed.
+        static WorldScheduler resolvedScheduler;
+        static MotionWorld resolvedWorld;
+#endif
+
+        // A pooled buffer has a zeroed clock and no scheduler.
+        internal MotionBuilder(in TValue start, in TValue end, float duration)
+        {
+            MotionWorld.CheckTime(duration, nameof(duration));
+            var taken = pool ?? new Buffer();
+            pool = taken.Next;
+            taken.Next = null;
+            buffer = taken;
+            generation = taken.Generation;
+            ref var settings = ref taken.Settings;
+            settings.From = start;
+            settings.To = end;
+            settings.Options = default;
+            settings.Clock.Start(duration);
+        }
+
+        internal MotionBuilder(in TValue start, in TValue end, in FloatMotionBuilder clock, IMotionScheduler scheduler)
+        {
+            var taken = pool ?? new Buffer();
+            pool = taken.Next;
+            taken.Next = null;
+            buffer = taken;
+            generation = taken.Generation;
+            ref var settings = ref taken.Settings;
+            settings.From = start;
+            settings.To = end;
+            settings.Options = default;
+            settings.Clock = clock;
+            settings.Scheduler = scheduler;
+        }
+
+        // All struct copies share one configuration and are invalidated together.
+        public void Dispose()
+        {
+            if (buffer != null && buffer.Generation == generation)
+            {
+                buffer.Generation++;
+                Recycle(buffer);
+            }
+            buffer = null;
+        }
+
+        static void Recycle(Buffer buffer)
+        {
+            buffer.Settings.Clock = default;
+            buffer.Settings.Scheduler = null;
+            buffer.Pending = null;
+            buffer.Next = pool;
+            pool = buffer;
+        }
+
+        Settings Take()
+        {
+            var settings = Active.Settings;
+            Dispose();
+            return settings;
+        }
+
+        FloatMotionBuilder TakeFloatClock(MotionWorld world, MotionTimeKind kind)
+        {
+            var settings = Take();
+            settings.Clock.TimeKind = kind;
+            return settings.Clock.WithRange(UnsafeUtility.As<TValue, float>(ref settings.From),
+                UnsafeUtility.As<TValue, float>(ref settings.To)).ResolveScheduler(world, settings.Scheduler);
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(MotionWorld world)
+        {
+            Active.Settings.Scheduler = world;
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(IMotionScheduler scheduler)
+        {
+            Active.Settings.Scheduler = scheduler;
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Easing easing)
+        {
+            Clock.WithEase(easing);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Ease ease)
+        {
+            Clock.WithEase(ease);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithEase(AnimationCurve animationCurve)
+        {
+            Clock.WithEase(animationCurve);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithLoops(int loops, LoopType loopType = LoopType.Restart)
+        {
+            Clock.WithLoops(loops, loopType);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithDelay(float delay, DelayType delayType = DelayType.FirstLoop, bool skipValuesDuringDelay = true)
+        {
+            Clock.WithDelay(delay, delayType, skipValuesDuringDelay);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithImmediateBind(bool immediateBind = true)
+        {
+            Clock.WithImmediateBind(immediateBind);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithOnCancel(Action callback)
+        {
+            Clock.WithOnCancel(callback);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithDebugName(string debugName)
+        {
+            Clock.WithDebugName(debugName);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithOnComplete(Action callback)
+        {
+            Clock.WithOnComplete(callback);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithOnLoopComplete(Action<int> callback)
+        {
+            Clock.WithOnLoopComplete(callback);
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithOptions(TOptions options)
+        {
+            Active.Settings.Options = options;
+            return this;
+        }
+
+        public MotionBuilder<TValue, TOptions, TAdapter> WithCancelOnError(bool cancelOnError = true)
+        {
+            Clock.WithCancelOnError(cancelOnError);
+            return this;
+        }
+
+        public MotionHandle Bind(Action<TValue> action)
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            if (NativeFloat && TryResolve(out var world, out var kind))
+                return TakeFloatClock(world, kind).Bind((Action<float>)(object)action);
+            return Schedule(new Sink0<TValue> { Setter = action }, true);
+        }
+
+        public MotionHandle Bind<T1>(T1 state, Action<TValue, T1> action)
+            where T1 : class
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            if (NativeFloat && TryResolve(out var world, out var kind))
+                return TakeFloatClock(world, kind).Bind(state, (Action<float, T1>)(object)action);
+            return Schedule(new Sink1<TValue, T1> { State1 = state, Setter = action }, true);
+        }
+
+        internal MotionHandle BindValueState<TState>(TState state, Action<TValue, TState> action) where TState : struct
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            return Schedule(new Sink1<TValue, TState> { State1 = state, Setter = action }, true);
+        }
+
+        public MotionHandle Bind<T1, T2>(T1 state0, T2 state1, Action<TValue, T1, T2> action)
+            where T1 : class
+            where T2 : class
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            return Schedule(new Sink2<TValue, T1, T2> { State1 = state0, State2 = state1, Setter = action }, true);
+        }
+
+        public MotionHandle Bind<T1, T2, T3>(T1 state0, T2 state1, T3 state2, Action<TValue, T1, T2, T3> action)
+            where T1 : class
+            where T2 : class
+            where T3 : class
+        {
+            if (action == null) throw new ArgumentNullException(nameof(action));
+            return Schedule(new Sink3<TValue, T1, T2, T3> { State1 = state0, State2 = state1, State3 = state2, Setter = action }, true);
+        }
+
+        public MotionHandle RunWithoutBinding()
+        {
+            if (NativeFloat && TryResolve(out var world, out var kind))
+                return TakeFloatClock(world, kind).RunWithoutBinding();
+            return Schedule(new EmptySink<TValue>(), false);
+        }
+
+        bool TryResolve(out MotionWorld world, out MotionTimeKind kind)
+        {
+            var scheduler = Active.Settings.Scheduler;
+#if UNITY_EDITOR
+            if (scheduler == null && !Application.isPlaying) scheduler = MotionScheduler.Update;
+#endif
+            scheduler ??= MotionScheduler.DefaultScheduler;
+            kind = MotionTimeKind.Time;
+            if (scheduler is WorldScheduler clock)
+            {
+                kind = clock.Kind;
+#if UNITY_EDITOR
+                // Edit Mode and Play Mode resolve to different worlds.
+                world = clock.Resolve(typeof(MotionBuilder<TValue, TOptions, TAdapter>));
+#else
+                world = resolvedWorld;
+                if (!ReferenceEquals(clock, resolvedScheduler) || world.IsDisposed)
+                {
+                    world = clock.Resolve(typeof(MotionBuilder<TValue, TOptions, TAdapter>));
+                    resolvedScheduler = world == null ? null : clock;
+                    resolvedWorld = world;
+                }
+#endif
+            }
+            else world = scheduler as MotionWorld;
+            return world != null;
+        }
+
+        internal MotionHandle SchedulePending(MotionWorld world, MotionTimeKind kind)
+        {
+            var active = Active;
+            return active.Pending != null ? active.Pending(world, kind) :
+                ScheduleIn(ref active.Settings, world, kind, new EmptySink<TValue>(), false);
+        }
+
+        MotionHandle Schedule<TSink>(TSink sink, bool bound) where TSink : struct, IValueSink<TValue>
+        {
+            if (TryResolve(out var world, out var kind)) return ScheduleIn(world, kind, sink, bound);
+            return ScheduleCustom(sink, bound);
+        }
+
+        MotionHandle ScheduleCustom<TSink>(TSink sink, bool bound) where TSink : struct, IValueSink<TValue>
+        {
+            var scheduler = Active.Settings.Scheduler ?? MotionScheduler.DefaultScheduler ??
+                throw new InvalidOperationException("No default motion scheduler.");
+            var copy = this;
+            Active.Pending = (world, kind) => copy.ScheduleIn(world, kind, sink, bound);
+            try { return scheduler.Schedule(ref this); }
+            finally { copy.Dispose(); }
+        }
+
+        MotionHandle ScheduleIn<TSink>(MotionWorld world, MotionTimeKind kind, TSink sink, bool bound) where TSink : struct, IValueSink<TValue>
+        {
+            // The settings leave the builder before any callback runs and are read in place.
+            var taken = Active;
+            taken.Generation++;
+            buffer = null;
+            var handle = ScheduleIn(ref taken.Settings, world, kind, sink, bound);
+            Recycle(taken);
+            return handle;
+        }
+
+        static MotionHandle ScheduleIn<TSink>(ref Settings settings, MotionWorld world, MotionTimeKind kind, TSink sink, bool bound)
+            where TSink : struct, IValueSink<TValue>
+        {
+            ref var clock = ref settings.Clock;
+            clock.TimeKind = kind;
+            if (world.IsDisposed) throw new ObjectDisposedException(nameof(MotionWorld));
+            var snapshot = clock.SnapshotCurve();
+            if (clock.Immediate && bound)
+            {
+                // Adapters may change the endpoints they are given.
+                TValue start = settings.From, end = settings.To;
+                TOptions parameters = settings.Options;
+                var context = new MotionEvaluationContext { Progress = snapshot == null ? 0f : snapshot.ImmediateProgress };
+                sink.Write(default(TAdapter).Evaluate(ref start, ref end, ref parameters, in context));
+                settings.From = start;
+                settings.To = end;
+                settings.Options = parameters;
+            }
+            var node = clock.CreateNode(world, snapshot);
+            var track = node.CachedTrack as ValueTrack<TValue, TOptions, TAdapter, TSink>;
+            if (track == null)
+                node.CachedTrack = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
+            track.Node = node;
+            track.From = settings.From;
+            track.To = settings.To;
+            track.Options = settings.Options;
+            track.Sink = sink;
+            ref var data = ref node.Data;
+            data.State = track;
+            data.Setter = ValueTrack<TValue, TOptions, TAdapter, TSink>.Write;
+            // Stateful custom adapters must also evaluate during skipped delay intervals.
+            if (!data.Timed || ValueTrack<TValue, TOptions, TAdapter, TSink>.Pure)
+                data.Advance = ValueTrack<TValue, TOptions, TAdapter, TSink>.Paged ? MotionAdvance.Page : MotionAdvance.Float;
+            return MotionDebugger.Scheduled(node, settings.Scheduler);
+        }
+    }
+}

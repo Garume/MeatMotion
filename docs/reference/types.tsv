@@ -1,0 +1,80 @@
+id	ja	en
+MMotion	開始値・終了値・秒数からTweenを作ります。floatの端点にはFloatMotionBuilderを返します。	Create a tween from endpoints and a duration in seconds. Float endpoints select FloatMotionBuilder.
+LSequence	LitMotionの呼び出し方でシーケンスを組みます。子Tweenを追加してRunを呼ぶと親ハンドルを取得できます。	Start a LitMotion-style sequence. Add child tweens and call Run to obtain the parent handle.
+MSequence	独自APIのシーケンスを作ります。実行前にビルダーをDisposeすると、追加済みの子Tweenもキャンセルされます。	Create a native sequence. Disposing an unplayed builder cancels the children it already owns.
+MotionBuilder`3	値型、オプション、アダプターを持つビルダーです。イーズ、ループ、通知、更新タイミングを設定し、Bindで登録します。	Configure easing, loops, callbacks and scheduling for a value, options type and adapter. Bind schedules the configured motion.
+FloatMotionBuilder	MMotion.Createで作るfloat専用ビルダーです。状態を引数で受け取るBindを使うと、書き込み先をラムダにキャプチャせずに渡せます。	Configure a float tween created by MMotion.Create. A stateful Bind passes the target to the setter without a captured lambda.
+MotionBuilderExtensions	値型の状態を渡すBind、整数の丸め、文字列のスクランブル、Punch・Shakeの振動設定を追加します。	Add struct-state bindings and configure integer rounding, string scrambling, and punch or shake oscillation.
+MotionHandle	登録済みTweenの時刻、速度、寿命を操作します。シーケンスに追加した子をシークするときは親のハンドルを使います。	Control a scheduled tween's time, playback speed and lifetime. Seek a sequence through its parent handle once it owns the child.
+MotionHandleExtensions	ハンドルをGameObjectの寿命、コルーチンや非同期処理に結び付けます。直接awaitする場合とToValueTaskではキャンセル時の結果が異なります。	Link a handle to an object's lifetime, yield it in a coroutine or wait asynchronously. Direct await and ToValueTask have different cancellation semantics.
+MotionSequenceBuilder	Append、Join、Insertで子Tweenを同じ時間軸に置きます。Run後のシークや停止は親のハンドルで行います。	Place child tweens on one timeline with Append, Join and Insert. After Run, use the parent handle to seek or stop the sequence.
+MotionWorld	独立したTweenの集合と更新時計を持ちます。WithSchedulerでビルダーを登録し、メインスレッドでTickに経過秒数を渡します。	Own a set of tweens and its update clock. Schedule builders into the world and advance it on the main thread with Tick.
+MotionScheduler	UnityのPlayerLoopフェーズと時計を選びます。ポーズ中も進める場合はIgnoreTimeScaleの付いたスケジューラを指定できます。	Choose a PlayerLoop phase and a clock. Use an IgnoreTimeScale scheduler for a tween that should continue while the game is paused.
+IMotionScheduler	ビルダーを登録し、対応するMotionHandleを返す契約です。MotionWorldも実装しています。	Accept a builder by reference and return its scheduled handle. MotionWorld implements this contract.
+MotionTimeKind	Jobで使用する経過時間をスケール時間・非スケール時間・実時間から選びます。	Select the scaled, unscaled or real-time delta supplied to a motion update job.
+ManualMotionDispatcher	値型・オプション・アダプターの組み合わせごとにworldを持ちます。Updateで各worldを手動時計の時刻まで進めます。	Drive tweens manually, with storage organized by motion type. Pass its Scheduler to the builder and advance it in seconds with Update.
+MotionDispatcher	自動更新のストレージ予約・クリアと、処理されなかった例外の通知先を管理します。	Reserve or clear automatic motion storage and select the handler for unhandled exceptions.
+MotionUpdateDriver	自動更新をUnityのPlayerLoopに取り付ける実行時コンポーネントです。通常のTweenはWithSchedulerで更新フェーズを選べます。	Runtime component that installs automatic updates into Unity's PlayerLoop. Select a phase through the builder's scheduler.
+MotionLoopRunners	PlayerLoopに挿入されたMeatMotionのフェーズを識別するマーカー型をまとめています。	Groups the marker types that identify MeatMotion entries in the Unity PlayerLoop.
+MotionSettings`2	開始値・終了値、時間、イーズ、ループ、書き込み設定をレコードとして保存し、複数のTween作成に使えます。	Store endpoints, timing, easing, loops and binding options in a record for reuse across multiple tweens.
+SerializableMotionSettings`2	Inspectorに表示できるTween設定です。組み込みスケジューラをUnityのシリアライズ形式に変換します。	Tween settings for the Unity Inspector. Converts built-in schedulers to and from Unity's serialized representation.
+CompositeMotionHandle	複数のハンドルをまとめて保持し、登録したTweenのキャンセルや完了をまとめて要求します。	Collect motion handles and request cancellation or completion for the group.
+MotionAwaiter	await handleで使用するawaiterです。完了・キャンセルのどちらでも待機が終わります。	The awaiter used by await handle. Waiting ends on either completion or cancellation.
+LinkBehavior	バインド先のGameObjectが破棄または無効化されたときにTweenに対して行う操作を選びます。	Choose how the tween responds when its linked GameObject is destroyed or disabled.
+CancelBehavior	待機に渡したCancellationTokenがキャンセルされたとき、Tweenを続行、キャンセル、完了のどれにするか指定します。	Choose whether a canceled wait token leaves the tween running, cancels it or completes it.
+DisposeBehavior	ToDisposableで取得したオブジェクトをDisposeしたときにTweenをキャンセルするか完了するかを選びます。	Select what happens to a tween when the object returned by ToDisposable is disposed.
+LoopType	繰り返し時の進捗とイーズの向きを指定します。ループ数はビルダーのWithLoopsで指定します。	Select how progress and easing behave on repeated passes. Set the repeat count with WithLoops.
+DelayType	遅延を最初のループだけに入れるか、各ループの前に入れるかを選びます。	Apply the configured delay before the first loop or before every loop.
+IMotionAdapter`2	独自のunmanaged値型用の補間を定義します。Evaluateには始点・終点、オプション、イーズ適用後の進捗と時刻が渡されます。	Define interpolation for an unmanaged value type. Evaluate receives endpoints, options, eased progress and motion time.
+IMotionOptions	アダプターのオプション型に付けるマーカーです。オプションを持たない型にはNoOptionsを指定できます。	Marker for a motion adapter's options. Use NoOptions when the adapter needs no configuration.
+MotionEvaluationContext	アダプターが値を計算するときに参照する、イーズ適用後の進捗とTweenの経過時間です。	Provides eased progress and elapsed motion time to the adapter that computes the next value.
+NoOptions	アダプター固有の設定を持たないTweenに渡す空の値型です。	Empty options type for an adapter that requires no per-tween settings.
+IntegerOptions	int・longの補間結果を整数へ戻すときの丸め規則を指定します。	Specify how an interpolated int or long value is rounded back to an integer.
+RoundingMode	整数Tweenで端数を処理する方向を選びます。既定のToEvenは中間値を偶数側に丸めます。	Select the rounding direction for integer tweens. The default ToEven rounds midpoint ties to an even integer.
+Ease	MMotionのビルダーに渡すイーズの種類です。組み込み曲線のほかにAnimationCurveを渡せます。	Select a built-in easing curve on an MMotion builder, or supply an AnimationCurve for custom easing.
+Easing	MMotionやLocalPositionTweensで使うイーズの列挙型です。各曲線は同名のEaseUtility関数でも評価できます。	Select an easing curve for the native API. EaseUtility also exposes named curve functions.
+EaseUtility	時刻を正規化した入力tからイーズ適用後の進捗を計算します。値の書き込みやTweenの登録は行いません。	Evaluate an easing function at normalized time t. Use the returned progress in calculations without scheduling a tween.
+MMotion.Punch	初期値に振動を加えて戻すTweenを作ります。float、Vector2、Vector3の強さを指定できます。	Create a punch around a starting value, with a float, Vector2 or Vector3 strength.
+MMotion.Shake	初期値の周りを揺らすTweenを作ります。周波数・減衰・乱数シード・ノイズの種類を設定できます。	Create a shake around a starting value. Configure frequency, damping, random seed and noise mode.
+PunchOptions	Punchの周波数と減衰を設定します。DefaultはFrequencyが10、DampingRatioが1です。	Configure punch frequency and damping. Default sets Frequency to 10 and DampingRatio to 1.
+ShakeOptions	Shakeの周波数・減衰・乱数シード・モードを設定します。DefaultのモードはPerlinNoiseです。	Configure shake frequency, damping, random seed and mode. Default uses PerlinNoise.
+ShakeMode	Shakeに使用する揺れの生成方式をRandomまたはPerlinNoiseから選びます。	Select random or Perlin noise for a shake tween.
+MMotion.String	Unity.CollectionsのFixedStringの容量ごとに文字列Tweenを作成します。リッチテキストやスクランブル文字はビルダーで設定します。	Create text tweens for the five Unity.Collections FixedString capacities. Configure rich text and scrambling on the builder.
+StringOptions	FixedStringを補間するときのスクランブル文字、乱数シード、リッチテキストの処理を指定します。	Configure scrambling, random seed and rich-text handling for FixedString interpolation.
+ScrambleMode	まだ確定していない文字を埋めるための文字集合を選びます。Customでは独自の文字列を指定できます。	Choose the character set used to fill unrevealed text. Custom uses caller-supplied characters.
+LocalPositionTweens	多数のTransformの座標をまとめて更新する専用バッチです。Addはローカル座標、AddWorldPositionはワールド座標を使います。	A dedicated position batch for many Transforms. Add uses local coordinates and AddWorldPosition uses world coordinates.
+ManagedMotionData	状態付きsetterとループ・完了・キャンセル通知を保持します。UpdateUnsafeを呼ぶ側はデリゲートと状態の型を一致させる必要があります。	Stores a stateful setter and lifecycle callbacks. Callers of UpdateUnsafe must supply a delegate matching the stored state types.
+MotionUpdateJob`3	NativeArray内のTweenを並列評価し、値と回収対象のインデックスを別々に出力します。完了リストの容量は呼び出し側で確保します。	Evaluate motions in a NativeArray in parallel. Provide output storage and reserve the completed-index list before scheduling.
+MotionUpdateJob`3.Motion	Jobが読み書きする1件分の始点・終点、タイムライン、時計、実行状態を保持します。	Stores one job entry's endpoints, timeline, clock and lifecycle state.
+MotionUpdateJob`3.Status	Job内の各Tweenの実行状態です。回収された要素はDisposedになり、以降の評価をスキップします。	Lifecycle state of a job entry. Reclaimed entries become Disposed and are skipped on later evaluations.
+MotionDebugger	実行中のTweenの追跡と作成時スタックの記録を切り替えます。Itemsから追跡データを参照できます。	Toggle motion tracking and creation stack capture. Read tracking entries through Items.
+MotionDebugger.TrackingState	追跡対象のハンドル、アダプター型、スケジューラ、作成スタック、通知の状態を保持します。	Stores the tracked handle, adapter type, scheduler, creation stack and callback state.
+Collections.FastListCore`1	配列と使用中の件数を分けて管理するリストです。AsSpanは使用中の範囲、AsArrayは確保済み配列を返します。	Array-backed list with a separate element count. AsSpan covers the live range and AsArray exposes the backing array.
+Collections.ILinkedPoolNode`1	LinkedPoolが次のノードを書き換えられるように、参照渡しのNextNodeを公開する契約です。	Expose a writable link by reference so LinkedPool can update the next node.
+Collections.LinkedPool`1	ノード自身に次の要素へのリンクを持たせるプールです。競合中はTryPush・TryPopがfalseを返します。	Store pooled objects using links in the objects themselves. TryPush and TryPop return false on contention.
+Collections.NativeAnimationCurve	UnityのAnimationCurveからキーとWrapModeをコピーし、ネイティブ領域で評価します。利用後はDisposeします。	Copy the keys and wrap modes of a Unity AnimationCurve into native storage for evaluation. Dispose after use.
+Collections.UnsafeAnimationCurve	UnsafeListを使ってカーブを保持・評価します。割り当てに使うAllocatorを指定し、利用後にDisposeします。	Store curve data in an UnsafeList for evaluation. Choose the allocator and dispose the curve after use.
+Editor.EditorMotionScheduler	Unity Editorの更新イベントでTweenを進めるスケジューラです。Editorアセンブリから参照します。	Advance tweens from Unity Editor updates. Reference it from an editor assembly.
+Editor.MotionDebuggerWindow	追跡中のTweenを表示するEditorウィンドウです。WindowメニューまたはOpenWindowで開けます。	Editor window for inspecting tracked tweens. Open it from the Window menu or call OpenWindow.
+Editor.SerializableMotionSettingsDrawer	InspectorでSerializableMotionSettingsの値とスケジューラを編集するPropertyDrawerです。	Property drawer for editing serialized tween settings and scheduler selection in the Inspector.
+Editor.StringOptionsDrawer	文字列補間オプションをInspectorに表示するPropertyDrawerです。	Property drawer for editing string interpolation options in the Inspector.
+R3MotionExtensions	ビルダーからR3のObservableを作成し、値をReactivePropertyにバインドしたり寿命をDisposableに結び付けたりできます。	Expose tween values from a builder as an R3 Observable, bind values to a ReactiveProperty or register disposal.
+UniRxMotionExtensions	ビルダーからUniRxのObservableを作成し、Tweenの値をReactivePropertyにバインドします。	Observe a builder’s tween values through UniRx or write tween values into a ReactiveProperty.
+UniTaskMotionExtensions	UniTaskでの待機とAsyncReactivePropertyへの書き込みを追加します。トークンのキャンセル時に行う操作を選べます。	Wait through UniTask or update an AsyncReactiveProperty. Choose the action taken when the wait token is canceled.
+Extensions.TMPCharacterMotionUpdateAction`1	文字番号と、参照渡しのTMPMotionCharacterを受け取るコールバックです。文字ごとの変形や色を更新できます。	Callback that receives the glyph index and a TMPMotionCharacter by reference to update its transform or color.
+Extensions.TMPMotionCharacter	TextMeshProの1文字に適用する位置・回転・スケール・色を保持します。	Stores position, rotation, scale and color for one TextMeshPro glyph.
+Extensions.TransformMotionExtensions	Transformのワールド・ローカル座標、回転、スケールにバインドします。軸を指定した呼び出しは他の軸の現在値を保ちます。	Bind world or local position, rotation and scale on a Transform. Axis-specific setters preserve the current values on the other axes.
+Extensions.RectTransformMotionExtensions	RectTransformのアンカー、ピボット、サイズ、アンカー基準の座標にバインドします。	Bind a RectTransform's anchors, pivot, size delta or anchored position.
+Extensions.UGUIMotionExtensions	uGUIのGraphic、Text、Image、CanvasGroupを更新します。色のチャンネル、表示する文字列、塗りつぶし量などを選べます。	Update uGUI graphics, text, images and canvas groups. Bind a color channel, text value, fill amount or alpha.
+Extensions.UIToolkitMotionExtensions	VisualElementの位置・サイズ・色・変形、テキストや進捗バーへTweenの値を書き込みます。	Bind tween values to UI Toolkit styles, transforms, text and progress bars.
+Extensions.TextMeshProMotionExtensions	TMP_Textの表示文字数、文字間隔、テキストなどを更新します。文字番号を渡す拡張では1文字ずつ移動・回転・着色できます。	Animate TMP_Text content, visibility and spacing. Glyph bindings take a character index for per-character motion and color.
+Extensions.RigidbodyMotionExtensions	Rigidbodyの位置・回転を更新します。物理移動を使うかプロパティに直接代入するかを引数で指定できます。	Bind Rigidbody position or rotation using physics movement or direct property assignment.
+Extensions.Rigidbody2DMotionExtensions	Rigidbody2Dの位置・回転を更新します。軸を指定して2Dの位置を更新することもできます。	Bind Rigidbody2D position or rotation, including individual position axes.
+Extensions.AudioMotionExtensions	AudioSourceの音量・ピッチ、AudioMixerの公開パラメーターにfloatをバインドします。	Bind a float to AudioSource volume or pitch or to an exposed AudioMixer parameter.
+Extensions.CameraMotionExtensions	カメラの画角・クリップ面・背景色・ビューポートなどをTweenで変更します。	Animate camera settings such as field of view, clipping planes, background color and viewport.
+Extensions.MaterialMotionExtensions	Materialのfloat・int・Colorプロパティを、プロパティ名またはIDで更新します。	Write float, int or Color values into a Material using a property name or ID.
+Extensions.SpriteRendererMotionExtensions	SpriteRendererの色全体、またはRGBAのうち1チャンネルを更新します。	Animate a SpriteRenderer's full color or one RGBA channel.
+Extensions.VisualEffectMotionExtensions	Visual Effect Graphの公開プロパティに数値やベクトルをバインドします。プロパティ名とIDの両方を指定できます。	Bind numbers or vectors to exposed Visual Effect Graph properties by name or ID.
+Extensions.VolumeMotionExtensions	レンダーパイプラインのVolumeのweightにfloat値を書き込みます。	Write a float tween's value to a render pipeline Volume's weight.
+Extensions.ProgressMotionExtensions	Tweenの出力をIProgressに渡し、更新ごとに進捗を通知します。	Report each bound tween value through IProgress.
+Extensions.LoggerMotionExtensions	値の変化をUnityのILoggerに渡します。書式を指定するオーバーロードもあります。	Send tween values to Unity's ILogger, optionally with a format string.

@@ -1,0 +1,83 @@
+<section class="hero">
+<div class="hero-text">
+<h1>Unityのtweenを、タイムラインのようにシーク</h1>
+<p class="lede">MeatMotionは、LitMotion互換のAPIでtweenとシーケンスを組むライブラリです。ハンドルの <code>Time</code> を設定すると、すべての子がその時刻の状態へ前後どちらにも移ります。</p>
+<div class="actions"><a class="button primary" href="{{start}}">はじめる</a><button type="button" class="button copy" data-copy="{{git}}" data-done-label="コピーしました">Git URLをコピー</button></div>
+<p class="meta">Unity 6.3+ · v{{version}} · MIT</p>
+</div>
+{{demo}}
+</section>
+
+<section class="block two">
+<div>
+<h2>上のタイムラインは1つのチェーンで組めます</h2>
+<p>子はどれも普通のtweenです。Appendは前の子の後、Joinは同時、Insertは指定した時刻に置きます。Insertは次のAppendの位置を動かしません。</p>
+<table class="intervals">
+<thead><tr><th>呼び出し</th><th>時刻</th><th>変化</th></tr></thead>
+<tbody>
+<tr><td>Append</td><td>0.00–1.00 s</td><td>ローカルX 0 → 5</td></tr>
+<tr><td>Join</td><td>0.00–0.60 s</td><td>アルファ 0.2 → 1</td></tr>
+<tr><td>Insert</td><td>0.75–1.50 s</td><td>スケール 1 → 0.4</td></tr>
+<tr><td>AppendInterval</td><td>1.00–1.50 s</td><td>待機</td></tr>
+<tr><td>Append</td><td>1.50–2.50 s</td><td>ローカルX 5 → 0</td></tr>
+</tbody>
+</table>
+<p class="more"><a href="{{sequence}}">シーケンスを組む</a></p>
+</div>
+<pre><code class="language-csharp">{{code_sequence}}</code></pre>
+</section>
+
+<section class="block">
+<h2>64,000個のfloatを1フレーム1.86 msで更新</h2>
+<p class="intro">64,000個のfloatを動かしたときのフレーム時間で、3回起動した中央値です。比較した更新31項目すべてで、MeatMotionの中央値が最短でした。</p>
+<div class="bench">
+<figure class="chart" aria-label="フレーム時間（ミリ秒、短いほど高速）">
+<div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.855</b></div>
+<div class="row"><span>MyMotion</span><i style="--v:21.10%"></i><b>2.099</b></div>
+<div class="row"><span>LitMotion</span><i style="--v:21.87%"></i><b>2.175</b></div>
+<div class="row"><span>Unity Tweens</span><i style="--v:68.49%"></i><b>6.813</b></div>
+<div class="row"><span>DOTween</span><i style="--v:69.80%"></i><b>6.943</b></div>
+<div class="row"><span>LeanTween</span><i style="--v:74.60%"></i><b>7.421</b></div>
+<div class="row"><span>PrimeTween</span><i style="--v:100%"></i><b>9.947</b></div>
+<figcaption>1フレームあたりのミリ秒、短いほど高速</figcaption>
+</figure>
+<table class="side">
+<caption>tweenの生成時間（ms）</caption>
+<thead><tr><th></th><th>float 64,000個</th><th>座標 50,000個</th></tr></thead>
+<tbody>
+<tr class="own"><td>MeatMotion</td><td>6.000</td><td>4.617</td></tr>
+<tr><td>LitMotion</td><td>12.905</td><td>13.821</td></tr>
+<tr><td>MyMotion</td><td>13.869</td><td>17.386</td></tr>
+<tr><td>PrimeTween</td><td>25.463</td><td>14.478</td></tr>
+<tr><td>DOTween</td><td>33.276</td><td>15.857</td></tr>
+<tr><td>LeanTween</td><td>23.311</td><td>13.142</td></tr>
+<tr><td>Unity Tweens</td><td>45.523</td><td>31.131</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">Unity 6000.6.5f1、Windows x64 Mono Player、Ryzen AI 9 HX 370で計測。<a href="{{benchmark}}">全項目と計測条件</a></p>
+</section>
+
+<section class="block two">
+<div>
+<h2>LitMotionから移行する</h2>
+<p><code>LMotion</code> を <code>MMotion</code> に、名前空間を置き換えます。<code>BindToPosition</code> などの拡張メソッドは同じ名前のまま使えます。MeatMotionに移植したLitMotion 2.0.2のテスト149件が通ります。</p>
+<p class="more"><a href="{{migration}}">移行ガイド</a></p>
+</div>
+<pre><code class="language-diff">{{code_migration}}</code></pre>
+</section>
+
+<section class="block">
+<h2>他ライブラリとの連携</h2>
+<ul class="links">
+<li><a href="{{await}}">完了待ちとキャンセル</a><span>asyncメソッド、コルーチン、UniTaskで完了やキャンセルを待てます</span></li>
+<li><a href="{{api}}r3motionextensions/">R3で購読する</a><span>R3やUniRxを導入すると、tweenをObservableとして扱えます</span></li>
+<li><a href="{{clocks}}">更新タイミングと手動時計</a><span>PlayerLoopのフェーズを選ぶほか、リプレイやテスト用にワールドを手動で進められます</span></li>
+</ul>
+</section>
+
+<section class="block install">
+<h2>インストール</h2>
+<p>Package Managerで <b>+</b> → <b>Install package from git URL</b> を選び、次のURLを貼り付けます。</p>
+<div class="url"><code>{{git}}</code><button type="button" class="button copy" data-copy="{{git}}" data-done-label="コピーしました">コピー</button></div>
+</section>

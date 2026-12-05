@@ -1,0 +1,5 @@
+{
+  "name": "MeatMotion.Editor",
+  "references": ["MeatMotion", "Unity.Collections"],
+  "includePlatforms": ["Editor"]
+}

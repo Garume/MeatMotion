@@ -1,0 +1,14 @@
+<figure class="editor" aria-label="{{label}}">
+<div class="editor-head"><span>MSequence</span><span class="muted">2.50 s</span></div>
+<div class="stage"><div class="rail"><img id="actor" src="{{prefix}}assets/mark.webp" alt="" width="72" height="48" style="left:0%;opacity:.2"></div><div class="axis"><span>x 0</span><span>x 5</span></div></div>
+<div class="sheet" id="lanes">
+<div class="ruler"><span style="left:0%">0</span><span style="left:20%">0.5</span><span style="left:40%">1.0</span><span style="left:60%">1.5</span><span style="left:80%">2.0</span><span style="left:100%">2.5</span></div>
+<div class="track"><span class="name">Local X</span><div class="lane"><i class="clip x" style="left:0%;width:40%">Append</i><i class="clip wait" style="left:40%;width:20%">Interval</i><i class="clip x" style="left:60%;width:40%">Append</i></div><output id="vx">0.00</output></div>
+<div class="track"><span class="name">Alpha</span><div class="lane"><i class="clip a" style="left:0%;width:24%">Join</i></div><output id="va">0.20</output></div>
+<div class="track"><span class="name">Scale</span><div class="lane"><i class="clip s" style="left:30%;width:30%">Insert</i></div><output id="vs">1.00</output></div>
+<div class="playhead" aria-hidden="true"><b id="tag">0.00 s</b></div>
+</div>
+<div class="console" hidden><button type="button" id="play">{{play}}</button><label for="seek">{{time}}</label><input type="range" min="0" max="100" value="0" id="seek"><output id="readout" for="seek">0.00 s</output></div>
+<noscript><figcaption>{{fallback}}</figcaption></noscript>
+<script id="samples" type="application/json">{{samples}}</script>
+</figure>

@@ -1,0 +1,27 @@
+# MeatMotion questions and answers
+
+Find the measured performance difference, the minimum Unity version, and the calls that control how a tween starts and stops.
+
+## When is MeatMotion faster than LitMotion?
+
+With 64,000 distinct float properties animating, median frame time was **1.855 ms** with MeatMotion and **2.175 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 6.000 and 12.905 ms respectively. Frame-time P95 was 3.785 ms and 4.812 ms respectively. [Seven-library comparison](benchmark.md)
+
+## Does it run on Unity 6.3?
+
+The UPM package requires Unity 6000.3 or later. In a new Unity 6000.3.29f1 project, a Play Mode test confirmed that the quickstart Cube reached local X = 5. The library comparison ran on 6000.6.5f1 to meet MyMotion's requirement. [Install and run the sample](start.md)
+
+## Can I keep existing LitMotion calls?
+
+Change `LMotion` to `MMotion` and update namespaces and assembly references. A setter that seeks another motion scheduled later in the same frame can produce a different time. Keep parent sequences and their children in the same library. [Migration and coverage](migration.md)
+
+## Why does a target jump before its sequence starts?
+
+Binding normally writes the start value immediately. When a later child writes the same property, use WithImmediateBind(false) on that builder before you bind it. [Sequence example](sequence.md) · [WithImmediateBind](api:MotionBuilder`3#WithImmediateBind)
+
+## Can a UI tween keep playing while the game is paused?
+
+Use WithScheduler(MotionScheduler.UpdateIgnoreTimeScale) to update with unscaled time in the Update phase. For a clock you advance yourself, use ManualMotionDispatcher. [Scheduler choices](api:MotionScheduler) · [Manual dispatcher](api:ManualMotionDispatcher)
+
+## How do I stop a sequence at its current value?
+
+Call Cancel on the parent handle returned by Run. Complete seeks a finite sequence to its end. If it might have already stopped, TryCancel and TryComplete report whether the operation succeeded. [MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)

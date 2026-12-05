@@ -1,0 +1,17 @@
+{
+  "name": "MeatMotion.Integrations.UniTask",
+  "references": [
+    "GUID:26e8397dabd87d44d8a22be08bf567cb",
+    "GUID:f51ebe6a0ceec4240a699833d6309b23"
+  ],
+  "defineConstraints": [
+    "MEATMOTION_UNITASK"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.cysharp.unitask",
+      "expression": "",
+      "define": "MEATMOTION_UNITASK"
+    }
+  ]
+}

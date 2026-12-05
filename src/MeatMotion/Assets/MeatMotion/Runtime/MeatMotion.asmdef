@@ -1,0 +1,48 @@
+{
+  "name": "MeatMotion",
+  "references": [
+    "GUID:2665a8d13d1b3f18800f46e256720795",
+    "GUID:e0cd26848372d4e5c891c569017e11f1",
+    "GUID:d8b63aba1907145bea998dd612889d6b",
+    "GUID:df380645f10b7bc4b97d4f5eb6303d95",
+    "GUID:33661e06c33d31b4c9223810bf503247"
+  ],
+  "allowUnsafeCode": true,
+  "versionDefines": [
+    {
+      "name": "com.unity.modules.uielements",
+      "expression": "",
+      "define": "MEATMOTION_UI_TOOLKIT"
+    },
+    {
+      "name": "com.unity.modules.physics",
+      "expression": "",
+      "define": "MEATMOTION_PHYSICS"
+    },
+    {
+      "name": "com.unity.modules.physics2d",
+      "expression": "",
+      "define": "MEATMOTION_PHYSICS2D"
+    },
+    {
+      "name": "com.unity.modules.audio",
+      "expression": "",
+      "define": "MEATMOTION_AUDIO"
+    },
+    {
+      "name": "com.cysharp.zstring",
+      "expression": "",
+      "define": "MEATMOTION_ZSTRING"
+    },
+    {
+      "name": "com.unity.render-pipelines.core",
+      "expression": "",
+      "define": "MEATMOTION_VOLUMES"
+    },
+    {
+      "name": "com.unity.visualeffectgraph",
+      "expression": "",
+      "define": "MEATMOTION_VFX"
+    }
+  ]
+}

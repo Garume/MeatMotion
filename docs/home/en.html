@@ -1,0 +1,83 @@
+<section class="hero">
+<div class="hero-text">
+<h1>Unity tweens you can scrub like a timeline</h1>
+<p class="lede">MeatMotion builds tweens and sequences with a LitMotion-compatible API. Set <code>Time</code> on one handle and every child moves to that moment, forwards or backwards.</p>
+<div class="actions"><a class="button primary" href="{{start}}">Get started</a><button type="button" class="button copy" data-copy="{{git}}" data-done-label="Git URL copied">Copy Git URL</button></div>
+<p class="meta">Unity 6.3+ · v{{version}} · MIT</p>
+</div>
+{{demo}}
+</section>
+
+<section class="block two">
+<div>
+<h2>One chain builds the timeline above</h2>
+<p>Each child is an ordinary tween. Append plays it after the previous one, Join plays it alongside, and Insert places it at an absolute time without moving the cursor.</p>
+<table class="intervals">
+<thead><tr><th>Call</th><th>Time</th><th>Changes</th></tr></thead>
+<tbody>
+<tr><td>Append</td><td>0.00–1.00 s</td><td>Local X 0 → 5</td></tr>
+<tr><td>Join</td><td>0.00–0.60 s</td><td>Alpha 0.2 → 1</td></tr>
+<tr><td>Insert</td><td>0.75–1.50 s</td><td>Scale 1 → 0.4</td></tr>
+<tr><td>AppendInterval</td><td>1.00–1.50 s</td><td>Wait</td></tr>
+<tr><td>Append</td><td>1.50–2.50 s</td><td>Local X 5 → 0</td></tr>
+</tbody>
+</table>
+<p class="more"><a href="{{sequence}}">Build a sequence</a></p>
+</div>
+<pre><code class="language-csharp">{{code_sequence}}</code></pre>
+</section>
+
+<section class="block">
+<h2>64,000 float tweens in 1.86 ms a frame</h2>
+<p class="intro">Whole-frame time with 64,000 float properties, median of three launches. MeatMotion had the lowest median in all 31 update workloads we compared.</p>
+<div class="bench">
+<figure class="chart" aria-label="Whole-frame time in milliseconds, lower is better">
+<div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.855</b></div>
+<div class="row"><span>MyMotion</span><i style="--v:21.10%"></i><b>2.099</b></div>
+<div class="row"><span>LitMotion</span><i style="--v:21.87%"></i><b>2.175</b></div>
+<div class="row"><span>Unity Tweens</span><i style="--v:68.49%"></i><b>6.813</b></div>
+<div class="row"><span>DOTween</span><i style="--v:69.80%"></i><b>6.943</b></div>
+<div class="row"><span>LeanTween</span><i style="--v:74.60%"></i><b>7.421</b></div>
+<div class="row"><span>PrimeTween</span><i style="--v:100%"></i><b>9.947</b></div>
+<figcaption>Milliseconds per frame, lower is better</figcaption>
+</figure>
+<table class="side">
+<caption>Creating tweens, ms</caption>
+<thead><tr><th></th><th>64,000 float</th><th>50,000 position</th></tr></thead>
+<tbody>
+<tr class="own"><td>MeatMotion</td><td>6.000</td><td>4.617</td></tr>
+<tr><td>LitMotion</td><td>12.905</td><td>13.821</td></tr>
+<tr><td>MyMotion</td><td>13.869</td><td>17.386</td></tr>
+<tr><td>PrimeTween</td><td>25.463</td><td>14.478</td></tr>
+<tr><td>DOTween</td><td>33.276</td><td>15.857</td></tr>
+<tr><td>LeanTween</td><td>23.311</td><td>13.142</td></tr>
+<tr><td>Unity Tweens</td><td>45.523</td><td>31.131</td></tr>
+</tbody>
+</table>
+</div>
+<p class="note">Unity 6000.6.5f1, Windows x64 Mono player, Ryzen AI 9 HX 370. <a href="{{benchmark}}">All workloads and conditions</a></p>
+</section>
+
+<section class="block two">
+<div>
+<h2>Coming from LitMotion</h2>
+<p>Replace <code>LMotion</code> with <code>MMotion</code> and switch the namespaces. Extension calls such as <code>BindToPosition</code> keep their names. The 149 LitMotion 2.0.2 tests ported to MeatMotion pass.</p>
+<p class="more"><a href="{{migration}}">Migration guide</a></p>
+</div>
+<pre><code class="language-diff">{{code_migration}}</code></pre>
+</section>
+
+<section class="block">
+<h2>Integrations</h2>
+<ul class="links">
+<li><a href="{{await}}">Await and cancel</a><span>async methods, coroutines and UniTask wait for completion or cancellation</span></li>
+<li><a href="{{api}}r3motionextensions/">Observe with R3</a><span>R3 and UniRx turn a tween into an observable when the packages are installed</span></li>
+<li><a href="{{clocks}}">Update phase and clocks</a><span>Pick a PlayerLoop phase, or advance a world by hand for replays and tests</span></li>
+</ul>
+</section>
+
+<section class="block install">
+<h2>Install</h2>
+<p>In the Package Manager, choose <b>+</b> → <b>Install package from git URL</b> and paste</p>
+<div class="url"><code>{{git}}</code><button type="button" class="button copy" data-copy="{{git}}" data-done-label="Copied">Copy</button></div>
+</section>

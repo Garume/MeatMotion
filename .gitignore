@@ -1,0 +1,12 @@
+# Each Unity project and the docs folder carry their own .gitignore.
+.DS_Store
+Thumbs.db
+*.swp
+
+# IDE files that Unity regenerates
+.vs/
+.idea/
+.vscode/
+*.csproj
+*.sln
+*.user

@@ -1,0 +1,26 @@
+{
+  "name": "com.garume.meat-motion",
+  "displayName": "MeatMotion",
+  "version": "0.1.0",
+  "license": "MIT",
+  "unity": "6000.3",
+  "description": "Typed tweens, custom adapters, seekable motion sequences and Burst property updates.",
+  "keywords": [
+    "tween",
+    "animation",
+    "burst"
+  ],
+  "author": {
+    "name": "garume",
+    "url": "https://github.com/Garume"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Garume/MeatMotion.git"
+  },
+  "dependencies": {
+    "com.unity.burst": "1.8.28",
+    "com.unity.collections": "2.6.2",
+    "com.unity.mathematics": "1.3.3"
+  }
+}

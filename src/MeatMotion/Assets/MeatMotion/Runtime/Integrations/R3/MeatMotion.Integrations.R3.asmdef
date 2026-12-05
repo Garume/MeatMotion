@@ -1,0 +1,21 @@
+{
+  "name": "MeatMotion.Integrations.R3",
+  "references": [
+    "GUID:26e8397dabd87d44d8a22be08bf567cb"
+  ],
+  "defineConstraints": [
+    "MEATMOTION_R3"
+  ],
+  "versionDefines": [
+    {
+      "name": "org.nuget.r3",
+      "expression": "",
+      "define": "MEATMOTION_R3"
+    },
+    {
+      "name": "com.cysharp.r3",
+      "expression": "",
+      "define": "MEATMOTION_R3"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "MeatMotion.Integrations.UniRx",
+  "references": [
+    "GUID:26e8397dabd87d44d8a22be08bf567cb",
+    "GUID:560b04d1a97f54a4e82edc0cbbb69285"
+  ],
+  "defineConstraints": [
+    "MEATMOTION_UNIRX"
+  ],
+  "versionDefines": [
+    {
+      "name": "com.neuecc.unirx",
+      "expression": "",
+      "define": "MEATMOTION_UNIRX"
+    }
+  ]
+}

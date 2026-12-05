@@ -1,0 +1,244 @@
+scope	member	ja	en
+factory	Create	始点と終点の型でオーバーロードを選びます。durationは秒です。設定オブジェクトを渡す形式では、その値からビルダーを復元します。	Choose the overload by endpoint type. Duration is in seconds. Settings overloads rebuild the builder from a settings object.
+builder	WithScheduler	Tweenを自動更新フェーズまたは手動のMotionWorldに登録します。Bindより前に指定します。	Choose the automatic update phase or manual world before binding.
+builder	WithEase	正規化した時間を進捗に変換する曲線を選びます。AnimationCurveを指定してBindすると、その時点のカーブを複製して使います。	Choose the curve that maps normalized time to progress. When used with Bind, an AnimationCurve is sampled from a snapshot taken at bind time.
+builder	WithImmediateBind	falseを指定するとBind時の初回の書き込みを抑止します。カスタムカーブでは初回の値にカーブの始点が反映されます。同じプロパティを後で書き換える子Tweenに使えます。	Pass false to suppress the initial write at bind time, for example on a later sequence child targeting the same property.
+builder	WithCancelOnError	setterが例外を投げた場合に、そのTweenをキャンセルするか指定します。	Choose whether an exception from the bound setter cancels this tween.
+builder	WithDelay	秒単位の遅延と適用するループを設定します。skipValuesDuringDelayで遅延中の書き込みを制御します。	Set a delay in seconds and choose which loops receive it. skipValuesDuringDelay controls writes while waiting.
+builder	WithLoops	繰り返し回数とLoopTypeを設定します。無限ループはキャンセルで停止します。	Set the loop count and LoopType. Stop an infinite loop by canceling it.
+builder	WithOnLoopComplete	ループ境界を通過したときに、完了したループ数を受け取るコールバックを登録します。	Register a callback that receives the completed loop count at a loop boundary.
+builder	WithOnComplete	終端に達したとき、または明示的に完了したときに呼ぶ処理を登録します。	Register work to run on completion, including explicit completion.
+builder	WithOnCancel	キャンセル時に呼ぶ処理を登録します。	Register work to run when the motion is canceled.
+builder	WithDebugName	EditorやDevelopment BuildでTweenを識別する名前を指定します。	Set a name for identifying the tween in the Editor or a Development Build.
+builder	RunWithoutBinding	値を書き込むsetterを渡さずに再生し、時間制御や通知に使えるハンドルを返します。	Schedule without a value setter and return a handle for timing and callbacks.
+builder	Bind	補間値を書き込むsetterを登録して再生を開始します。状態付きの形式では、値に続いて登録時の状態が引数に渡されます。	Schedule the tween with a value setter. Stateful overloads pass the bound state after the interpolated value.
+MotionBuilder`3	WithOptions	補間に使うオプション構造体を設定します。	Assign the options struct passed to the value adapter.
+builder	ToMotionSettings	Bindする前に現在の設定をレコードへ取り出し、後からMMotion.Createに渡して再利用できます。	Capture the configuration before binding and pass it to MMotion.Create to reuse it.
+MotionBuilder`3	Dispose	ビルダーの共有バッファを返却します。構造体のコピーも同時に無効になるため、以降の設定やBindには新しいビルダーを使います。	Return the shared builder buffer. Struct copies are invalidated too. Obtain a new builder before configuring or binding again.
+MotionBuilderExtensions	WithRoundingMode	intまたはlongの補間値を整数に変換するときの丸め規則を選びます。	Choose how an interpolated int or long is rounded.
+MotionBuilderExtensions	WithRichText	文字列補間でリッチテキストのタグを考慮するか指定します。	Choose whether string interpolation accounts for rich-text tags.
+MotionBuilderExtensions	WithScrambleChars	未表示部分を埋める文字集合またはカスタム文字列を設定します。	Set the character set or custom characters used to scramble unrevealed text.
+MotionBuilderExtensions	WithRandomSeed	スクランブルやShakeで使う乱数シードを設定します。	Set the random seed for scrambling or shake.
+MotionBuilderExtensions	WithFrequency	Punch・Shakeの振動の細かさを指定します。	Set the oscillation frequency for punch or shake.
+MotionBuilderExtensions	WithDampingRatio	Punch・Shakeの振幅を時間とともに減衰させる比率を指定します。	Set how the punch or shake amplitude decays over time.
+MotionBuilderExtensions	WithShakeMode	揺れの計算方式をRandomとPerlinNoiseから選びます。	Choose between random and Perlin shake.
+MotionBuilderExtensions	Bind	構造体の状態をsetterに渡します。setterには補間値と状態がこの順で渡されます。	Pass struct state to the setter, after the interpolated value.
+handle	IsValid	ハンドルが現在も元のスロットを指しているか確認します。完了直後はIsActiveと結果が異なる場合があります。	Check whether the handle still resolves to its original slot. This can differ from IsActive immediately after completion.
+handle	IsActive	ハンドルに対応するTweenが有効か返します。保持したTweenは終端に到達した後も有効な場合があります。	Check whether the motion is active. A preserved motion can remain active at its endpoint.
+handle	IsPlaying	有効で終端に達していないTweenならtrueを返します。PlaybackSpeedが0でもこの条件で判定します。	Return true for an active motion that has not ended. A playback speed of zero alone does not make this false.
+handle	Preserve	完了後もハンドルから再シークできるようにルートTweenを保持します。	Retain a root motion so the handle can seek it again after it completes.
+handle	Cancel	現在の値でルートTweenを停止し、キャンセル通知を発行します。	Stop a root motion at its current value and notify cancellation.
+handle	Complete	有限のルートTweenを終端まで進めて完了させます。無限ループやシーケンスが所有する子には使用できません。	Seek a finite root motion to its end and complete it. Infinite motions and sequence-owned children cannot be completed directly.
+handle	TryCancel	キャンセル可能なルートなら停止してtrueを返します。無効なハンドルや親が所有する子ではfalseになります。	Cancel an active root and return true. Invalid handles and sequence-owned children return false.
+handle	TryComplete	再生中の有限のルートなら完了してtrueを返します。	Complete a playing, finite root and report whether the request succeeded.
+MotionHandle	Time	経過秒数を読み取ります。有限の時刻を書き込むとルートTweenをシークし、対応する位置の値を反映します。	Read elapsed seconds, or write a finite time to seek a root motion and apply its value there.
+MotionHandle	TotalDuration	遅延・ループを含めた全体の再生秒数です。無限ループでは正の無限大になります。	Total timeline length in seconds including delays and loops. Infinite looping yields positive infinity.
+MotionHandle	Duration	構成した補間区間の長さを秒で取得します。	Read the configured interpolation duration in seconds.
+MotionHandle	Delay	ビルダーで設定した遅延秒数を返します。	Read the delay in seconds configured on the builder.
+MotionHandle	Loops	設定されているループ数を返します。	Read the configured loop count.
+MotionHandle	CompletedLoops	既に通過したループ数をルートハンドルから読み取ります。	Read the number of completed loops from a root handle.
+MotionHandle	PlaybackSpeed	1は通常速度、0は停止、負の値は逆方向です。NaNや無限大の設定は例外になります。	One is normal speed, zero holds time, and negative values reverse direction. NaN and infinity are rejected.
+MotionHandle	None	どのTweenも参照しない既定のハンドルです。	Default handle that refers to no tween.
+MotionHandle	Index	ストレージ内のスロット番号です。識別にはStorageIdとVersionも使用します。	Slot index inside a storage. Handle identity also includes StorageId and Version.
+MotionHandle	StorageId	ハンドルが属するストレージの識別子です。	Identifies the storage containing the referenced slot.
+MotionHandle	Version	同じスロットが別のTweenに再利用されたときに識別する世代番号です。	Generation number used to distinguish reuse of the same slot.
+MotionHandleExtensions	AddTo	GameObject・Componentに寿命を結び付けるか、ハンドルのコレクションに追加します。MonoBehaviourを直接渡す形式はコンポーネント自身の破棄トークンを使います。	Link the motion to a GameObject or component, or add it to a collection. The MonoBehaviour overload uses that component's own destruction token.
+MotionHandleExtensions	ToDisposable	Dispose時に指定した操作をハンドルへ適用するIDisposableを返します。	Return an IDisposable that applies the selected action to the handle when disposed.
+MotionHandleExtensions	ToYieldInstruction	Unityのコルーチンがyield returnで終了を待てるIEnumeratorを返します。	Return an IEnumerator for waiting on the motion from a Unity coroutine.
+MotionHandleExtensions	GetAwaiter	await handleで完了またはキャンセルまで待つためのawaiterを返します。	Return the awaiter used by await handle to wait for completion or cancellation.
+MotionHandleExtensions	ToValueTask	ValueTaskで終了を待ちます。既定ではTween自体のキャンセルで待機もキャンセルされます。	Wait via ValueTask. By default canceling the motion also cancels the wait.
+MotionHandleExtensions	ToAwaitable	UnityのAwaitableで終了を待ちます。待機トークンがキャンセルされたときのTweenの扱いを指定できます。	Wait via Unity Awaitable. Select how token cancellation affects the underlying tween.
+MotionHandleExtensions	GetDebugName	Editor・Development Buildでデバッグ名またはハンドルの文字列表現を返します。そこで無効なハンドルは例外になります。Release Buildでは常に文字列表現を返します。	In the Editor and Development Builds, return the recorded name or handle string. Invalid handles throw there. Release Builds always return the handle string.
+MotionSequenceBuilder	Append	現在の追加位置に有限の子Tweenを置き、次の追加位置をその長さだけ進めます。	Place a finite child at the append cursor and advance the cursor by its duration.
+MotionSequenceBuilder	AppendInterval	指定した秒数だけ次の追加位置を進めます。既に並行しているTweenはその間も進みます。	Advance the append cursor by the interval in seconds. Overlapping children can keep playing during the interval.
+MotionSequenceBuilder	Join	直前に追加した区間の開始時刻に子Tweenを重ねます。次のAppendの位置は動きません。	Place a child at the start of the most recently appended interval without advancing the append cursor.
+MotionSequenceBuilder	Insert	親の先頭からの秒数を指定して子を置きます。次のAppendの位置は動きません。	Place a child at an absolute time in seconds without advancing the append cursor.
+MotionSequenceBuilder	Run	子を親のタイムラインに登録し、親ハンドルを返します。configurationを渡すと親にイーズ、通知、スケジューラなどを設定できます。	Schedule the children and return the parent handle. Use configuration to customize the parent clock, callbacks or scheduler.
+MotionSequenceBuilder	Dispose	未実行ビルダーを破棄します。MSequenceは保留中の子をキャンセルし、LSequenceは子の所有権を維持します。	Dispose an unplayed builder. MSequence cancels pending children while LSequence retains ownership of them.
+MotionWorld	Tick	手動worldに渡した経過秒数だけ、登録したTweenを更新します。	Advance the world's scheduled motions by the supplied delta in seconds.
+MotionWorld	EnsureCapacity	指定件数を扱えるようにストレージを事前確保します。	Reserve storage for the requested number of motions.
+MotionWorld	CancelAll	このworldのTweenをまとめてキャンセルします。	Cancel the motions in this world.
+MotionWorld	Dispose	worldのストレージと管理するTweenを解放します。	Release this world's storage and its motions.
+MotionWorld	Default	既定の自動更新worldを取得します。	Get the default automatically driven world.
+ManualMotionDispatcher	Time	手動時計の秒数です。書き込むと現在時刻との差分でUpdateを実行します。	Read the manual clock in seconds. Writing advances it by the difference from the current time.
+ManualMotionDispatcher	Update	時計を進めて各worldをその時刻に揃えます。時計を進めた後に初めて作る型のworldは、初回に0からの差分をまとめて進みます。再帰呼び出しと非有限の時刻は例外です。	Advance the clock and bring each per-type world up to that time. A newly created world starts at zero and catches up on its first update. Recursive updates and non-finite times are rejected.
+ManualMotionDispatcher	Reset	手動時計を0に戻し、通知を呼ばずに各ストレージをリセットします。	Reset the manual clock to zero and clear its storage without invoking callbacks.
+ManualMotionDispatcher	Scheduler	このDispatcherの手動更新にビルダーを登録するスケジューラです。	Scheduler for binding motions to this dispatcher's manual clock.
+ManualMotionDispatcher	Default	共通の手動Dispatcherを返します。	Return the shared manual dispatcher.
+MotionUpdateJob`3	CompletedIndexList	回収する要素の番号を書き込みます。実行前に対象件数分の空き容量を確保してください。	Receives retired indices. Reserve capacity for every potentially retired motion before scheduling.
+MotionUpdateJob`3	Output	評価した値を入力のMotionと同じインデックスに書き込みます。	Receive evaluated values at the same indices as the input motions.
+MotionUpdateJob`3	Execute	指定要素を時計に合わせて1回評価し、状態と値を更新します。	Evaluate one indexed entry using its selected clock and update its state and output.
+MotionUpdateJob`3	Motions	評価対象のMotionを格納したNativeArrayです。	NativeArray containing the motion entries to evaluate.
+Collections.FastListCore`1	RemoveAtSwapback	削除した位置へ末尾の要素を移します。要素順は変わります。	Remove an entry by moving the last element into its slot, which changes ordering.
+Collections.FastListCore`1	AsSpan	使用中の要素だけを含むSpanを返します。	Return a span covering only live entries.
+Collections.FastListCore`1	AsArray	未使用の容量も含む内部配列を返します。	Return the backing array including unused capacity.
+Collections.FastListCore`1	Clear	要素を消去して件数を0にします。removeArrayを指定すると配列への参照も解放します。	Clear the entries and reset the count. Set removeArray to also release the backing array.
+Collections.LinkedPool`1	TryPush	未登録ノードを先頭に追加します。null、既にリンク済み、または競合中ならfalseを返します。	Push an unlinked node at the head. Null, linked nodes or contention return false.
+Collections.LinkedPool`1	TryPop	先頭のノードを取り出してリンクを切ります。空または競合中はfalseです。	Remove and unlink the head node. Return false if empty or contended.
+nativecurve	Evaluate	指定した時刻でキーとWrapModeを評価してfloatを返します。	Evaluate the keys and wrap modes at the supplied time and return a float.
+nativecurve	CopyFrom	既存のカーブデータを渡したAnimationCurveのキーとWrapModeで更新します。	Replace the stored keys and wrap modes from the supplied AnimationCurve.
+nativecurve	Dispose	カーブ用に確保したネイティブ領域を解放します。	Release the native storage allocated for the curve.
+LocalPositionTweens	Add	現在のローカル座標を始点としてtargetをtoへ動かします。0秒ではその場で終点を書き込みます。	Move from the current local position to the destination. A zero duration writes the destination immediately.
+LocalPositionTweens	AddWorldPosition	現在のワールド座標を始点としてtargetをtoへ動かします。	Move from the target's current world position to the destination.
+LocalPositionTweens	Tick	非負の経過秒数でバッチを更新し、完了した対象と破棄された対象を取り除きます。	Advance the batch by a nonnegative delta and retire finished or destroyed targets.
+LocalPositionTweens	Dispose	バッチが所有するネイティブのストレージを解放します。	Release the native storage owned by this batch.
+observables	ToObservable	ビルダーをバインドして値を通知するストリームを返します。Tweenの完了とキャンセルのどちらでもストリームが終了します。	Bind the builder and expose its values as a stream. Both motion completion and cancellation finish the stream.
+observables	BindToReactiveProperty	補間値を登録したReactivePropertyのValueへ書き込みます。	Write each interpolated value into the supplied ReactiveProperty.
+UniTaskMotionExtensions	ToUniTask	UniTaskでハンドルの終了を待ちます。トークンのキャンセル時にTweenへ適用する操作を指定できます。	Wait for the handle via UniTask and choose how token cancellation affects the underlying motion.
+UniTaskMotionExtensions	BindToAsyncReactiveProperty	補間した値をAsyncReactivePropertyに書き込みます。	Write interpolated values to an AsyncReactiveProperty.
+LoopType	Restart	各ループで進捗が始点に戻り、同じ方向に再生します。	Restart from the beginning on each pass.
+LoopType	Flip	往路と復路でイーズ出力を反転します。非対称のイーズではYoyoと軌跡が変わります。	Alternate direction by reflecting the eased output. Asymmetric curves differ from Yoyo.
+LoopType	Yoyo	復路では正規化時間を逆向きにしてからイーズを評価します。	On a reverse pass, reverse normalized time before evaluating the ease.
+LoopType	Incremental	完了したループの進捗を次のループに加算します。	Add completed progress to the next loop.
+DelayType	FirstLoop	最初のループの開始前にだけ遅延を入れます。	Insert the delay only before the first pass.
+DelayType	EveryLoop	各ループの開始前に遅延を入れます。	Insert the delay before every pass.
+RoundingMode	AwayFromZero	端数がある値を0から遠い側の整数にします。正数は切り上げ、負数は切り下げです。	Round fractional values away from zero, upward for positive values and downward for negative ones.
+RoundingMode	ToEven	最も近い整数へ丸め、中間値では偶数を選びます。	Round to the nearest integer and choose even at a midpoint.
+RoundingMode	ToZero	0の方向へ端数を切り捨てます。	Discard the fractional part toward zero.
+RoundingMode	ToPositiveInfinity	正の無限大方向へ切り上げます。	Round upward toward positive infinity.
+RoundingMode	ToNegativeInfinity	負の無限大方向へ切り下げます。	Round downward toward negative infinity.
+CancelBehavior	None	待機トークンがキャンセルされてもTweenをそのまま進めます。	Leave the tween running when the wait token is canceled.
+CancelBehavior	Cancel	待機トークンのキャンセル時にTweenのキャンセルを試みます。	Try to cancel the tween when the wait token is canceled.
+CancelBehavior	Complete	待機トークンのキャンセル時にTweenの完了を試みます。	Try to complete the tween when the wait token is canceled.
+DisposeBehavior	Cancel	Disposeでハンドルのキャンセルを試みます。	Try to cancel the handle on disposal.
+DisposeBehavior	Complete	Disposeでハンドルの完了を試みます。	Try to complete the handle on disposal.
+LinkBehavior	CancelOnDestroy	リンクしたGameObjectが破棄されたときにキャンセルを試みます。	Try to cancel when the linked GameObject is destroyed.
+LinkBehavior	CancelOnDisable	リンクしたGameObjectが無効化されたときにキャンセルを試みます。	Try to cancel when the linked GameObject is disabled.
+LinkBehavior	CompleteOnDisable	リンクしたGameObjectが無効化されたときに完了を試みます。	Try to complete when the linked GameObject is disabled.
+Collections.FastListCore`1	Empty	要素を持たない既定のリストです。	Default list with no entries.
+Collections.FastListCore`1	EnsureCapacity	指定した件数以上の要素を保持できるように配列を予約します。	Reserve backing space for at least the requested number of elements.
+Collections.FastListCore`1	Add	末尾に要素を追加します。空きがなければ配列を拡張します。	Append an element, growing the backing array when needed.
+Collections.FastListCore`1	Length	配列のうち使用中の要素数を取得します。	Number of live entries in the backing array.
+Collections.FastListCore`1	this	内部配列の指定位置の値を読み書きします。呼び出し側でLength未満のインデックスを使ってください。	Read or replace an indexed slot. Use an index below Length.
+Collections.ILinkedPoolNode`1	NextNode	次のノードへの参照を読み書きするためのref戻り値です。	Writable reference to the link to the next node.
+Collections.LinkedPool`1	Size	プールが現在保持するノード数を返します。	Number of nodes currently stored in the pool.
+nativecurve	IsCreated	カーブのネイティブ領域が割り当てられているかを返します。	Check whether native storage for the curve has been created.
+CompositeMotionHandle	CompositeMotionHandle	空のコレクションを作ります。容量を指定すると登録用リストを事前確保します。	Create an empty collection, optionally reserving its initial capacity.
+CompositeMotionHandle	Count	保持しているハンドル数です。有効なTweenの数とは独立しています。	Number of stored handles, regardless of whether their motions are still active.
+CompositeMotionHandle	IsReadOnly	falseを返します。要素は追加・削除できます。	Returns false. The collection accepts additions and removals.
+CompositeMotionHandle	Add	ハンドルを末尾に登録します。	Append the handle to this collection.
+CompositeMotionHandle	Remove	一致するハンドルをコレクションから取り除きます。Tween自体は進みます。	Remove a matching handle from the collection and leave its motion running.
+CompositeMotionHandle	Contains	一致するハンドルがコレクション内にあるかを返します。	Return whether the collection contains the handle.
+CompositeMotionHandle	Clear	登録をすべて解除します。Tweenを止めるにはCancelを使います。	Remove all registrations. Use Cancel to stop the motions.
+CompositeMotionHandle	CopyTo	登録したハンドルを、指定した配列の開始位置からコピーします。	Copy the stored handles into an array at the specified destination index.
+CompositeMotionHandle	GetEnumerator	登録したハンドルをリストの順に列挙します。	Enumerate the stored handles in list order.
+CompositeMotionHandle	Complete	対象の有効なハンドルにCompleteを呼びます。個別の完了が失敗した場合、未処理分はコレクションに残ります。	Complete active entries. If one completion throws, retain the failed and unprocessed entries.
+CompositeMotionHandle	Cancel	対象の有効なハンドルをキャンセルし、処理した登録を取り除きます。	Cancel active handles in the batch and remove processed registrations.
+EaseUtility	Evaluate	正規化した時刻tと組み込みイーズを受け取り、値の補間に使う進捗を返します。	Evaluate a built-in ease at normalized time t and return the progress used for interpolation.
+Editor.EditorMotionScheduler	Update	Editorの更新イベントを使うスケジューラを取得します。	Get the scheduler driven by the Editor update event.
+Editor.MotionDebuggerWindow	OpenWindow	実行中のTweenを調べるMeatMotion Debuggerウィンドウを開きます。	Open the MeatMotion Debugger window for inspecting tracked motions.
+Editor.SerializableMotionSettingsDrawer	CreatePropertyGUI	渡されたSerializedPropertyからTween設定のInspector UIを作ります。	Build the Inspector controls for the serialized tween settings property.
+Editor.StringOptionsDrawer	CreatePropertyGUI	文字列補間オプションを表示するInspector UIを作ります。	Build the Inspector controls for the string interpolation options.
+IMotionAdapter`2	Evaluate	始点・終点、オプション、時刻を受けて現在値を返します。値の書き込みはバインド先が行います。	Return the sampled value from the endpoints, options and evaluation context. The binding writes the result to the target.
+IMotionScheduler	Schedule	ビルダーを更新対象に登録し、そのTweenを操作するハンドルを返します。	Schedule the supplied builder and return the handle controlling the motion.
+MotionWorld	Schedule	呼び出し元のworldの時計でビルダーを登録し、MotionHandleを返します。	Schedule the builder on this world's clock and return its handle.
+MotionWorld	MotionWorld	独立した手動worldを作成します。使用後はDisposeで解放します。	Create an independently driven world. Dispose it after use.
+IntegerOptions	RoundingMode	アダプターが補間の結果を整数へ戻すときの丸め規則です。	Rule used by the adapter to round the result back to an integer.
+R3MotionExtensions	AddTo	R3のDisposableにハンドルを登録し、Dispose時に指定した操作を実行します。	Register the handle in an R3 disposable container and apply disposeBehavior on disposal.
+LocalPositionTweens	Count	現在バッチに登録している位置Tweenの件数です。	Number of position tweens currently in the batch.
+LocalPositionTweens	LocalPositionTweens	指定容量の永続ネイティブストレージを割り当てます。使用後にDisposeを呼びます。	Allocate persistent native storage with the requested initial capacity. Call Dispose after use.
+ManualMotionDispatcher	EnsureStorageCapacity	値型、オプション、アダプターの組み合わせに対応する手動ストレージを予約します。	Reserve the manual storage for this value, options and adapter combination.
+ManualMotionDispatcher	ManualMotionDispatcher	専用の時計とSchedulerを持つ新しいDispatcherを作ります。	Create a dispatcher with its own clock and Scheduler.
+MotionAwaiter	MotionAwaiter	指定したハンドルを待機対象にします。	Create an awaiter for this handle.
+MotionAwaiter	GetAwaiter	このawaiter自身を返します。	Return this awaiter.
+MotionAwaiter	IsCompleted	ハンドルが非アクティブであれば同期的に待機を終えられます。	The wait can finish synchronously when the handle is inactive.
+MotionAwaiter	GetResult	直接awaitの終了処理です。戻り値はありません。	Finish a direct await without returning a value.
+MotionAwaiter	OnCompleted	終了時に再開する継続処理を登録します。	Register the continuation to run when the wait ends.
+MotionAwaiter	UnsafeOnCompleted	有効なTweenに継続処理を登録します。既に非アクティブならその場で呼び出します。	Attach the continuation to an active motion or invoke it immediately if already inactive.
+MotionDebugger	Enabled	新しく登録するTweenを追跡するか指定します。	Enable or disable tracking of newly scheduled motions.
+MotionDebugger	EnableStackTrace	追跡時に作成スタックを記録するか指定します。	Choose whether tracking captures creation stack traces.
+MotionDebugger	Items	現在追跡している項目を読み取り専用リストで取得します。	Read the currently tracked entries as a read-only list.
+MotionDebugger	AddTracking	有効なハンドルを指定して追跡に追加します。追跡済みなら二重に追加しません。	Add an active handle to tracking unless it is already tracked.
+MotionDebugger	Clear	追跡記録を消去します。Tweenの停止操作はハンドルから行います。	Clear tracking records. Control motion playback through its handle.
+MotionDebugger.TrackingState	Create	デバッガーの追跡状態を格納する新しいオブジェクトを作ります。	Create a new tracking-state object.
+MotionDebugger.TrackingState	ValueType	追跡するTweenの値型を表すSystem.Typeです。	Type of the value produced by the tracked motion.
+MotionDebugger.TrackingState	OptionsType	追跡するTweenで使うオプション型です。	Type of the tracked motion's options.
+MotionDebugger.TrackingState	AdapterType	追跡するTweenで使う補間アダプターの型です。	Type of the tracked motion's interpolation adapter.
+MotionDebugger.TrackingState	Handle	追跡しているTweenのハンドルです。	Handle for the tracked tween.
+MotionDebugger.TrackingState	Scheduler	追跡時に記録したスケジューラです。	Scheduler recorded for this tracked motion.
+MotionDebugger.TrackingState	StackTrace	スタック記録を有効にしていた場合の作成スタックです。	Creation stack when stack capture was enabled.
+MotionDebugger.TrackingState	CreatedOnEditor	Editorビルドでは追跡開始時のEditorApplication.isPlayingを記録します。	In Editor builds, records EditorApplication.isPlaying when tracking starts.
+MotionDebugger.TrackingState	OriginalOnCompleteCallback	追跡したTweenに登録されていた完了コールバックです。	Completion callback recorded for the tracked tween.
+MotionDebugger.TrackingState	OriginalOnCancelCallback	追跡したTweenに登録されていたキャンセルコールバックです。	Cancellation callback recorded for the tracked tween.
+MotionDebugger.TrackingState	OnCompleteDelegate	追跡項目が保持する完了処理用デリゲートです。	Completion delegate held by the tracking entry.
+MotionDebugger.TrackingState	OnCancelDelegate	追跡項目が保持するキャンセル処理用デリゲートです。	Cancellation delegate held by the tracking entry.
+MotionDispatcher	RegisterUnhandledExceptionHandler	未処理例外の通知先を設定します。既定の通知先はDebug.LogExceptionです。	Set the handler for unhandled errors. The default is Debug.LogException.
+MotionDispatcher	GetUnhandledExceptionHandler	現在登録されている例外の通知先を取得します。	Get the currently registered unhandled-exception handler.
+MotionDispatcher	Clear	自動更新用ストレージのTweenをクリアします。	Clear motions from automatic update storage.
+MotionDispatcher	EnsureStorageCapacity	型の組み合わせに対して自動更新用ストレージを予約します。	Reserve automatic update storage for this combination of types.
+MotionEvaluationContext	Progress	イーズとループ処理を適用した進捗です。イーズの種類によって0〜1の外にも出ます。	Eased progress after loop processing. Some eases produce values outside the zero-to-one range.
+MotionEvaluationContext	Time	評価対象のTweenの経過秒数です。	Elapsed motion time in seconds.
+MotionTimeKind	Time	JobのDeltaTime（スケール時間）を使います。	Use the job's scaled DeltaTime.
+MotionTimeKind	UnscaledTime	JobのUnscaledDeltaTimeを使います。	Use the job's UnscaledDeltaTime.
+MotionTimeKind	Realtime	JobのRealDeltaTimeを使います。	Use the job's RealDeltaTime.
+MotionUpdateJob`3	DeltaTime	TimeKind.Timeの要素に適用するスケール時間の差分秒数です。	Scaled delta in seconds for entries using MotionTimeKind.Time.
+MotionUpdateJob`3	RealDeltaTime	TimeKind.Realtimeの要素に適用する実時間の差分秒数です。	Real-time delta in seconds for entries using MotionTimeKind.Realtime.
+MotionUpdateJob`3	UnscaledDeltaTime	TimeKind.UnscaledTimeの要素に適用する非スケールの差分秒数です。	Unscaled delta in seconds for entries using MotionTimeKind.UnscaledTime.
+MotionUpdateJob`3.Motion	Curve	CustomAnimationCurve用に借用するカーブです。Jobの完了まで呼び出し側で保持します。	Borrowed curve for CustomAnimationCurve. Keep it alive until the job completes.
+MotionUpdateJob`3.Motion	Motion	開始値・終了値・秒数を設定します。PlaybackSpeedとLoopsの初期値は1です。	Construct an entry from endpoints and duration with PlaybackSpeed and Loops initially set to one.
+MotionUpdateJob`3.Motion	Preserved	完了しても次の評価で自動回収しないようにします。	Keep the completed entry from being retired automatically on a subsequent evaluation.
+MotionUpdateJob`3.Motion	InSequence	シーケンスが所有する要素として、通常の時刻加算と値の書き込みをスキップします。	Skip ordinary clock advancement and value writes for a sequence-owned entry.
+MotionUpdateJob`3.Motion	State	この要素の実行状態をStatusで保持します。	Current lifecycle Status of the entry.
+MotionUpdateJob`3.Motion	TimeKind	この要素に使用する差分時計を選択します。	Select the delta-time clock for this entry.
+MotionUpdateJob`3.Status	Scheduled	評価待ちの状態です。	Scheduled and awaiting evaluation.
+MotionUpdateJob`3.Status	Delayed	遅延区間内にあります。	Currently in a delay interval.
+MotionUpdateJob`3.Status	Playing	補間を実行している状態です。	Actively interpolating.
+MotionUpdateJob`3.Status	Completed	終端に達した状態です。保持されていない要素は次の評価で回収されます。	The endpoint was reached. Unpreserved entries are retired on the next evaluation.
+MotionUpdateJob`3.Status	Canceled	キャンセル済みで、次の評価で回収リストに追加されます。	Canceled and ready to be added to the retirement list at the next evaluation.
+MotionUpdateJob`3.Status	Disposed	回収済みの要素です。Executeはそのまま戻ります。	Retired entry. Execute returns immediately.
+SerializableMotionSettings`2	OnBeforeSerialize	現在のスケジューラが組み込み一覧にあれば保存用の番号へ変換します。	If the current scheduler is in the built-in table, save its index for Unity serialization.
+SerializableMotionSettings`2	OnAfterDeserialize	保存された番号を組み込みスケジューラに戻します。	Restore the built-in scheduler referenced by the serialized index.
+ShakeMode	Random	疑似乱数に基づく揺れを選びます。	Use pseudorandom shake.
+ShakeMode	PerlinNoise	時間に沿って変化するPerlinノイズを選びます。	Use Perlin noise sampled over time.
+ScrambleMode	None	未表示部分にスクランブル文字を入れません。	Do not fill unrevealed positions with scrambled characters.
+ScrambleMode	Uppercase	英大文字A〜Zを使います。	Use uppercase ASCII letters A–Z.
+ScrambleMode	Lowercase	英小文字a〜zを使います。	Use lowercase ASCII letters a–z.
+ScrambleMode	Numerals	数字0〜9を使います。	Use digits 0–9.
+ScrambleMode	All	英大小文字と数字の62文字から選びます。	Select from 62 uppercase letters, lowercase letters and digits.
+ScrambleMode	Custom	CustomScrambleCharsで指定した文字集合を使います。	Use the character set supplied in CustomScrambleChars.
+fields	Start	補間の開始値です。	Start value used by the adapter.
+fields	StartValue	補間に使う開始値を保持します。	Starting value in the saved configuration.
+fields	End	補間の終了値です。	End value used by the adapter.
+fields	EndValue	補間に使う終了値を保持します。	End value in the saved configuration.
+fields	Duration	各補間区間の秒数です。長さの単位は秒です。	Duration of an interpolation interval, in seconds.
+fields	Delay	開始前または各ループ前に待機する秒数です。	Delay in seconds before the first pass or each loop.
+fields	DelayType	Delayを初回だけに適用するか、すべてのループに適用するかを決めます。	Apply Delay before the first pass or before every loop.
+fields	LoopType	各ループの評価方法をRestart、Flip、Incremental、Yoyoから選びます。	Select Restart, Flip, Incremental or Yoyo for repeated passes.
+fields	Loops	設定したループ回数です。	Configured number of loops.
+fields	CompletedLoops	評価時点で完了したループ数です。	Number of completed loops at the evaluation time.
+fields	Options	Evaluateに渡すアダプター固有のオプションです。	Adapter-specific options supplied to Evaluate.
+fields	Scheduler	この設定からTweenを作るときの登録先です。	Scheduler used when creating a tween from these settings.
+fields	CustomEaseCurve	CustomAnimationCurveを選択した場合に使用するUnityのカーブです。	Unity curve used when CustomAnimationCurve is selected.
+fields	Ease	正規化した時刻に適用するイーズを指定します。	Ease applied to normalized time.
+fields	SkipValuesDuringDelay	遅延中の更新でバインド先への書き込みを抑止するかを指定します。	Whether to suppress writes to the binding during a delay.
+fields	ImmediateBind	Bindした瞬間に初回の値を書き込むかを指定します。	Whether binding writes the initial sampled value immediately.
+fields	CancelOnError	setterが例外を投げた場合にTweenをキャンセルする設定です。	Whether a setter exception cancels the motion.
+fields	PlaybackSpeed	選択した時計の差分に乗じる再生倍率です。	Playback multiplier applied to the selected clock's delta.
+fields	Time	要素の現在の経過秒数です。	Current elapsed time in seconds for the entry.
+fields	Frequency	振動の周波数設定です。	Oscillation frequency setting.
+fields	DampingRatio	時間に伴う振幅の減衰設定です。	Damping setting controlling the decay of amplitude.
+fields	RandomSeed	疑似乱数生成に使用するシード値です。	Seed used for pseudorandom generation.
+fields	ShakeMode	この揺れに使用するノイズ方式です。	Noise mode selected for this shake.
+fields	RichTextEnabled	文字列補間でリッチテキストのタグを扱うかを指定します。	Whether text interpolation accounts for rich-text markup.
+fields	CustomScrambleChars	Customモードで未確定部分を埋めるFixedString64Bytesの文字集合です。	FixedString64Bytes alphabet for filling unrevealed text in Custom mode.
+fields	ScrambleMode	未確定の文字をどの集合から選ぶかを指定します。	Character-set mode for unrevealed text.
+fields	Color	この文字に適用する色です。	Color applied to the glyph.
+fields	Rotation	この文字に適用する回転です。	Rotation applied to the glyph.
+fields	Position	この文字に適用する位置の変化です。	Position offset applied to the glyph.
+fields	Scale	この文字に適用するスケールです。	Scale applied to the glyph.
+PunchOptions	Default	周波数10、減衰比1の初期設定を返します。	Return settings with frequency 10 and damping ratio 1.
+ShakeOptions	Default	周波数10、減衰比1、PerlinNoiseモードの設定を返します。	Return frequency 10, damping ratio 1 and PerlinNoise mode.
+ManagedMotionData	StateCount	setterに値と一緒に渡す状態の件数です。0〜3の呼び出し形式があります。	Number of bound state objects passed after the value. Setter dispatch supports zero through three.
+ManagedMotionData	State0	setterの値引数に続く最初の状態です。	First state object after the value argument.
+ManagedMotionData	State1	setterに渡す2番目の状態です。	Second bound state argument.
+ManagedMotionData	State2	setterに渡す3番目の状態です。	Third bound state argument.
+ManagedMotionData	UpdateAction	補間値を反映するデリゲートです。型と引数の数をStateCountに合わせます。	Delegate applying the interpolated value. Its argument types and arity must match StateCount.
+ManagedMotionData	OnLoopCompleteAction	完了したループ数を受け取る通知先です。	Callback receiving the completed loop count.
+ManagedMotionData	OnCancelAction	キャンセル時に呼ぶデリゲートです。	Delegate invoked on cancellation.
+ManagedMotionData	OnCompleteAction	完了時に呼ぶデリゲートです。	Delegate invoked on completion.
+ManagedMotionData	DebugName	EditorまたはDevelopment Buildで使用するTweenの識別名です。	Debug label available in the Editor or a Development Build.
+ManagedMotionData	UpdateUnsafe	状態数に対応する形式でUpdateActionを呼びます。呼び出し側で値とデリゲートの型を一致させてください。	Invoke UpdateAction with the stored number of state arguments. The caller must ensure the delegate and value types agree.
+ManagedMotionData	InvokeOnCancel	キャンセル通知を実行し、コールバックの例外はMotionDispatcherに報告します。	Invoke the cancellation callback and report callback exceptions through MotionDispatcher.
+ManagedMotionData	InvokeOnComplete	完了通知を実行し、コールバックの例外はMotionDispatcherに報告します。	Invoke the completion callback and report callback exceptions through MotionDispatcher.
+ManagedMotionData	InvokeOnLoopComplete	完了したループ数を渡して通知し、コールバックの例外はMotionDispatcherに報告します。	Notify the callback with the completed loop count and report callback exceptions through MotionDispatcher.
+FloatMotionBuilder	AsMotionBuilder	今の設定を使い切りの汎用ビルダーにコピーします。	Copy the current configuration into a single-use generic float builder.

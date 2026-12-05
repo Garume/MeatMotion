@@ -1,0 +1,27 @@
+# MeatMotionのよくある質問
+
+Unityへの導入、LitMotionとの性能差、シーケンスの挙動を、測定条件とAPIの実装に沿って説明します。
+
+## LitMotionより速いのはどのケースですか？
+
+64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.855 ms**、LitMotion 2.0.2が **2.175 ms** でした。同じ件数のTweenを一括で生成・バインドする時間は、それぞれ6.000 msと12.905 msです。 フレーム時間のP95は3.785 msと4.812 msでした。[7ライブラリの比較と条件](benchmark.md)
+
+## Unity 6.3で使えますか？
+
+配布パッケージの最低バージョンはUnity 6000.3です。Unity 6000.3.29f1の新規プロジェクトで、導入例のCubeがローカルX座標5に到達することをPlay Modeで確認しました。比較ベンチマークはMyMotionの要件に合わせてUnity 6000.6.5f1で実行しています。[導入ガイド](start.md)
+
+## LitMotionのコードはそのまま使えますか？
+
+`LMotion` を `MMotion` に変更し、名前空間とasmdefの参照先を切り替えます。setterの中から同じフレームの後続Tweenをシークする場合は挙動が変わります。シーケンス親子は同じライブラリにそろえてください。[移行ガイドとテスト結果](migration.md)
+
+## シーケンスを組むと位置が一瞬飛ぶのはなぜですか？
+
+通常はBindした時点で開始値を書き込みます。後から再生する子Tweenが同じプロパティを使う場合、その子のビルダーにWithImmediateBind(false)を設定してからBindしてください。[再現できる移動の例](sequence.md) · [WithImmediateBind](api:MotionBuilder`3#WithImmediateBind)
+
+## ゲームがポーズ中でもUIを動かすには？
+
+ビルダーにWithScheduler(MotionScheduler.UpdateIgnoreTimeScale)を指定します。Updateフェーズで、Time.timeScaleの影響を受けない経過時間を使用します。手動の時計でテストしたい場合はManualMotionDispatcherを使えます。[スケジューラ一覧](api:MotionScheduler) · [手動更新API](api:ManualMotionDispatcher)
+
+## シーケンスを今の値で止めるには？
+
+再生中のシーケンス全体を現在の値で止めるには、Runが返す親ハンドルのCancelを呼びます。有限のシーケンスを終端まで進める操作はCompleteです。既に止まっている可能性がある場合はTryCancelかTryCompleteの戻り値で結果を確認できます。[MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)

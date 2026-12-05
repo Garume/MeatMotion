@@ -1,0 +1,64 @@
+names	ja	en
+duration seconds	開始から終了までの秒数。	Duration in seconds.
+from startValue	補間の開始値。	Starting value.
+to endValue	補間の終了値。	End value.
+strength	基準値からの振動の強さ。終点を表す値とは扱いが異なります。	Oscillation strength relative to the starting value.
+builder	設定済みのビルダー。拡張メソッドでは呼び出し元として渡されます。	Configured builder, passed as the receiver for extension calls.
+options	この値型のアダプターに渡す設定。	Options passed to this value adapter.
+settings	開始値・終了値・タイミングなどを保存した設定。	Stored endpoints, timing and other motion settings.
+context	イーズ適用後のProgressと経過秒数Time。	Eased Progress and elapsed Time in seconds.
+charIndex	TextMeshProで変形する文字のインデックス。	Index of the TextMeshPro character to animate.
+format	補間した値を文字列に変換する書式。	Format string for converting the sampled value to text.
+useMovePosition	trueでMovePosition、falseでpositionへの直接代入を使用します。	Use MovePosition when true, or assign position directly when false.
+useMoveRotation	trueでMoveRotation、falseでrotationへの直接代入を使用します。	Use MoveRotation when true, or assign rotation directly when false.
+nameID	プロパティ名に対応するUnityの整数ID。	Unity integer ID for the named property.
+cancellationToken	待機をキャンセルするためのトークン。	Token used to cancel the wait.
+cancelBehavior	トークンがキャンセルされたときにTweenへ適用する操作。	Action applied to the tween when the wait token is canceled.
+cancelAwaitOnMotionCanceled	Tween自体のキャンセルで待機もキャンセルするかを指定します。	Whether canceling the motion itself also cancels the wait.
+disposeBehavior	登録したIDisposableを破棄したときに適用する操作。	Action to apply when the registered IDisposable is disposed.
+capacity	事前に確保する要素数。	Number of entries to reserve.
+animationCurve	カーブのキーと前後のWrapModeを含むUnityのAnimationCurve。	Unity AnimationCurve with its keys and pre/post wrap modes.
+allocator	ネイティブ領域に使用するアロケーター。	Allocator for native storage.
+state state0 state1 state2	setterの呼び出し時に補間値に続けて渡す状態。	State passed to the setter after the interpolated value.
+deltaTime	前回の更新から進める秒数。	Seconds to advance from the preceding update.
+scheduler	更新の時刻・登録先を決めるスケジューラ。	Scheduler that determines where the motion is registered and updated.
+world	このTweenを登録するMotionWorld。	MotionWorld in which to schedule the tween.
+ease easing	正規化時間を進捗に変換するイーズ。	Easing function mapping normalized time to progress.
+delay	補間の前に待つ秒数。	Delay before interpolation, in seconds.
+delayType	初回だけ遅延するか、各ループで遅延するか。	Apply the delay once or before every loop.
+skipValuesDuringDelay	遅延区間の更新でsetterへの書き込みを抑止するか。	Whether to skip setter writes during a delay.
+loops	ループ回数。無限ループには-1を指定できます。	Loop count. Use -1 for an infinite loop.
+loopType	各ループで進捗をどの方向に評価するか。	How progress is evaluated on successive passes.
+debugName	EditorなどでTweenを識別する名前。	Name used to identify the tween while debugging.
+setter	補間した値を受け取る処理。	Callback receiving the sampled value.
+continuation	待機が終了したときに再開する処理。	Continuation to invoke when the wait finishes.
+seed	疑似乱数のシード。	Pseudorandom seed.
+frequency	振動の周波数設定。	Oscillation frequency setting.
+dampingRatio	振動の減衰設定。	Damping applied to oscillation.
+linkBehaviour	オブジェクトの破棄・無効化時に適用する操作。	Action taken on destruction or disable.
+position	シーケンス先頭を0とした配置時刻（秒）。	Placement time in seconds from the start of the sequence.
+interval	次の追加位置を進める秒数。	Seconds by which to move the append cursor.
+configuration	親タイムラインのビルダーに適用する設定処理。	Callback that configures the parent timeline builder.
+handle motionHandle	操作・関連付けの対象となるハンドル。	Handle to control or link.
+removeArray	trueで使用中の要素と内部配列の両方を解放します。	Also release the backing array when true.
+arrayIndex	配列へのコピーを開始するインデックス。	First destination index in the array.
+skipFrames	スタック記録時に読み飛ばす先頭のフレーム数。	Number of leading stack frames to omit when recording a trace.
+immediateBind	Bindした時点で開始値を書き込むかを指定します。	Whether to write the start value immediately upon binding.
+cancelOnError	setterが例外を投げたときにTweenをキャンセルするか。	Whether an exception from the setter cancels the motion.
+roundingMode	整数補間の丸め規則。	Rounding rule for integer interpolation.
+shakeMode	揺れの計算に使うノイズ方式。	Noise mode used to evaluate the shake.
+richTextEnabled	文字列の補間でリッチテキストを考慮するか。	Whether interpolation accounts for rich-text markup.
+scrambleMode customScrambleChars	未表示の文字を埋める文字集合。	Character set used to fill unrevealed text.
+array	ハンドルのコピーを書き込む配列。	Destination array for the handles.
+angleUnit	UI Toolkitの角度として値を解釈する単位。	Unit used to interpret the UI Toolkit angle.
+unhandledExceptionHandler	処理されなかった例外を受け取るコールバック。	Callback receiving unhandled exceptions.
+compositeMotionHandle	ハンドルをまとめて管理するコレクション。	Collection used to manage the handles together.
+completedLoops	完了したループ数。	Number of completed loops.
+time	カーブを評価する時刻。	Time at which to evaluate the curve.
+x t	イーズを評価する正規化時間。	Normalized time at which to evaluate the ease.
+index	操作する要素のインデックス。	Index of the entry to operate on.
+property	Inspectorに表示するUnityのシリアライズ済みプロパティ。	Unity serialized property to draw in the Inspector.
+reactiveProperty	補間した値を書き込むリアクティブプロパティ。	Reactive property that receives each sampled value.
+disposable	ハンドルの破棄処理を登録するR3のコンテナ。	R3 container that owns disposal of the handle.
+element	末尾に追加する要素。	Element to append.
+value	状態付きsetterに渡す補間結果。	Interpolated value passed to the stateful setter.
