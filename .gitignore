@@ -8,5 +8,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.csproj
+!docs/tools/**/*.csproj
 *.sln
 *.user
