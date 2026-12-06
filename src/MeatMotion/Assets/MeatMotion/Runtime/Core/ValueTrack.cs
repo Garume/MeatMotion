@@ -69,8 +69,9 @@ namespace MeatMotion
         internal virtual void ClearAt(int index) { }
         internal abstract void Advance(MotionWorld world, ref int index, int end, double time, float progress, FloatCurve[] varied);
         // Starts anywhere in the page and skips removed roots. With curves, each root advances
-        // from its own time by dt; otherwise all share time and progress. Returns false, having
-        // changed nothing, when a root leaves its in-progress range.
+        // from its own time by dt; otherwise all share time and progress. Stops before the first
+        // root that leaves its in-progress range, and returns false, having changed nothing, when
+        // that is the first one.
         internal virtual bool AdvanceFlexible(MotionWorld world, ref int index, int end, int origin, double time, float progress,
             FloatCurve[] varied, double dt) => false;
     }
@@ -239,9 +240,13 @@ namespace MeatMotion
                     }
                     else
                     {
+                        int usable;
                         fixed (FloatCurve* curves = varied)
-                            if (!ValuePages.SampleStaggered(world, (float*)(a + offset), (float*)(b + offset), (float*)values,
-                                curves + offset, cursor, index, count, components, dt)) return false;
+                            usable = ValuePages.SampleStaggered(world, (float*)(a + offset), (float*)(b + offset), (float*)values,
+                                curves + offset, cursor, index, count, components, dt);
+                        if (usable == 0) return false;
+                        // The tracks after one that ends are sampled again once Tick has ended it.
+                        end = index + usable;
                     }
                 }
                 if (Writer != null) Writer.WritePageAt(world, ref index, end, origin, clock, output, sinks);

@@ -16,6 +16,8 @@ namespace MeatMotion
         // Timeline: every binding samples its own delay and loops.
         // LoopKernel: a shared timeline can cross a loop boundary without leaving the page.
         public bool Timeline, LoopKernel;
+        // Exceptions: roots the page skips and Tick advances on its own (FloatChannels.Exceptions).
+        public bool HasExceptions;
         public double EarliestEnd;
         public PageChannels Channels;
 
@@ -23,7 +25,7 @@ namespace MeatMotion
         {
             if (Compatible) Channels.ClearTargets();
             Checked = AcceptsHoles = Sparse = false;
-            Compatible = false;
+            Compatible = HasExceptions = false;
         }
     }
 
@@ -52,11 +54,28 @@ namespace MeatMotion
         public TimelineCurve[] Timelines;
         // Loop counts already published to the nodes.
         public int[] Loops;
+        // One bit per root that the page leaves to Tick: special playback, another time kind or another kind of motion.
+        public readonly ulong[] Exceptions = new ulong[(MotionPage.Size + 63) / 64];
         public FloatChannels(int length) { Targets = new object[length]; }
         public override void ClearTarget(int index)
         {
             Targets[index] = null;
             if (Setters != null) Setters[index] = null;
+            Exceptions[index >> 6] &= ~(1UL << (index & 63));
+        }
+
+        public bool IsException(int index) => (Exceptions[index >> 6] & (1UL << (index & 63))) != 0;
+
+        // The first exception in [from, to), or to.
+        public int NextException(int from, int to)
+        {
+            for (int word = from >> 6; word < Exceptions.Length && word << 6 < to; word++)
+            {
+                ulong bits = Exceptions[word];
+                if (word == from >> 6) bits &= ~0UL << (from & 63);
+                if (bits != 0) return Math.Min(to, (word << 6) + Unity.Mathematics.math.tzcnt(bits));
+            }
+            return to;
         }
         public override void ClearTargets()
         {

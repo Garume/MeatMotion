@@ -99,6 +99,26 @@ namespace MeatMotion
             if (rootIndex >= 0 && page < Pages.Length && Pages[page].Checked) Pages[page].Reset();
         }
 
+        // A page that shares one clock records the shortest duration when it is built. A binding
+        // that ended since then may still hold it, so this recomputes it over the live bindings
+        // and returns the first root in [index, boundary) that ends at time, or boundary.
+        internal int FirstEnding(ref MotionPage block, int index, int boundary, double time)
+        {
+            double earliest = double.PositiveInfinity;
+            int stop = boundary;
+            var exceptions = block.HasExceptions ? (FloatChannels)block.Channels : null;
+            for (int i = block.Head; i < block.End; i++)
+            {
+                int slot = Roots[i];
+                if (slot < 0 || (exceptions != null && exceptions.IsException(i % MotionPage.Size))) continue;
+                double duration = Data[slot].Duration;
+                if (duration < earliest) earliest = duration;
+                if (i >= index && i < stop && !(time < duration)) stop = i;
+            }
+            block.EarliestEnd = earliest;
+            return stop;
+        }
+
         bool ShouldCompact => holes > 0 && (holes == RootCount || holes >= Math.Max(MotionPage.Size, RootCount / 8));
 
         public static MotionWorld Default => MotionUpdateDriver.World;
@@ -341,6 +361,7 @@ namespace MeatMotion
                     UnsafeUtility.As<Delegate, Action<float, object>>(ref item.Setter)(value, item.State);
                 }
                 index++;
+                PageStats.CountIndividual();
                 // User code may have replaced the arrays captured above.
             } while (index < boundary && world.Revision == version);
         }
@@ -418,7 +439,11 @@ namespace MeatMotion
                         {
                             switch (current.Advance)
                             {
-                                case MotionAdvance.Float: FloatPages.Advance(this, ref i, count, dt); continue;
+                                case MotionAdvance.Float:
+                                    int first = i;
+                                    FloatPages.Advance(this, ref i, count, dt);
+                                    PageStats.CountFloat(i - first);
+                                    continue;
                                 case MotionAdvance.Clock: AdvanceClocks(this, ref i, count, dt); continue;
                                 case MotionAdvance.Page: ((ValueTrack)current.State).Advance(this, ref i, count, dt); continue;
                             }
@@ -426,7 +451,11 @@ namespace MeatMotion
                             current.Started = true;
                             if (!current.ClockOnly) current.Apply((float)(time / current.Duration));
                         }
-                        else Slots[slot].Seek(time, ticking: true);
+                        else
+                        {
+                            PageStats.CountSeek();
+                            Slots[slot].Seek(time, ticking: true);
+                        }
                     }
                     catch (Exception ex)
                     {
