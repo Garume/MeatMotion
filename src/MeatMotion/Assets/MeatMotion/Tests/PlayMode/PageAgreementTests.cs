@@ -68,6 +68,7 @@ namespace MeatMotion.Tests.PlayMode
         // 2 as 1 with starts spread over 50 ticks. 3 everything random. 4 random without timelines.
         // 5 three start ticks. 6 and 7 end in the order they started, which vacates whole pages.
         // 8 one pass after a random delay. 9 random timelines without loop callbacks.
+        // 10 same start and endpoints with random durations, so bindings end one by one.
         static Plan[] MakePlans(Random random, int profile)
         {
             var plans = new Plan[Count];
@@ -80,12 +81,12 @@ namespace MeatMotion.Tests.PlayMode
             {
                 ref var plan = ref plans[i];
                 bool uniform = profile <= 2 || profile == 6 || profile == 7;
-                plan.Start = profile <= 1 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
-                plan.From = uniform ? 0f : (float)random.NextDouble() * 10 - 5;
-                plan.To = uniform ? 10f : (float)random.NextDouble() * 10 + 5;
+                plan.Start = profile <= 1 || profile == 10 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
+                plan.From = uniform || profile == 10 ? 0f : (float)random.NextDouble() * 10 - 5;
+                plan.To = uniform || profile == 10 ? 10f : (float)random.NextDouble() * 10 + 5;
                 plan.Duration = profile == 6 ? .5f : profile == 7 ? .3f + .2f * (i / 256 * 7 % 3) :
                     uniform ? sharedDuration : .05f + (float)random.NextDouble() * 1.5f;
-                plan.Ease = uniform ? Easing.OutQuad : Eases[random.Next(Eases.Length)];
+                plan.Ease = uniform || profile == 10 ? Easing.OutQuad : Eases[random.Next(Eases.Length)];
                 plan.Immediate = random.Next(8) != 0;
                 plan.Loops = 1;
                 if (uniform)
@@ -100,7 +101,7 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Delay = random.Next(4) == 0 ? 0f : (float)random.NextDouble() * .4f;
                     plan.SkipDelay = random.Next(2) == 0;
                 }
-                else if (profile != 4 && random.Next(3) != 0)
+                else if (profile != 4 && profile != 10 && random.Next(3) != 0)
                 {
                     plan.Delay = random.Next(2) == 0 ? 0f : (float)random.NextDouble() * .3f;
                     plan.DelayType = (DelayType)random.Next(2);
@@ -108,7 +109,7 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Loops = random.Next(4) switch { 0 => 1, 1 => 2, 2 => 3, _ => -1 };
                     plan.LoopType = (LoopType)random.Next(4);
                 }
-                plan.SetterB = profile >= 3 && random.Next(2) == 0;
+                plan.SetterB = profile >= 3 && profile != 10 && random.Next(2) == 0;
                 plan.OnComplete = random.Next(4) == 0;
                 // A loop callback keeps its page off the kernels, so profiles 8 and 9 have none.
                 plan.OnLoop = profile >= 3 && profile < 8 && random.Next(25) == 0;
@@ -208,7 +209,7 @@ namespace MeatMotion.Tests.PlayMode
         }
 
         [Test]
-        public void PagesMatchWorldsOfSix([Range(0, 9)] int profile)
+        public void PagesMatchWorldsOfSix([Range(0, 10)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;

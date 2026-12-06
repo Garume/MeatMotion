@@ -8,6 +8,7 @@ using Loop = UnityEngine.PlayerLoop;
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MeatMotion.UI")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MeatMotion.Editor")]
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MeatMotion.Integrations.UniTask")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("MeatMotion.Tests.PlayMode")]
 
 namespace MeatMotion
 {
@@ -72,16 +73,19 @@ namespace MeatMotion
 
         sealed class Phase
         {
-            readonly bool fixedStep, editor;
+            readonly bool fixedStep, editor, eager;
             readonly Dictionary<Type, PhaseClock> byType = new Dictionary<Type, PhaseClock>();
-            // Reserving storage must not start the clock or change callback order.
+            // Reserving storage must not start the clock or change callback order. The Update phase
+            // allocates a reserved world at once; other phases record the capacity and allocate it
+            // when they first schedule a motion of that type, so unused phases hold no storage.
             readonly Dictionary<Type, MotionWorld> reserved = new Dictionary<Type, MotionWorld>();
+            readonly Dictionary<Type, int> deferred = new Dictionary<Type, int>();
             readonly List<PhaseClock> active = new List<PhaseClock>();
             readonly List<MotionWorld> typedWorlds = new List<MotionWorld>();
             MotionWorld controller, floatWorld;
 
-            internal Phase(bool fixedStep = false, bool editor = false)
-            { this.fixedStep = fixedStep; this.editor = editor; }
+            internal Phase(bool fixedStep = false, bool editor = false, bool eager = false)
+            { this.fixedStep = fixedStep; this.editor = editor; this.eager = eager; }
 
             internal MotionWorld Get(Type type)
             {
@@ -96,8 +100,13 @@ namespace MeatMotion
                     active.Add(clock);
                 }
                 if (clock.World != null && !clock.World.IsDisposed) return clock.World;
-                if (!reserved.TryGetValue(type, out var world)) world = new MotionWorld();
-                else reserved.Remove(type);
+                if (reserved.TryGetValue(type, out var world)) reserved.Remove(type);
+                else if (deferred.TryGetValue(type, out int capacity))
+                {
+                    deferred.Remove(type);
+                    world = new MotionWorld(capacity);
+                }
+                else world = new MotionWorld();
                 clock.World = world;
                 if (type == FloatMotionBuilder.FloatStorage) floatWorld = world;
                 clock.StartClock();
@@ -132,7 +141,8 @@ namespace MeatMotion
                 if (byType.TryGetValue(type, out var clock) && clock.World != null && !clock.World.IsDisposed)
                     clock.World.EnsureCapacity(capacity);
                 else if (reserved.TryGetValue(type, out var world)) world.EnsureCapacity(capacity);
-                else reserved.Add(type, new MotionWorld(capacity));
+                else if (eager) reserved.Add(type, new MotionWorld(capacity));
+                else deferred[type] = Math.Max(capacity, deferred.TryGetValue(type, out int previous) ? previous : 0);
             }
         }
 
@@ -142,7 +152,8 @@ namespace MeatMotion
         static Phase[] CreateClocks()
         {
             var result = new Phase[phases.Length];
-            for (int i = 0; i < result.Length; i++) result[i] = new Phase(i == (int)LoopPhase.FixedUpdate);
+            for (int i = 0; i < result.Length; i++)
+                result[i] = new Phase(i == (int)LoopPhase.FixedUpdate, eager: i == (int)LoopPhase.Update);
             return result;
         }
 
