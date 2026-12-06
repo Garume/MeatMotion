@@ -141,11 +141,23 @@ namespace MeatMotion
             while (slotCount < capacity) ReturnToPool(NewNode());
         }
 
+        // Reserved storage of one value type also makes its tracks, so scheduling into a fresh slot
+        // allocates nothing. Slots added later, as the world grows, get one too.
+        Func<ValueTrack> trackFactory;
+
+        internal void PrepareTracks(Func<ValueTrack> create)
+        {
+            if (create == null) return;
+            trackFactory = create;
+            for (int i = 0; i < slotCount; i++) Slots[i].CachedTrack ??= create();
+        }
+
         MotionNode NewNode()
         {
             if (slotCount == Data.Length)
                 ResizeSlots(Math.Max(16, checked(Data.Length * 2)));
             var node = new MotionNode(this, slotCount);
+            if (trackFactory != null) node.CachedTrack = trackFactory();
             rootOf[slotCount] = -1;
             Slots[slotCount++] = node;
             return node;

@@ -16,6 +16,7 @@ namespace MeatMotion
         public static void EnsureStorageCapacity<TValue, TOptions, TAdapter>(int capacity)
             where TValue : unmanaged where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
-            => MotionUpdateDriver.EnsureCapacity(typeof(MotionBuilder<TValue, TOptions, TAdapter>), capacity);
+            => MotionUpdateDriver.EnsureCapacity(typeof(MotionBuilder<TValue, TOptions, TAdapter>), capacity,
+                MotionBuilder<TValue, TOptions, TAdapter>.ReservedTrack);
     }
 }

@@ -34,6 +34,23 @@ namespace MeatMotion
             => ValuePages.WriteStateValuesAt(world, ref index, end, origin, clock, values, sinks);
     }
 
+    // A setter with a class target, stored as Action<TValue, object> like float bindings store theirs.
+    // The track type then depends only on the value, so one track per slot serves every target type,
+    // can be made when storage is reserved, and runs unshared generic code on Mono.
+    internal struct SinkObj<TValue> : IValueSink<TValue>, IPageWriter<TValue, SinkObj<TValue>>
+    {
+        internal Action<TValue, object> Setter;
+        internal object State;
+        public void Write(TValue value) => Setter(value, State);
+
+        public void WritePage(MotionWorld world, ref int index, int end, double time, TValue[] values, SinkObj<TValue>[] sinks)
+            => ValuePages.WriteObjectValues(world, ref index, end, time, values, sinks);
+
+        public void WritePageAt(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values,
+            SinkObj<TValue>[] sinks)
+            => ValuePages.WriteObjectValuesAt(world, ref index, end, origin, clock, values, sinks);
+    }
+
     internal struct Sink2<TValue, T1, T2> : IValueSink<TValue>
     {
         internal Action<TValue, T1, T2> Setter;
@@ -100,6 +117,7 @@ namespace MeatMotion
         internal override bool Flexible => Components && !Vibrates && !FixedString;
         internal override void Advance(MotionWorld world, ref int index, int count, double dt)
             => ValuePages.Advance<ValueTrack<TValue, TOptions, TAdapter, TSink>>(world, ref index, count, dt);
+        internal static readonly Func<ValueTrack> Create = () => new ValueTrack<TValue, TOptions, TAdapter, TSink>();
         internal static readonly Action<float, ValueTrack<TValue, TOptions, TAdapter, TSink>> Write = (progress, track) =>
         {
             var sink = track.Sink;

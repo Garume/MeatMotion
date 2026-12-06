@@ -79,6 +79,10 @@ namespace MeatMotion
         public void EnsureStorageCapacity<TValue, TOptions, TAdapter>(int capacity)
             where TValue : unmanaged where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
-            => GetLane(typeof(MotionBuilder<TValue, TOptions, TAdapter>)).World.EnsureCapacity(capacity);
+        {
+            var world = GetLane(typeof(MotionBuilder<TValue, TOptions, TAdapter>)).World;
+            world.EnsureCapacity(capacity);
+            world.PrepareTracks(MotionBuilder<TValue, TOptions, TAdapter>.ReservedTrack);
+        }
     }
 }
