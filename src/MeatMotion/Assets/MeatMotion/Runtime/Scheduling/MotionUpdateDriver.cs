@@ -80,6 +80,7 @@ namespace MeatMotion
             // when they first schedule a motion of that type, so unused phases hold no storage.
             readonly Dictionary<Type, MotionWorld> reserved = new Dictionary<Type, MotionWorld>();
             readonly Dictionary<Type, int> deferred = new Dictionary<Type, int>();
+            readonly Dictionary<Type, Func<ValueTrack>> tracks = new Dictionary<Type, Func<ValueTrack>>();
             readonly List<PhaseClock> active = new List<PhaseClock>();
             readonly List<MotionWorld> typedWorlds = new List<MotionWorld>();
             MotionWorld controller, floatWorld;
@@ -105,6 +106,7 @@ namespace MeatMotion
                 {
                     deferred.Remove(type);
                     world = new MotionWorld(capacity);
+                    if (tracks.TryGetValue(type, out var track)) world.PrepareTracks(track);
                 }
                 else world = new MotionWorld();
                 clock.World = world;
@@ -136,13 +138,22 @@ namespace MeatMotion
                 foreach (var clock in active) clock.Clear();
             }
 
-            internal void Reserve(Type type, int capacity)
+            internal void Reserve(Type type, int capacity, Func<ValueTrack> track)
             {
-                if (byType.TryGetValue(type, out var clock) && clock.World != null && !clock.World.IsDisposed)
-                    clock.World.EnsureCapacity(capacity);
-                else if (reserved.TryGetValue(type, out var world)) world.EnsureCapacity(capacity);
-                else if (eager) reserved.Add(type, new MotionWorld(capacity));
-                else deferred[type] = Math.Max(capacity, deferred.TryGetValue(type, out int previous) ? previous : 0);
+                MotionWorld world;
+                if (byType.TryGetValue(type, out var clock) && clock.World != null && !clock.World.IsDisposed) world = clock.World;
+                else if (!reserved.TryGetValue(type, out world))
+                {
+                    if (!eager)
+                    {
+                        deferred[type] = Math.Max(capacity, deferred.TryGetValue(type, out int previous) ? previous : 0);
+                        if (track != null) tracks[type] = track;
+                        return;
+                    }
+                    reserved.Add(type, world = new MotionWorld());
+                }
+                world.EnsureCapacity(capacity);
+                world.PrepareTracks(track);
             }
         }
 
@@ -225,12 +236,12 @@ namespace MeatMotion
         }
 #endif
 
-        internal static void EnsureCapacity(Type type, int capacity)
+        internal static void EnsureCapacity(Type type, int capacity, Func<ValueTrack> track = null)
         {
             if (capacity < 0) throw new ArgumentOutOfRangeException(nameof(capacity));
-            foreach (var clock in clocks) clock.Reserve(type, capacity);
+            foreach (var clock in clocks) clock.Reserve(type, capacity, track);
 #if UNITY_EDITOR
-            editClock.Reserve(type, capacity);
+            editClock.Reserve(type, capacity, track);
 #endif
         }
     }

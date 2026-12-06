@@ -43,6 +43,8 @@ namespace MeatMotion
             return settings.Clock.Export(settings.From, settings.To, settings.Options, settings.Scheduler);
         }
         static readonly bool NativeFloat = typeof(TAdapter) == typeof(FloatMotionAdapter);
+        // Bindings with a class target share this track type; reserved storage makes one per slot.
+        internal static Func<ValueTrack> ReservedTrack => NativeFloat ? null : ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Create;
 #if !UNITY_EDITOR
         // A scheduler keeps the world of this motion type until that world is disposed.
         static WorldScheduler resolvedScheduler;
@@ -213,7 +215,7 @@ namespace MeatMotion
             if (action == null) throw new ArgumentNullException(nameof(action));
             if (NativeFloat && TryResolve(out var world, out var kind))
                 return TakeFloatClock(world, kind).Bind(state, (Action<float, T1>)(object)action);
-            return Schedule(new Sink1<TValue, T1> { State1 = state, Setter = action }, true);
+            return Schedule(new SinkObj<TValue> { State = state, Setter = UnsafeUtility.As<Action<TValue, T1>, Action<TValue, object>>(ref action) }, true);
         }
 
         internal MotionHandle BindValueState<TState>(TState state, Action<TValue, TState> action) where TState : struct
