@@ -127,63 +127,63 @@ namespace MeatMotion.Extensions
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<FixedString32Bytes, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<FixedString32Bytes, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<FixedString64Bytes, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<FixedString64Bytes, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<FixedString128Bytes, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<FixedString128Bytes, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<FixedString512Bytes, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<FixedString512Bytes, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<FixedString4096Bytes, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<FixedString4096Bytes, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetUtf8(ref v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<int, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<int, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetInteger(v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetInteger(v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<int, TOptions, TAdapter> builder, TMP_Text text, string format)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<int, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v), static (s, t) => t.SetText(s));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<long, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<long, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetInteger(v, t));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetInteger(v, t));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<long, TOptions, TAdapter> builder, TMP_Text text, string format)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<long, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v), static (s, t) => t.SetText(s));
 
         public static MotionHandle BindToText(this FloatMotionBuilder builder, TMP_Text text)
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetFloat(t, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetFloat(t, v));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<float, TOptions, TAdapter> builder, TMP_Text text)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<float, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), static (v, t) => SetFloat(t, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), static (v, t) => SetFloat(t, v));
 
         public static MotionHandle BindToText(this FloatMotionBuilder builder, TMP_Text text, string format)
-            => builder.Bind(UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v), static (s, t) => t.SetText(s));
 
         public static MotionHandle BindToText<TOptions, TAdapter>(this MotionBuilder<float, TOptions, TAdapter> builder, TMP_Text text, string format)
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<float, TOptions>
-            => builder.Bind(UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v));
+            => TextBinding.Bind(builder, UIBinding.Require(text, nameof(text)), format, static (v, t, pattern) => SetFormatted(t, pattern, v), static (s, t) => t.SetText(s));
 
         static void SetFormatted<T>(TMP_Text target, string pattern, T value)
         {
