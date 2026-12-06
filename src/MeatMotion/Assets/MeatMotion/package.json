@@ -1,14 +1,24 @@
 {
   "name": "com.garume.meat-motion",
   "displayName": "MeatMotion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "unity": "6000.3",
-  "description": "Typed tweens, custom adapters, seekable motion sequences and Burst property updates.",
+  "description": "Fast, seekable tween and sequence library for Unity with a LitMotion-compatible API, built on Burst jobs.",
   "keywords": [
     "tween",
+    "tweens",
+    "tweening",
     "animation",
-    "burst"
+    "sequence",
+    "timeline",
+    "burst",
+    "jobs",
+    "litmotion",
+    "dotween",
+    "primetween",
+    "ui-animation",
+    "upm"
   ],
   "author": {
     "name": "garume",
@@ -18,6 +28,9 @@
     "type": "git",
     "url": "https://github.com/Garume/MeatMotion.git"
   },
+  "documentationUrl": "https://meatmotion.garume.work/en/",
+  "changelogUrl": "https://github.com/Garume/MeatMotion/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/Garume/MeatMotion/blob/main/LICENSE",
   "dependencies": {
     "com.unity.burst": "1.8.28",
     "com.unity.collections": "2.6.2",

@@ -38,6 +38,7 @@ b{font-weight:600}
 .button:active{transform:scale(.98)}
 .button.primary{background:var(--text);color:#fff}.button.primary:hover{background:#333}
 .button.copy{background:var(--card);color:var(--text);border-color:var(--line-strong)}.button.copy:hover{background:var(--raised)}
+.button.star{background:var(--card);color:var(--text);border-color:var(--line-strong)}.button.star:hover{background:var(--raised)}.button.star b{color:var(--accent);font-weight:400;margin-right:6px}.foot-star{color:var(--text-2);text-decoration:none}.foot-star b{color:var(--accent);font-weight:400}
 
 /* Home */
 .home main{margin:auto;padding:0 32px}

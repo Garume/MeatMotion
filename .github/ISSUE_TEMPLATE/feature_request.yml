@@ -1,0 +1,26 @@
+name: Feature or binding request
+description: Request a new binding, integration or API.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+      description: Describe the effect or workflow, not only the API you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API
+      render: csharp
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you tried
+      description: Existing calls, a manual update loop, or another library.
+  - type: input
+    id: unity
+    attributes:
+      label: Unity version
+      placeholder: 6000.3

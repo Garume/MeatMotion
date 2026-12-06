@@ -11,3 +11,4 @@ Thumbs.db
 !docs/tools/**/*.csproj
 *.sln
 *.user
+/dist/

@@ -1,0 +1,18 @@
+title: Show and tell
+labels: [showcase]
+body:
+  - type: markdown
+    attributes:
+      value: Share a clip, a GIF or a short description of something you built with MeatMotion.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you make
+      description: The effect or feature, and which MeatMotion calls it uses.
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Media or link
+      description: Paste an image, a GIF, a video link or a project link.

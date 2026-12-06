@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Migration from LitMotion
+    url: https://meatmotion.garume.work/en/migration/
+    about: Known differences and the rename steps.
+  - name: Documentation
+    url: https://meatmotion.garume.work/en/
+    about: Guides, FAQ and the API reference.
+  - name: Questions and showcase
+    url: https://github.com/Garume/MeatMotion/discussions
+    about: Ask how to do something or share what you built.

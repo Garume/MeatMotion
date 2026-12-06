@@ -1,0 +1,46 @@
+name: Bug report
+description: Something behaves differently from the docs or breaks.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. A minimal reproduction is the fastest route to a fix.
+  - type: input
+    id: version
+    attributes:
+      label: MeatMotion version
+      placeholder: 0.1.1
+    validations:
+      required: true
+  - type: input
+    id: unity
+    attributes:
+      label: Unity version and scripting backend
+      placeholder: 6000.3.29f1, Mono
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: The observed behaviour and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The smallest code or scene that shows the problem. Attach a project if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: stacks
+    attributes:
+      label: Stack trace or console output
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Installed integrations, a related issue, or when it started.
