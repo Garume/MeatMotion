@@ -1,17 +1,21 @@
 # Tweenの生成・更新ベンチマーク
 
-比較した更新31項目すべてで、MeatMotionの中央値が最短でした。生成の2項目でも7ライブラリ中で最短です。
+比較した更新31項目すべてで、MeatMotionが最短でした。生成の2項目でも7ライブラリ中で最短です。
+
+計測にはUnity 6000.6.5f1のWindows x64 Mono Release Player（Developmentではないビルド）を使い、3回起動しました。
+
+**2026年12月6日更新：** 計測をDevelopmentビルドからReleaseビルドに切り替え、このページの全項目を測り直しました。これより前の版の数値は、Windows x64 Mono Development Playerで測ったものです。
 
 ## フレーム時間と生成時間
 
 | 測定項目（ms） | MeatMotion | LitMotion | MyMotion | PrimeTween | DOTween | LeanTween | Unity Tweens |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| floatプロパティ64,000個 | 1.855 | 2.175 | 2.099 | 9.947 | 6.943 | 7.421 | 6.813 |
-| Vector3プロパティ64,000個 | 1.709 | 2.119 | 2.018 | 10.427 | 5.843 | 11.068 | 8.647 |
-| Transform座標50,000個 | 3.558 | 3.740 | 3.642 | 7.289 | 6.575 | 6.428 | 8.376 |
-| 子4個のシーケンス1,024本 | 1.372 | 1.910 | 1.377 | 1.701 | 1.695 | - | - |
-| float Tween 64,000個の生成 | 6.000 | 12.905 | 13.869 | 25.463 | 33.276 | 23.311 | 45.523 |
-| 座標Tween 50,000個の生成 | 4.617 | 13.821 | 17.386 | 14.478 | 15.857 | 13.142 | 31.131 |
+| floatプロパティ64,000個 | 1.727 | 2.292 | 2.100 | 9.260 | 5.891 | 6.255 | 5.779 |
+| Vector3プロパティ64,000個 | 1.916 | 2.319 | 1.992 | 10.030 | 5.814 | 7.923 | 7.963 |
+| Transform座標50,000個 | 2.738 | 3.010 | 2.928 | 6.646 | 6.636 | 5.722 | 7.470 |
+| 子4個のシーケンス1,024本 | 1.239 | 1.557 | 1.516 | 1.449 | 1.649 | - | - |
+| float Tween 64,000個の生成 | 4.946 | 11.565 | 12.595 | 23.820 | 27.004 | 14.499 | 28.558 |
+| 座標Tween 50,000個の生成 | 3.724 | 10.038 | 12.738 | 12.985 | 13.682 | 8.208 | 26.336 |
 
 シーケンスの行のLeanTweenとUnity Tweensは、時刻を指定して子を挿入するシーケンスを作れないため「-」です。更新は3フレームのウォームアップ後に、描画を含む600フレームを計測しました。生成は容量と対象を用意してから1バッチを計測しました。MeatMotionではTransformに座標専用バッチのLocalPositionTweens.AddWorldPosition、floatの生成に公開APIのMMotionを使いました。
 
@@ -19,13 +23,13 @@
 
 | ライブラリ | 1回目 | 2回目 | 3回目 | 中央値 | P95 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| MeatMotion | 1.855 | 1.988 | 1.462 | 1.855 | 3.785 |
-| LitMotion | 2.689 | 2.175 | 1.973 | 2.175 | 4.812 |
-| MyMotion | 2.099 | 2.110 | 1.847 | 2.099 | 3.975 |
-| PrimeTween | 14.067 | 9.760 | 9.947 | 9.947 | 13.956 |
-| DOTween | 7.012 | 5.772 | 6.943 | 6.943 | 9.294 |
-| LeanTween | 7.420 | 6.809 | 7.723 | 7.420 | 10.750 |
-| Unity Tweens | 7.454 | 6.308 | 6.813 | 6.813 | 9.730 |
+| MeatMotion | 1.670 | 1.958 | 1.727 | 1.727 | 3.146 |
+| LitMotion | 2.292 | 2.254 | 2.326 | 2.292 | 3.398 |
+| MyMotion | 2.150 | 2.089 | 2.100 | 2.100 | 3.141 |
+| PrimeTween | 9.260 | 9.728 | 9.190 | 9.260 | 10.548 |
+| DOTween | 5.891 | 5.802 | 6.552 | 5.891 | 6.979 |
+| LeanTween | 6.846 | 6.171 | 6.255 | 6.255 | 7.327 |
+| Unity Tweens | 5.737 | 5.779 | 6.016 | 5.779 | 6.965 |
 
 単位はmsです。中央値とP95はそれぞれ、各起動で計算した値3つの中央値です。
 
@@ -35,36 +39,36 @@
 
 | 測定項目（ms） | MeatMotion | LitMotion | MyMotion | PrimeTween | DOTween | LeanTween | Unity Tweens |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `Churn.ReplaceOnePercent(1)` | 0.304 | 0.900 | 0.822 | - | 896.843 | - | - |
-| `Churn.ReplaceOnePercent(997)` | 0.462 | 1.206 | 1.172 | - | 606.000 | - | - |
-| `Collection.BoundWeighted64000` | 0.151 | 1.895 | 1.134 | - | 14.623 | - | - |
-| `Collection.SampleCurves64000(False)` | 0.320 | 1.777 | 0.592 | - | - | - | - |
-| `Collection.SampleCurves64000(True)` | 1.132 | 4.021 | 1.303 | - | - | - | - |
-| `ComponentBinding.SpriteAlpha1024` | 0.016 | 0.065 | 0.034 | - | 0.066 | - | - |
-| `Debugger.TrackedLifecycle1024(False)` | 0.266 | 1.492 | 0.701 | - | - | - | - |
-| `Debugger.TrackedLifecycle1024(True)` | 0.602 | 1.639 | 0.717 | - | - | - | - |
-| `Glyph.ChangingText` | 1.984 | 3.768 | 2.207 | - | - | - | - |
-| `Glyph.Update` | 1.244 | 2.393 | - | - | - | - | - |
-| `Handle.ValueTaskLifecycle1024` | 0.230 | 0.479 | 0.436 | - | - | - | - |
-| `Integration.UniTaskLifecycle1024` | 0.239 | 0.479 | 0.378 | - | - | - | - |
-| `LoopParityTests.DelayedYoyo64000` | 0.264 | 0.698 | - | - | 15.606 | - | - |
-| `RenderPackage.VolumeWeights1024` | 0.0018 | 0.031 | 0.011 | - | 0.058 | - | - |
-| `Scheduler.ManualFloat64000` | 0.253 | 0.815 | - | - | - | - | - |
-| `String.ChangingText512(False,False)` | 0.019 | 0.091 | 0.103 | - | - | - | - |
-| `String.ChangingText512(False,True)` | 0.019 | 0.090 | 0.112 | - | - | - | - |
-| `String.ChangingText512(True,False)` | 0.025 | 0.177 | 0.206 | - | - | - | - |
-| `String.ChangingText512(True,True)` | 0.025 | 0.147 | 0.194 | - | - | - | - |
-| `String.Update1024(0)` | 0.032 | 0.079 | 0.151 | - | - | - | - |
-| `String.Update1024(1)` | 0.052 | 0.081 | 0.149 | - | - | - | - |
-| `String.Update1024(2)` | 0.021 | 0.123 | 0.194 | - | - | - | - |
-| `UIText.SetTMPText256` | 0.043 | 0.113 | 0.111 | - | - | - | - |
-| `VectorProperty.Varied` | 1.663 | 2.023 | 1.959 | 10.506 | 6.091 | 11.619 | 9.443 |
-| `Vibration.Update4096(0)` | 0.032 | 0.092 | - | - | - | - | - |
-| `Vibration.Update4096(1)` | 0.071 | 0.103 | - | - | - | - | - |
-| `Vibration.Update4096(2)` | 0.065 | 0.110 | - | - | - | - | - |
+| `Churn.ReplaceOnePercent(1)` | 0.249 | 0.662 | 0.730 | - | 894.436 | - | - |
+| `Churn.ReplaceOnePercent(997)` | 0.453 | 0.812 | 0.769 | - | 637.444 | - | - |
+| `Collection.BoundWeighted64000` | 0.152 | 1.606 | 0.957 | - | 16.131 | - | - |
+| `Collection.SampleCurves64000(False)` | 0.197 | 1.727 | 0.394 | - | - | - | - |
+| `Collection.SampleCurves64000(True)` | 1.104 | 3.845 | 1.278 | - | - | - | - |
+| `ComponentBinding.SpriteAlpha1024` | 0.014 | 0.058 | 0.023 | - | 0.063 | - | - |
+| `Debugger.TrackedLifecycle1024(False)` | 0.180 | 1.119 | 0.653 | - | - | - | - |
+| `Debugger.TrackedLifecycle1024(True)` | 0.377 | 1.138 | 0.655 | - | - | - | - |
+| `Glyph.ChangingText` | 2.085 | 2.328 | 2.098 | - | - | - | - |
+| `Glyph.Update` | 1.357 | 2.173 | - | - | - | - | - |
+| `Handle.ValueTaskLifecycle1024` | 0.228 | 0.438 | 0.417 | - | - | - | - |
+| `Integration.UniTaskLifecycle1024` | 0.234 | 0.429 | 0.371 | - | - | - | - |
+| `LoopParityTests.DelayedYoyo64000` | 0.277 | 0.568 | - | - | 15.650 | - | - |
+| `RenderPackage.VolumeWeights1024` | 0.0018 | 0.026 | 0.011 | - | 0.057 | - | - |
+| `Scheduler.ManualFloat64000` | 0.249 | 0.574 | - | - | - | - | - |
+| `String.ChangingText512(False,False)` | 0.019 | 0.089 | 0.093 | - | - | - | - |
+| `String.ChangingText512(False,True)` | 0.019 | 0.080 | 0.094 | - | - | - | - |
+| `String.ChangingText512(True,False)` | 0.025 | 0.155 | 0.183 | - | - | - | - |
+| `String.ChangingText512(True,True)` | 0.024 | 0.137 | 0.170 | - | - | - | - |
+| `String.Update1024(0)` | 0.020 | 0.070 | 0.130 | - | - | - | - |
+| `String.Update1024(1)` | 0.050 | 0.071 | 0.131 | - | - | - | - |
+| `String.Update1024(2)` | 0.021 | 0.109 | 0.160 | - | - | - | - |
+| `UIText.SetTMPText256` | 0.043 | 0.096 | 0.095 | - | - | - | - |
+| `VectorProperty.Varied` | 1.814 | 2.349 | 2.034 | 10.037 | 6.038 | 8.866 | 8.775 |
+| `Vibration.Update4096(0)` | 0.030 | 0.091 | - | - | - | - | - |
+| `Vibration.Update4096(1)` | 0.068 | 0.087 | - | - | - | - | - |
+| `Vibration.Update4096(2)` | 0.063 | 0.101 | - | - | - | - | - |
 
 Churnの引数は交換する対象の間隔です。Curveの真偽値は重み、Debuggerは追跡情報の読み出し、ChangingText512は順にリッチテキストと日本語の有無を表します。String.Update1024の0・1・2は通常・スクランブル・リッチテキスト、Vibrationの0・1・2はPunch・Random Shake・Perlin Shakeです。
 
-DOTweenは `UpdateType.Manual` と `DOTween.ManualUpdate` で他と同じ手動更新にそろえ、件数・時間刻み・値の検証も同じにして別に3回起動して計測しました。毎ループのディレイを持たないため、`DelayedYoyo64000` は先頭に待機を置いた無限ループのシーケンスで書いています。`Churn` は640件の `Kill` と生成を含み、1フレームあたり0.6〜0.9秒かかりました。
+DOTweenは `UpdateType.Manual` と `DOTween.ManualUpdate` で他と同じ手動更新にそろえ、件数・時間刻み・値の検証も同じにしています。毎ループのディレイを持たないため、`DelayedYoyo64000` は先頭に待機を置いた無限ループのシーケンスで書いています。`Churn` は640件の `Kill` と生成を含み、1フレームあたり0.6〜0.9秒かかりました。
 
 MyMotionの固定テキストの文字アニメーションは、アップロードした頂点の誤差が許容値を超えたため集計から除外しました。文字差し替えの試験は頂点検証に合格したため掲載しています。

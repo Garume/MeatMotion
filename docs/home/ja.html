@@ -28,34 +28,34 @@
 </section>
 
 <section class="block">
-<h2>64,000個のfloatを1フレーム1.86 msで更新</h2>
-<p class="intro">64,000個のfloatを動かしたときのフレーム時間で、3回起動した中央値です。比較した更新31項目すべてで、MeatMotionの中央値が最短でした。</p>
+<h2>64,000個のfloatを1フレーム1.73 msで更新</h2>
+<p class="intro">64,000個のfloatを動かしたときのフレーム時間で、3回起動した中央値です。比較した更新31項目すべてで、MeatMotionが最短でした。</p>
 <div class="bench">
 <figure class="chart" aria-label="フレーム時間（ミリ秒、短いほど高速）">
-<div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.855</b></div>
-<div class="row"><span>MyMotion</span><i style="--v:21.10%"></i><b>2.099</b></div>
-<div class="row"><span>LitMotion</span><i style="--v:21.87%"></i><b>2.175</b></div>
-<div class="row"><span>Unity Tweens</span><i style="--v:68.49%"></i><b>6.813</b></div>
-<div class="row"><span>DOTween</span><i style="--v:69.80%"></i><b>6.943</b></div>
-<div class="row"><span>LeanTween</span><i style="--v:74.60%"></i><b>7.421</b></div>
-<div class="row"><span>PrimeTween</span><i style="--v:100%"></i><b>9.947</b></div>
+<div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.727</b></div>
+<div class="row"><span>MyMotion</span><i style="--v:22.68%"></i><b>2.100</b></div>
+<div class="row"><span>LitMotion</span><i style="--v:24.75%"></i><b>2.292</b></div>
+<div class="row"><span>Unity Tweens</span><i style="--v:62.41%"></i><b>5.779</b></div>
+<div class="row"><span>DOTween</span><i style="--v:63.62%"></i><b>5.891</b></div>
+<div class="row"><span>LeanTween</span><i style="--v:67.55%"></i><b>6.255</b></div>
+<div class="row"><span>PrimeTween</span><i style="--v:100%"></i><b>9.260</b></div>
 <figcaption>1フレームあたりのミリ秒、短いほど高速</figcaption>
 </figure>
 <table class="side">
 <caption>tweenの生成時間（ms）</caption>
 <thead><tr><th></th><th>float 64,000個</th><th>座標 50,000個</th></tr></thead>
 <tbody>
-<tr class="own"><td>MeatMotion</td><td>6.000</td><td>4.617</td></tr>
-<tr><td>LitMotion</td><td>12.905</td><td>13.821</td></tr>
-<tr><td>MyMotion</td><td>13.869</td><td>17.386</td></tr>
-<tr><td>PrimeTween</td><td>25.463</td><td>14.478</td></tr>
-<tr><td>DOTween</td><td>33.276</td><td>15.857</td></tr>
-<tr><td>LeanTween</td><td>23.311</td><td>13.142</td></tr>
-<tr><td>Unity Tweens</td><td>45.523</td><td>31.131</td></tr>
+<tr class="own"><td>MeatMotion</td><td>4.946</td><td>3.724</td></tr>
+<tr><td>LitMotion</td><td>11.565</td><td>10.038</td></tr>
+<tr><td>MyMotion</td><td>12.595</td><td>12.738</td></tr>
+<tr><td>PrimeTween</td><td>23.820</td><td>12.985</td></tr>
+<tr><td>DOTween</td><td>27.004</td><td>13.682</td></tr>
+<tr><td>LeanTween</td><td>14.499</td><td>8.208</td></tr>
+<tr><td>Unity Tweens</td><td>28.558</td><td>26.336</td></tr>
 </tbody>
 </table>
 </div>
-<p class="note">Unity 6000.6.5f1、Windows x64 Mono Player、Ryzen AI 9 HX 370で計測。<a href="{{benchmark}}">全項目と計測条件</a></p>
+<p class="note">Unity 6000.6.5f1、Windows x64 Mono Release Player、Ryzen AI 9 HX 370で計測（2026年12月6日にDevelopmentビルドからReleaseビルドに切り替えて測り直し）。<a href="{{benchmark}}">全項目と計測条件</a></p>
 </section>
 
 <section class="block two">

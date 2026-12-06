@@ -4,7 +4,7 @@ Find the measured performance difference, the minimum Unity version, and the cal
 
 ## When is MeatMotion faster than LitMotion?
 
-With 64,000 distinct float properties animating, median frame time was **1.855 ms** with MeatMotion and **2.175 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 6.000 and 12.905 ms respectively. Frame-time P95 was 3.785 ms and 4.812 ms respectively. [Seven-library comparison](benchmark.md)
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively. Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
 
 ## Does it run on Unity 6.3?
 

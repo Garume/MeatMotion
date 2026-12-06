@@ -8,7 +8,7 @@
 - [日本語の導入手順](https://meatmotion.garume.work/start/): Cubeを動かすコードとパッケージの追加手順。
 - [Sequences](https://meatmotion.garume.work/en/sequence/): append, join, insert, bind-time writes and parent handles.
 - [Migration from LitMotion](https://meatmotion.garume.work/en/migration/): LitMotion 2.0.2 was the comparison target. Setter order can differ. Migration of serialized old type names is unverified.
-- [Benchmarks](https://meatmotion.garume.work/en/benchmark/): 64,000 distinct float properties, Windows x64 Mono Development Player, 600 frames per launch. The median of three launch medians was 0.814 ms for MeatMotion and 1.452 ms for LitMotion 2.0.2. The corresponding P95 values were 2.610 ms and 2.965 ms. These are whole-frame timings.
+- [Benchmarks](https://meatmotion.garume.work/en/benchmark/): 64,000 distinct float properties, Windows x64 Mono Release Player, 600 frames per launch. The median of three launch medians was 1.727 ms for MeatMotion and 2.292 ms for LitMotion 2.0.2. The corresponding P95 values were 3.146 ms and 3.398 ms. These are whole-frame timings.
 - [Frequently asked questions](https://meatmotion.garume.work/en/faq/): performance, Unity version, binding and manual scheduling.
 - [Waiting and cancellation](https://meatmotion.garume.work/en/await/): direct await, ValueTask, Unity Awaitable and the effect of canceling a wait token.
 - [Update phases and clocks](https://meatmotion.garume.work/en/clocks/): time scale, fixed steps, independent worlds and per-type manual storage.

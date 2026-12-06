@@ -35,14 +35,14 @@ public sealed class MoveCube : MonoBehaviour
 
 ## 性能
 
-64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.855 ms**、LitMotion 2.0.2が **2.175 ms** でした。同じ件数のTweenを一括で生成・バインドする時間は、それぞれ6.000 msと12.905 msです。
+64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした。同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/tween-benchmarks-mobile.png">
   <img src="docs/assets/tween-benchmarks.png" alt="7ライブラリの更新・生成時間を比較した6つの棒グラフ。全数値はリンク先の比較表に掲載。" width="100%">
 </picture>
 
-Unity 6000.6.5f1のWindows x64 Mono Development Playerを3回起動して計測しました。更新の4項目は描画を含み、TransformにはMeatMotionの座標専用バッチを使いました。比較した更新31項目すべてと生成2項目で、MeatMotionの中央値が最短でした。[全項目の比較と起動別のfloat更新時間](docs/pages/benchmark.md)
+Unity 6000.6.5f1のWindows x64 Mono Release Playerを3回起動して計測しました。2026年12月6日にDevelopmentビルドからReleaseビルドに切り替えて測り直しており、それより前のREADMEの数値はDevelopmentビルドのものです。更新の4項目は描画を含み、TransformにはMeatMotionの座標専用バッチを使いました。比較した更新31項目すべてと生成2項目で、MeatMotionが最短でした。[全項目の比較と起動別のfloat更新時間](docs/pages/benchmark.md)
 
 Unity 6.3の別試験で独立したTransformを16個動かしたところ、手動更新1回はMeatMotionが0.34 µs、LitMotionが0.96 µsでした。数個のUIを動かす用途なら、この差だけで既存のTweenを移行する理由は薄いです。
 

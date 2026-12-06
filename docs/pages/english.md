@@ -34,4 +34,4 @@ The comparison covers LitMotion 2.0.2. Most code moves over by changing namespac
 
 ## Frame times
 
-With 64,000 distinct float properties animating, median frame time was **1.855 ms** with MeatMotion and **2.175 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 6.000 and 12.905 ms respectively. The Windows x64 Mono Player ran on Unity 6000.6.5f1. [Conditions and data](benchmark.md)
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively. The Windows x64 Mono Release Player ran on Unity 6000.6.5f1. [Conditions and data](benchmark.md)

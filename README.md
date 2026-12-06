@@ -35,14 +35,14 @@ public sealed class MoveCube : MonoBehaviour
 
 ## Performance
 
-With 64,000 distinct float properties animating, median frame time was **1.855 ms** with MeatMotion and **2.175 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 6.000 and 12.905 ms respectively.
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively.
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/tween-benchmarks-mobile.png">
   <img src="docs/assets/tween-benchmarks.png" alt="Whole-frame and batch creation times for seven Unity tween libraries. The linked benchmark page lists every value." width="100%">
 </picture>
 
-Three launches of a Unity 6000.6.5f1 Windows x64 Mono Development Player. The four update panels include rendering. MeatMotion used its position batch for the Transform tests. It had the lowest median in all 31 update workloads and in both creation workloads. [Full results and per-launch float timings](docs/pages/en/benchmark.md)
+Three launches of a Unity 6000.6.5f1 Windows x64 Mono Release Player. These numbers were re-measured on a Release player on December 6, 2026; earlier versions of this README used a Development Player. The four update panels include rendering. MeatMotion used its position batch for the Transform tests. It was the fastest in all 31 update workloads and in both creation workloads. [Full results and per-launch float timings](docs/pages/en/benchmark.md)
 
 At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A manual update took 0.34 µs with MeatMotion and 0.96 µs with LitMotion. If your UI runs a handful of tweens, that difference alone is a weak reason to migrate.
 

@@ -33,7 +33,7 @@ MyMotionがUnity 6.5以上を要求するため、共通比較には6.6.5f1を�
 
 ## 再実行
 
-このディレクトリで `./run-comparison.ps1 -Standalone` を実行すると、Unity 6000.6.5f1でPlayerをビルドし、結果を `.local/runs/StandaloneWindows64/` に書く。起動ごとの結果を残すには `-Results .local/runs/run-1` のように出力先を変える。Editorで試すときは `-Standalone` を外す。完了後、指定したディレクトリの `update-summary.csv` で中央値とP95を確認できる。
+このディレクトリで `./run-comparison.ps1 -Standalone` を実行すると、Unity 6000.6.5f1でPlayerをビルドし、結果を `.local/runs/StandaloneWindows64/` に書く。起動ごとの結果を残すには `-Results .local/runs/run-1` のように出力先を変える。Editorで試すときは `-Standalone` を外す。公開しているベンチマークの数値は、Developmentではないビルドで測る `-Standalone -Release` で取った。このときPlayerは `Build/Release/` にビルドされ、結果を自分で出力先に書いて終了する（`Assets/Comparison/ReleasePlayer.cs`）。完了後、指定したディレクトリの `update-summary.csv` で中央値とP95を確認できる。
 
 ## 互換性を検証する
 

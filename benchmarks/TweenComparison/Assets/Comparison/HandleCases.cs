@@ -25,7 +25,10 @@ namespace TweenPerformance
                 var copy = new MotionHandle { StorageId = h.StorageId, Index = h.Index, Version = h.Version };
                 Assert.AreEqual(12, Unity.Collections.LowLevel.Unsafe.UnsafeUtility.SizeOf<MotionHandle>());
                 Assert.That(copy == h && copy.GetHashCode() == h.GetHashCode());
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+                // Release players drop debug names, and both libraries then print their own storage ids.
                 Assert.AreEqual(LH.GetDebugName(lit), copy.GetDebugName());
+#endif
                 if (natural) { world.Tick(1); clock.Update(1); }
                 else { h.Cancel(); LH.Cancel(lit); }
                 Assert.AreEqual(LH.IsValid(lit), copy.IsValid());
