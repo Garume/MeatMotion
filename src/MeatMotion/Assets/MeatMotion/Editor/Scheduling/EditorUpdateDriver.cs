@@ -16,7 +16,7 @@ namespace MeatMotion.Editor
         static void Update()
         {
             MotionUpdateDriver.TickEditor();
-            if (!EditorApplication.isPlayingOrWillChangePlaymode) MotionUpdateDriver.NotifyAfterUpdate();
+            if (!EditorApplication.isPlayingOrWillChangePlaymode) MotionUpdateDriver.NotifyAfterTick();
         }
 
         static void OnPlayModeChanged(PlayModeStateChange state)

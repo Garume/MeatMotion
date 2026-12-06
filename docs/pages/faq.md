@@ -25,3 +25,7 @@ Unityへの導入、LitMotionとの性能差、シーケンスの挙動を、測
 ## シーケンスを今の値で止めるには？
 
 再生中のシーケンス全体を現在の値で止めるには、Runが返す親ハンドルのCancelを呼びます。有限のシーケンスを終端まで進める操作はCompleteです。既に止まっている可能性がある場合はTryCancelかTryCompleteの戻り値で結果を確認できます。[MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)
+
+## 文字が変わらないフレームでもテキストを書き直さないようにするには？
+
+BindToTextは、LitMotionと同じく毎フレームテキストを書き込みます。タイプライター演出や、"{0:0}"のような書式で表示する数値では、表示が変わらないフレームでもTextMeshProのメッシュが作り直されます。Bindの前にMotionTextSettings.SkipUnchangedTextをtrueにすると、それ以降に作るBindToTextは表示する文字列が変わったときだけ書き込みます。TextMeshProのテキスト256個の計測では、タイプライターが1フレーム4.18 msから0.89 ms、数値が1.37 msから0.21 msになりました。ただし、ほかのコードがテキストを書き換えても、値が次に変わるまで上書きしません。[MotionTextSettings](api:MotionTextSettings)

@@ -64,6 +64,7 @@ namespace MeatMotion
                 }
             }
             finally { updating = false; }
+            MotionUpdateDriver.NotifyAfterTick();
         }
 
         public void Reset()

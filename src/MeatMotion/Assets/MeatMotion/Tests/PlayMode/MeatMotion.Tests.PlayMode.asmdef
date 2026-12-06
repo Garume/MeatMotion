@@ -3,6 +3,7 @@
     "rootNamespace": "MeatMotion.Tests.PlayMode",
     "references": [
         "MeatMotion",
+        "Unity.Collections",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

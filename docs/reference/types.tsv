@@ -78,3 +78,4 @@ Extensions.VisualEffectMotionExtensions	Visual Effect Graphの公開プロパテ
 Extensions.VolumeMotionExtensions	レンダーパイプラインのVolumeのweightにfloat値を書き込みます。	Write a float tween's value to a render pipeline Volume's weight.
 Extensions.ProgressMotionExtensions	Tweenの出力をIProgressに渡し、更新ごとに進捗を通知します。	Report each bound tween value through IProgress.
 Extensions.LoggerMotionExtensions	値の変化をUnityのILoggerに渡します。書式を指定するオーバーロードもあります。	Send tween values to Unity's ILogger, optionally with a format string.
+MotionTextSettings	BindToTextの書き込み方を切り替える設定です。	Settings for how BindToText bindings write their text.
