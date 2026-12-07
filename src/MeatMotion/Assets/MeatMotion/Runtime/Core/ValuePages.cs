@@ -189,6 +189,52 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        internal static void WriteObjectValues<TValue>(MotionWorld world, ref int index, int end, double time, TValue[] values, SinkObj<TValue>[] sinks)
+        {
+            var order = world.Roots;
+            var stamps = world.Times;
+            long version = world.Revision;
+            int begin = index;
+            int i = index;
+            try
+            {
+                do
+                {
+                    int offset = i - begin;
+                    stamps[order[i]] = time;
+                    ref var sink = ref sinks[offset];
+                    sink.Setter(values[offset], sink.State);
+                    i++;
+                } while (i < end && world.Revision == version);
+            }
+            finally { index = i; }
+        }
+
+        internal static void WriteObjectValuesAt<TValue>(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values,
+            SinkObj<TValue>[] sinks)
+        {
+            int begin = index;
+            long version = world.Revision;
+            var stamps = world.Times;
+            var order = world.Roots;
+            int i = index;
+            try
+            {
+                do
+                {
+                    int slot = order[i];
+                    if (slot >= 0)
+                    {
+                        stamps[slot] = clock[i - begin];
+                        ref var sink = ref sinks[i - origin];
+                        sink.Setter(values[i - begin], sink.State);
+                    }
+                    i++;
+                } while (i < end && world.Revision == version);
+            }
+            finally { index = i; }
+        }
+
         // Pages with removed roots or differing start times: values and clock start at index,
         // sinks keep their page offsets.
         internal static void WriteValuesAt<TValue, TSink>(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values, TSink[] sinks)
