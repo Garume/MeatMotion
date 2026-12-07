@@ -9,7 +9,7 @@
 ![Unity](https://img.shields.io/badge/Unity-6.3%2B-000)
 [![docs](https://img.shields.io/badge/docs-meatmotion.garume.work-341e2a)](https://meatmotion.garume.work)
 
-v0.1.1 · [MITライセンス](LICENSE) · [English](README.md) · 日本語 · [APIリファレンス](docs/README.md#api-reference) · [LitMotionからの移行](docs/GUIDE.ja.md#既存プロジェクトの移行) · [ベンチマーク](benchmarks/TweenComparison/README.md)
+v0.2.0 · [MITライセンス](LICENSE) · [English](README.md) · 日本語 · [APIリファレンス](docs/README.md#api-reference) · [LitMotionからの移行](docs/GUIDE.ja.md#既存プロジェクトの移行) · [ベンチマーク](benchmarks/TweenComparison/README.md)
 
 <img src="docs/assets/sequence-seek.gif" alt="移動・フェード・縮小のシーケンスを一度再生したあと、1つのハンドルの sequence.Time を設定して前後にシークする様子。タイムラインにAppend・Join・Insertの区間と現在の時刻が表示される。" width="100%">
 
@@ -39,7 +39,7 @@ MeatMotionはUnity 6.3以降向けの独立したTweenライブラリです。�
     }
   ],
   "dependencies": {
-    "com.garume.meat-motion": "0.1.1"
+    "com.garume.meat-motion": "0.2.0"
   }
 }
 ```

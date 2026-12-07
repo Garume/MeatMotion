@@ -8,7 +8,7 @@ One rule for the day: reply to comments faster than you post.
 
 - [ ] Upload `docs/assets/social.png` (1200×630) at **Settings → General → Social preview**. It is already used as the docs OG image, and every share of the repo URL will show it.
 - [ ] Pin the [welcome discussion](https://github.com/Garume/MeatMotion/discussions/3).
-- [ ] Confirm https://openupm.com/packages/com.garume.meat-motion/ resolves and `0.1.1` is installable.
+- [ ] Confirm https://openupm.com/packages/com.garume.meat-motion/ resolves and `0.2.0` is installable.
 - [ ] Record a 15-second capture: start **Tools → MeatMotion → Sequence Preview**, drag the slider back and forth. This is the clip for X, Bluesky and Reddit.
 - [ ] Keep the reply to "why not LitMotion/PrimeTween" short: seekable sequences, Burst, 25% lower frame time at 64k tweens, MIT, and a migration guide. Link, do not argue.
 
@@ -102,7 +102,7 @@ Body: the r/Unity3D body, with the GIF embedded and the install block:
 
 ```json
 "scopedRegistries": [{ "name": "OpenUPM", "url": "https://package.openupm.com", "scopes": ["com.garume"] }],
-"com.garume.meat-motion": "0.1.1"
+"com.garume.meat-motion": "0.2.0"
 ```
 
 ### Unity Discord

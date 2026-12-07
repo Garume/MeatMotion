@@ -9,7 +9,7 @@
 ![Unity](https://img.shields.io/badge/Unity-6.3%2B-000)
 [![docs](https://img.shields.io/badge/docs-meatmotion.garume.work-341e2a)](https://meatmotion.garume.work)
 
-v0.1.1 · [MIT License](LICENSE) · English · [日本語](README_JA.md) · [API reference](docs/README.md#api-reference) · [Migration from LitMotion](docs/pages/en/migration.md) · [Benchmarks](benchmarks/TweenComparison/README.md)
+v0.2.0 · [MIT License](LICENSE) · English · [日本語](README_JA.md) · [API reference](docs/README.md#api-reference) · [Migration from LitMotion](docs/pages/en/migration.md) · [Benchmarks](benchmarks/TweenComparison/README.md)
 
 <img src="docs/assets/sequence-seek.gif" alt="A sequence of a move, a fade and a scale is played once, then scrubbed back and forth by setting sequence.Time on its single handle. A timeline shows the Append, Join and Insert intervals and the current time." width="100%">
 
@@ -39,7 +39,7 @@ Add a scoped registry to `Packages/manifest.json`:
     }
   ],
   "dependencies": {
-    "com.garume.meat-motion": "0.1.1"
+    "com.garume.meat-motion": "0.2.0"
   }
 }
 ```
