@@ -419,12 +419,18 @@ namespace MeatMotion
         public void Tick(double deltaTime)
         {
             CheckTime(deltaTime, nameof(deltaTime));
+            TickScheduled(deltaTime);
+            MotionUpdateDriver.NotifyAfterTick();
+        }
+
+        void TickScheduled(double deltaTime)
+        {
             // A setter can dispose a typed world and schedule a replacement during this call.
             var scheduled = ScheduledWorlds;
             TickClocks(deltaTime, deltaTime, deltaTime);
             if (scheduled != null)
                 foreach (var world in scheduled)
-                    if (!world.IsDisposed) world.Tick(deltaTime);
+                    if (!world.IsDisposed) world.TickScheduled(deltaTime);
         }
 
         internal void TickClocks(double scaled, double unscaled, double realtime)

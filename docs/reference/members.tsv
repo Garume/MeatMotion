@@ -242,3 +242,4 @@ ManagedMotionData	InvokeOnCancel	キャンセル通知を実行し、コール�
 ManagedMotionData	InvokeOnComplete	完了通知を実行し、コールバックの例外はMotionDispatcherに報告します。	Invoke the completion callback and report callback exceptions through MotionDispatcher.
 ManagedMotionData	InvokeOnLoopComplete	完了したループ数を渡して通知し、コールバックの例外はMotionDispatcherに報告します。	Notify the callback with the completed loop count and report callback exceptions through MotionDispatcher.
 FloatMotionBuilder	AsMotionBuilder	今の設定を使い切りの汎用ビルダーにコピーします。	Copy the current configuration into a single-use generic float builder.
+MotionTextSettings	SkipUnchangedText	trueにすると、それ以降に作るBindToTextは表示する文字列が変わったときだけ書き込みます。既定はfalseで、LitMotionと同じく毎フレーム書き込みます。trueでは、ほかのコードが書き換えたテキストを、値が次に変わるまで上書きしません。	When true, BindToText bindings created from then on write only when the shown string changes. False by default: like LitMotion, a binding writes every frame. When true, a text changed by other code is not overwritten until the bound value changes.

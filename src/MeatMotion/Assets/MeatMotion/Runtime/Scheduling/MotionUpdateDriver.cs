@@ -26,7 +26,7 @@ namespace MeatMotion
 
     [AddComponentMenu("")]
 #if UNITY_6000_7_OR_NEWER
-    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // EndSession resets the clocks. AfterUpdate keeps its subscribers.
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // EndSession resets the clocks. AfterTick keeps its subscribers.
 #endif
     public sealed class MotionUpdateDriver : MonoBehaviour
     {
@@ -174,15 +174,28 @@ namespace MeatMotion
         internal static void TickEditor() => editClock.Run();
 #endif
 
-        internal static event Action AfterUpdate;
-        internal static void NotifyAfterUpdate() => AfterUpdate?.Invoke();
+        // Raised after every automatic phase, manual dispatcher update and MotionWorld.Tick, so
+        // work batched by bindings (TMP character meshes) reaches the screen in the same frame.
+        internal static event Action AfterTick;
+        internal static void NotifyAfterTick() => AfterTick?.Invoke();
 
         static readonly ProfilerMarker updateMarker = new ProfilerMarker("MeatMotion.Update");
 
         static void RunUpdate()
         {
             using (updateMarker.Auto()) clocks[(int)LoopPhase.Update].Run();
-            NotifyAfterUpdate();
+            NotifyAfterTick();
+        }
+
+        static PlayerLoopSystem.UpdateFunction Runner(int index)
+        {
+            if (index == (int)LoopPhase.Update) return RunUpdate;
+            var phase = clocks[index];
+            return () =>
+            {
+                phase.Run();
+                NotifyAfterTick();
+            };
         }
 
         internal static MotionWorld World => GetWorld(LoopPhase.Update);
@@ -209,7 +222,7 @@ namespace MeatMotion
                 int count = 1;
                 foreach (var child in old) if (child.type != marker) count++;
                 var children = new PlayerLoopSystem[count];
-                children[0] = new PlayerLoopSystem { type = marker, updateDelegate = index == (int)LoopPhase.Update ? RunUpdate : clocks[index].Run };
+                children[0] = new PlayerLoopSystem { type = marker, updateDelegate = Runner(index) };
                 int pos = 1;
                 foreach (var child in old) if (child.type != marker) children[pos++] = child;
                 entries[i].subSystemList = children;

@@ -58,7 +58,7 @@ namespace MeatMotion.Extensions
         struct Slot { internal long Generation; internal TMPMotionCharacter Pose; }
         static readonly ConditionalWeakTable<TMP_Text, CharacterMesh> meshes = new();
         static List<CharacterMesh> pending = new(), flushing = new();
-        static CharacterMesh() => MotionUpdateDriver.AfterUpdate += FlushPending;
+        static CharacterMesh() => MotionUpdateDriver.AfterTick += FlushPending;
 
         readonly TMP_Text target;
         Slot[] slots = Array.Empty<Slot>();

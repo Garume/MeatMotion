@@ -25,3 +25,7 @@ Use WithScheduler(MotionScheduler.UpdateIgnoreTimeScale) to update with unscaled
 ## How do I stop a sequence at its current value?
 
 Call Cancel on the parent handle returned by Run. Complete seeks a finite sequence to its end. If it might have already stopped, TryCancel and TryComplete report whether the operation succeeded. [MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)
+
+## How do I keep BindToText from rewriting text that has not changed?
+
+Like LitMotion, BindToText writes the text every frame. For a typewriter effect, or a number shown with a format such as "{0:0}", TextMeshPro rebuilds the mesh even on frames where the shown text stays the same. Set MotionTextSettings.SkipUnchangedText to true before binding, and BindToText bindings created from then on write only when the shown string changes. With 256 TextMeshPro texts, a typewriter went from 4.18 ms to 0.89 ms per frame and a number from 1.37 ms to 0.21 ms. A text changed by other code is then not overwritten until the bound value changes. [MotionTextSettings](api:MotionTextSettings)
