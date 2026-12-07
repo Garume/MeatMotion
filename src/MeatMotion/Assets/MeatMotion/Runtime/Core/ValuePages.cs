@@ -27,7 +27,9 @@ namespace MeatMotion
                 else
                 {
                     double time = stamps[order[index]] + dt;
-                    if (time < block.EarliestEnd)
+                    // Advance the tracks before the first one that ends; Tick ends that one in order.
+                    if (!(time < block.EarliestEnd)) boundary = world.FirstEnding(ref block, index, boundary, time);
+                    if (boundary > index)
                     {
                         float t = float.NaN;
                         bool usable = true, skip = false;
@@ -238,14 +240,14 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        // Samples count roots from index at their own times. Returns false when one of them ends.
-        internal static unsafe bool SampleStaggered(MotionWorld world, float* from, float* to, float* values, FloatCurve* curves, double* clock,
+        // Samples count roots from index at their own times. Returns how many precede the first one that ends.
+        internal static unsafe int SampleStaggered(MotionWorld world, float* from, float* to, float* values, FloatCurve* curves, double* clock,
             int index, int count, int components, double dt)
         {
             fixed (int* order = world.Roots)
             fixed (double* stamps = world.Times)
                 return FloatCurveKernel.InterpolateComponentsStaggered(from, to, values, curves, order + index, stamps, clock,
-                    dt, count, components) != 0;
+                    dt, count, components);
         }
     }
 }

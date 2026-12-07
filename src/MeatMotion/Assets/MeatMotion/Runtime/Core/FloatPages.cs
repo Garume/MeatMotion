@@ -21,6 +21,8 @@ namespace MeatMotion
             int origin = index - index % MotionPage.Size;
             ref var block = ref world.Pages[index / MotionPage.Size];
             var channels = (FloatChannels)block.Channels;
+            // Stop before the next root that Tick advances on its own; the page resumes after it.
+            if (block.HasExceptions) boundary = origin + channels.NextException(index - origin, boundary - origin);
             bool sharedSetter = block.SharedSetter, sparse = block.Sparse, timeline = block.Timeline;
             var order = world.Roots;
             var stamps = world.Times;
@@ -34,8 +36,14 @@ namespace MeatMotion
                 time = stamps[order[index]] + dt;
                 if (!(time < block.EarliestEnd))
                 {
-                    MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
-                    return;
+                    // Advance the bindings before the first one that ends; Tick ends that one in order.
+                    int stop = world.FirstEnding(ref block, index, boundary, time);
+                    if (stop == index)
+                    {
+                        MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
+                        return;
+                    }
+                    boundary = stop;
                 }
                 if (first.Timed)
                 {
@@ -94,8 +102,10 @@ namespace MeatMotion
                         MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
                         return;
                     }
-                    if (sharedSetter) WriteTimeline(world, ref index, boundary, origin, setter, targets, values, clock, state, channels.Loops);
-                    else WriteTimelineEach(world, ref index, boundary, origin, setters, targets, values, clock, state, channels.Loops);
+                    // The bindings after one that ends are sampled again once Tick has ended it.
+                    int end = begin + usable;
+                    if (sharedSetter) WriteTimeline(world, ref index, end, origin, setter, targets, values, clock, state, channels.Loops);
+                    else WriteTimelineEach(world, ref index, end, origin, setters, targets, values, clock, state, channels.Loops);
                     return;
                 }
                 fixed (FloatCurve* curves = channels.Curves)
@@ -104,11 +114,16 @@ namespace MeatMotion
                     // sample each binding at its own time and stop at the first one that ends.
                     if (!float.IsNaN(t))
                         FloatCurveKernel.EvaluateShared(curves + (begin - origin), cursor, output, boundary - begin, time, t);
-                    else if (FloatCurveKernel.EvaluateStaggered(curves + (begin - origin), slots + begin, started, cursor, output,
-                        boundary - begin, dt) == 0)
+                    else
                     {
-                        MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
-                        return;
+                        int usable = FloatCurveKernel.EvaluateStaggered(curves + (begin - origin), slots + begin, started, cursor,
+                            output, boundary - begin, dt);
+                        if (usable == 0)
+                        {
+                            MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
+                            return;
+                        }
+                        boundary = begin + usable;
                     }
                 }
             }
@@ -300,11 +315,29 @@ namespace MeatMotion
             if (page < world.Pages.Length)
             {
                 ref var cached = ref world.Pages[page];
-                // A cached page remains valid for every live binding after its head.
-                if (cached.Checked && cached.End == end) return cached.Compatible && cached.Float && index >= cached.Head;
+                // A cached page remains valid for every live binding after its head, except its exceptions.
+                if (cached.Checked && cached.End == end)
+                    return cached.Compatible && cached.Float && index >= cached.Head &&
+                           !(cached.HasExceptions && ((FloatChannels)cached.Channels).IsException(index % MotionPage.Size));
             }
-            return world.Data[world.Roots[index]].Started && world.IsPageHead(index) && Build(world, index, end);
+            return world.Data[world.Roots[index]].Started && (world.IsPageHead(index) || OnlyOthersBefore(world, index)) &&
+                   Build(world, index, end);
         }
+
+        // Whether every live root before index in its page is one that this page would leave to Tick.
+        static bool OnlyOthersBefore(MotionWorld world, int index)
+        {
+            ref var head = ref world.Data[world.Roots[index]];
+            for (int i = index - index % MotionPage.Size; i < index; i++)
+            {
+                int slot = world.Roots[i];
+                if (slot >= 0 && !IsOther(ref world.Data[slot], ref head)) return false;
+            }
+            return true;
+        }
+
+        static bool IsOther(ref MotionData item, ref MotionData first) =>
+            item.SpecialPlayback || item.TimeKind != first.TimeKind || item.Advance != MotionAdvance.Float;
 
         static bool Build(MotionWorld world, int begin, int end)
         {
@@ -318,20 +351,24 @@ namespace MeatMotion
             var firstNode = first.Timed ? world.Slots[world.Roots[begin]] : null;
             double start = world.Times[world.Roots[begin]];
             double earliest = first.Duration;
-            bool compatible = true, anyTimed = first.Timed, allTimed = first.Timed, sameTimeline = true;
+            bool anyTimed = first.Timed, allTimed = first.Timed, sameTimeline = true;
             bool sameCurve = true, curved = first.Curve != null;
             bool loopCallbacks = first.Timed && firstNode.Timing.OnLoop != null;
+            Span<ulong> exceptions = stackalloc ulong[(MotionPage.Size + 63) / 64];
+            bool anyException = false;
             for (int i = begin + 1; i < end; i++)
             {
                 int slot = world.Roots[i];
                 if (slot < 0) { sparse = true; continue; }
                 ref var other = ref world.Data[slot];
-                if (!other.Started) return false; // Retry after the newly scheduled bindings have advanced.
-                if (other.SpecialPlayback || other.TimeKind != first.TimeKind || other.Advance != MotionAdvance.Float)
+                if (IsOther(ref other, ref first))
                 {
-                    compatible = false;
-                    break;
+                    // Tick advances this root on its own, between the page runs before and after it.
+                    exceptions[(i - origin) >> 6] |= 1UL << ((i - origin) & 63);
+                    anyException = true;
+                    continue;
                 }
+                if (!other.Started) return false; // Retry after the newly scheduled bindings have advanced.
                 if (other.Timed)
                 {
                     var node = world.Slots[slot];
@@ -354,14 +391,13 @@ namespace MeatMotion
             block.Float = true;
             block.Head = begin;
             block.End = end;
-            if (!compatible) return false;
             // One sample serves a page whose bindings share a timeline, or an AnimationCurve and duration.
-            bool sharedTimeline = allTimed && sameTimeline && sharedClock && sameCurve;
+            // A shared timeline does not take holes: once one is cancelled, each binding samples its own.
+            bool sharedTimeline = allTimed && sameTimeline && sharedClock && sameCurve && !sparse;
             bool timeline = anyTimed && !sharedTimeline;
             // Loop callbacks and AnimationCurves are evaluated by the scheduler, not by the kernels.
             if (timeline && (loopCallbacks || curved)) return false;
             if (!anyTimed && (!sameCurve || (curved && !sharedClock))) return false;
-            if (sharedTimeline && sparse) return false;
             sharedProgress &= sharedClock;
             bool loopKernel = anyTimed && !loopCallbacks && !curved;
             var channels = block.Channels as FloatChannels ?? new FloatChannels(MotionPage.Size);
@@ -371,10 +407,11 @@ namespace MeatMotion
             var timelines = loopKernel ? (channels.Timelines ??= new TimelineCurve[MotionPage.Size]) : null;
             var loops = loopKernel ? (channels.Loops ??= new int[MotionPage.Size]) : null;
             var targets = channels.Targets;
+            exceptions.CopyTo(channels.Exceptions);
             for (int i = begin; i < end; i++)
             {
                 int slot = world.Roots[i];
-                if (slot < 0) continue;
+                if (slot < 0 || (anyException && channels.IsException(i - origin))) continue;
                 ref var item = ref world.Data[slot];
                 targets[i - origin] = item.State;
                 if (setters != null) setters[i - origin] = item.Setter;
@@ -410,6 +447,7 @@ namespace MeatMotion
             block.SharedSetter = sharedSetter;
             block.Timeline = timeline;
             block.LoopKernel = loopKernel;
+            block.HasExceptions = anyException;
             block.EarliestEnd = earliest;
             block.Compatible = true;
             return true;

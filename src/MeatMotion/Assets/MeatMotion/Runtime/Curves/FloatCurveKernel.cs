@@ -29,8 +29,8 @@ namespace MeatMotion
     internal static unsafe class FloatCurveKernel
     {
         // Advances each binding along its own timeline. loops receives the completed loop count,
-        // with the sign bit set while a delay withholds the value. Returns 0 without a usable
-        // result when a binding ends; the scheduler then handles the page in order.
+        // with the sign bit set while a delay withholds the value. Returns how many bindings
+        // precede the first one that ends; the scheduler ends that one in order.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static int EvaluateTimelines([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
             [NoAlias] double* clock, [NoAlias] float* output, [NoAlias] int* loops, int count, double dt)
@@ -47,7 +47,7 @@ namespace MeatMotion
                 }
                 double time = stamps[slot] + dt;
                 ref var curve = ref curves[i];
-                if (!(time >= 0 && time < curve.Duration)) return 0;
+                if (!(time >= 0 && time < curve.Duration)) return i;
                 clock[i] = time;
                 float t;
                 int completed = 0;
@@ -58,7 +58,7 @@ namespace MeatMotion
                     // TimelineMath.Sample for one Restart pass: no completed loop, so its cycle is 0.
                     double elapsed = time - curve.Delay;
                     float length = curve.Length;
-                    if (length > 0 ? elapsed >= length : elapsed > 0) return 0;
+                    if (length > 0 ? elapsed >= length : elapsed > 0) return i;
                     t = EaseUtility.Evaluate(length > 0 ? (float)System.Math.Max(0, System.Math.Min(1, elapsed / length)) : 0, curve.Ease);
                     withheld = elapsed < 0 && curve.SkipDelay != 0;
                 }
@@ -66,13 +66,13 @@ namespace MeatMotion
                 {
                     t = TimelineMath.Sample(time, false, curve.Length, curve.Delay, curve.Loops, curve.DelayType, curve.LoopType,
                         ref curve, out completed, out bool delayed, out bool ended);
-                    if (ended) return 0;
+                    if (ended) return i;
                     withheld = delayed && curve.SkipDelay != 0;
                 }
                 loops[i] = withheld ? completed | int.MinValue : completed;
                 output[i] = t == 1f ? curve.To : curve.From + (curve.To - curve.From) * t;
             }
-            return 1;
+            return count;
         }
 
         // Called only for in-progress curves. Endpoints and sequence events use the scheduler.
@@ -107,13 +107,12 @@ namespace MeatMotion
             }
         }
 
-        // Advances each binding from its own time. Returns 0 without a usable result when a
-        // binding leaves its in-progress range; the scheduler then handles the page in order.
+        // Advances each binding from its own time. Returns how many bindings precede the first
+        // one that leaves its in-progress range.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static int EvaluateStaggered([NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
             [NoAlias] double* clock, [NoAlias] float* output, int count, double dt)
         {
-            int inProgress = 1;
             for (int i = 0; i < count; i++)
             {
                 int slot = order[i];
@@ -125,20 +124,19 @@ namespace MeatMotion
                 }
                 double time = stamps[slot] + dt;
                 var curve = curves[i];
-                if (!(time >= 0 && time < curve.Duration)) inProgress = 0;
+                if (!(time >= 0 && time < curve.Duration)) return i;
                 clock[i] = time;
                 output[i] = Lerp(curve, curve.Progress(time));
             }
-            return inProgress;
+            return count;
         }
 
-        // Each property advances from its own time by dt. Returns 0 without a usable result when one ends.
+        // Each property advances from its own time by dt. Returns how many precede the first one that ends.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static int InterpolateComponentsStaggered([NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values,
             [NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps, [NoAlias] double* clock,
             double dt, int count, int components)
         {
-            int inProgress = 1;
             for (int i = 0; i < count; i++)
             {
                 int slot = order[i];
@@ -149,7 +147,7 @@ namespace MeatMotion
                 }
                 double time = stamps[slot] + dt;
                 var curve = curves[i];
-                if (!(time >= 0 && time < curve.Duration)) inProgress = 0;
+                if (!(time >= 0 && time < curve.Duration)) return i;
                 clock[i] = time;
                 float t = curve.Progress(time);
                 switch (components)
@@ -160,7 +158,7 @@ namespace MeatMotion
                     default: values[i] = math.lerp(from[i], to[i], t); break;
                 }
             }
-            return inProgress;
+            return count;
         }
 
         static float Lerp(FloatCurve curve, float t) => t == 1f ? curve.To : curve.From + (curve.To - curve.From) * t;

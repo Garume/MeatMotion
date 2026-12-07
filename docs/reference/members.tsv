@@ -165,7 +165,7 @@ MotionDebugger.TrackingState	OnCancelDelegate	追跡項目が保持するキャ�
 MotionDispatcher	RegisterUnhandledExceptionHandler	未処理例外の通知先を設定します。既定の通知先はDebug.LogExceptionです。	Set the handler for unhandled errors. The default is Debug.LogException.
 MotionDispatcher	GetUnhandledExceptionHandler	現在登録されている例外の通知先を取得します。	Get the currently registered unhandled-exception handler.
 MotionDispatcher	Clear	自動更新用ストレージのTweenをクリアします。	Clear motions from automatic update storage.
-MotionDispatcher	EnsureStorageCapacity	型の組み合わせに対して自動更新用ストレージを予約します。	Reserve automatic update storage for this combination of types.
+MotionDispatcher	EnsureStorageCapacity	型の組み合わせに対して自動更新用ストレージを予約します。Updateフェーズの分はすぐに確保し、他のフェーズの分はそのフェーズで最初にモーションを作るときに確保します。	Reserve automatic update storage for this combination of types. Storage for the Update phase is allocated at once; other phases allocate theirs when they first schedule a motion of this type.
 MotionEvaluationContext	Progress	イーズとループ処理を適用した進捗です。イーズの種類によって0〜1の外にも出ます。	Eased progress after loop processing. Some eases produce values outside the zero-to-one range.
 MotionEvaluationContext	Time	評価対象のTweenの経過秒数です。	Elapsed motion time in seconds.
 MotionTimeKind	Time	JobのDeltaTime（スケール時間）を使います。	Use the job's scaled DeltaTime.
