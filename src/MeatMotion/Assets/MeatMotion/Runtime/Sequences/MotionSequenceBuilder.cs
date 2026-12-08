@@ -98,6 +98,7 @@ namespace MeatMotion
                     timeline.Parent = node;
                 }
                 node.Children = ordered;
+                node.World.Hook(node);
                 node.CancelChildrenOnComplete = state.LitLifecycle;
                 state.Items = null;
                 return configuration == null && !state.LitLifecycle

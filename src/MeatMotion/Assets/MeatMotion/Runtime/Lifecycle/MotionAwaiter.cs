@@ -40,6 +40,7 @@ namespace MeatMotion
         internal void Attach(MotionNode node)
         {
             owner = node;
+            node.World.Hook(node);
             previous = node.LastObserver;
             if (previous == null) node.Observers = this;
             else previous.next = this;

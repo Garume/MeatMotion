@@ -20,13 +20,15 @@ namespace MeatMotion
                 var order = world.Roots;
                 var stamps = world.Times;
                 ref var first = ref world.Data[order[index]];
+                // Times holds time bases: a track's time is its base plus this clock (MotionWorld.Elapsed).
+                double clock = world.Clocks[(int)first.TimeKind];
                 if (!block.SharedClock)
                 {
-                    if (page.AdvanceFlexible(world, ref index, boundary, origin, 0, float.NaN, channels.Curves, dt)) return;
+                    if (page.AdvanceFlexible(world, ref index, boundary, origin, 0, float.NaN, channels.Curves, clock)) return;
                 }
                 else
                 {
-                    double time = stamps[order[index]] + dt;
+                    double time = stamps[order[index]] + clock;
                     // Advance the tracks before the first one that ends; Tick ends that one in order.
                     if (!(time < block.EarliestEnd)) boundary = world.FirstEnding(ref block, index, boundary, time);
                     if (boundary > index)
@@ -46,12 +48,12 @@ namespace MeatMotion
                         var curves = block.SharedProgress ? null : channels.Curves;
                         if (usable && skip)
                         {
-                            while (index < boundary) stamps[order[index++]] = time;
+                            index = boundary;
                             return;
                         }
                         if (usable && (block.Sparse || index != origin))
                         {
-                            if (page.AdvanceFlexible(world, ref index, boundary, origin, time, t, curves, dt)) return;
+                            if (page.AdvanceFlexible(world, ref index, boundary, origin, time, t, curves, clock)) return;
                         }
                         else if (usable)
                         {
@@ -151,7 +153,6 @@ namespace MeatMotion
         {
             int begin = index;
             long version = world.Revision;
-            var stamps = world.Times;
             var order = world.Roots;
             // Commit each time immediately before its setter. Other handles may be read or changed there.
             int i = index;
@@ -159,8 +160,8 @@ namespace MeatMotion
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int offset = i - begin;
-                    stamps[order[i]] = time;
                     sinks[offset].Write(values[offset]);
                     i++;
                 } while (i < end && world.Revision == version);
@@ -171,7 +172,6 @@ namespace MeatMotion
         internal static void WriteStateValues<TValue, TState>(MotionWorld world, ref int index, int end, double time, TValue[] values, Sink1<TValue, TState>[] sinks)
         {
             var order = world.Roots;
-            var stamps = world.Times;
             long version = world.Revision;
             int begin = index;
             int i = index;
@@ -179,8 +179,8 @@ namespace MeatMotion
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int offset = i - begin;
-                    stamps[order[i]] = time;
                     ref var sink = ref sinks[offset];
                     sink.Setter(values[offset], sink.State1);
                     i++;
@@ -192,7 +192,6 @@ namespace MeatMotion
         internal static void WriteObjectValues<TValue>(MotionWorld world, ref int index, int end, double time, TValue[] values, SinkObj<TValue>[] sinks)
         {
             var order = world.Roots;
-            var stamps = world.Times;
             long version = world.Revision;
             int begin = index;
             int i = index;
@@ -200,8 +199,8 @@ namespace MeatMotion
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int offset = i - begin;
-                    stamps[order[i]] = time;
                     ref var sink = ref sinks[offset];
                     sink.Setter(values[offset], sink.State);
                     i++;
@@ -215,17 +214,16 @@ namespace MeatMotion
         {
             int begin = index;
             long version = world.Revision;
-            var stamps = world.Times;
             var order = world.Roots;
             int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        stamps[slot] = clock[i - begin];
                         ref var sink = ref sinks[i - origin];
                         sink.Setter(values[i - begin], sink.State);
                     }
@@ -242,17 +240,16 @@ namespace MeatMotion
         {
             int begin = index;
             long version = world.Revision;
-            var stamps = world.Times;
             var order = world.Roots;
             int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        stamps[slot] = clock[i - begin];
                         sinks[i - origin].Write(values[i - begin]);
                     }
                     i++;
@@ -266,17 +263,16 @@ namespace MeatMotion
         {
             int begin = index;
             long version = world.Revision;
-            var stamps = world.Times;
             var order = world.Roots;
             int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        stamps[slot] = clock[i - begin];
                         ref var sink = ref sinks[i - origin];
                         sink.Setter(values[i - begin], sink.State1);
                     }

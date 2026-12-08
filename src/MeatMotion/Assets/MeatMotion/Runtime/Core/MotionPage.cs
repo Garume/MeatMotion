@@ -2,6 +2,22 @@ using System;
 
 namespace MeatMotion
 {
+    internal static class BitScan
+    {
+        // The index of the lowest set bit; bits must not be 0: the bits below it, counted.
+        // Unity.Mathematics.math.tzcnt is no instruction outside Burst either. No table, so no
+        // static constructor, and short enough to be compiled into its caller.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal static int TrailingZeros(ulong bits)
+        {
+            ulong x = (bits & (ulong)-(long)bits) - 1;
+            x -= (x >> 1) & 0x5555555555555555UL;
+            x = (x & 0x3333333333333333UL) + ((x >> 2) & 0x3333333333333333UL);
+            x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0FUL;
+            return (int)((x * 0x0101010101010101UL) >> 56);
+        }
+    }
+
     // What a world has learned about one run of Size consecutive roots: whether they can advance
     // in one pass, and the copies of their bindings which that pass reads.
     internal struct MotionPage
@@ -18,14 +34,23 @@ namespace MeatMotion
         public bool Timeline, LoopKernel;
         // Exceptions: roots the page skips and Tick advances on its own (FloatChannels.Exceptions).
         public bool HasExceptions;
+        // Scaled: some binding plays at its own speed; the page reads FloatChannels.Speeds.
+        public bool Scaled;
         public double EarliestEnd;
         public PageChannels Channels;
+        // Epoch changes whenever the page is reset or built again. PagePrecompute records the
+        // epoch, tick and step it sampled the page for; a page uses those samples only if all match.
+        public int Epoch, PreEpoch, PreTask;
+        public long PreTick, ScanTick;
+        public double PreDt;
+        public byte PreKind;
 
         public void Reset()
         {
+            Epoch++;
             if (Compatible) Channels.ClearTargets();
             Checked = AcceptsHoles = Sparse = false;
-            Compatible = HasExceptions = false;
+            Compatible = HasExceptions = Scaled = false;
         }
     }
 
@@ -54,6 +79,8 @@ namespace MeatMotion
         public TimelineCurve[] Timelines;
         // Loop counts already published to the nodes.
         public int[] Loops;
+        // Each binding's playback speed, read only while the page is Scaled. Kept when the page is built again.
+        public float[] Speeds;
         // One bit per root that the page leaves to Tick: special playback, another time kind or another kind of motion.
         public readonly ulong[] Exceptions = new ulong[(MotionPage.Size + 63) / 64];
         public FloatChannels(int length) { Targets = new object[length]; }
@@ -73,7 +100,7 @@ namespace MeatMotion
             {
                 ulong bits = Exceptions[word];
                 if (word == from >> 6) bits &= ~0UL << (from & 63);
-                if (bits != 0) return Math.Min(to, (word << 6) + Unity.Mathematics.math.tzcnt(bits));
+                if (bits != 0) return Math.Min(to, (word << 6) + BitScan.TrailingZeros(bits));
             }
             return to;
         }

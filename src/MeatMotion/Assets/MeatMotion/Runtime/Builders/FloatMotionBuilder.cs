@@ -195,6 +195,14 @@ namespace MeatMotion
                 SkipValuesDuringDelay = timing.SkipDelay, ImmediateBind = immediate, Scheduler = clock
             };
         }
+        internal void Prepare(float start, float end, MotionWorld world, IMotionScheduler requested)
+        {
+            from = start;
+            to = end;
+            scheduler = world;
+            requestedScheduler = requested;
+        }
+
         internal FloatMotionBuilder WithRange(float start, float end)
         {
             var copy = this;
@@ -205,13 +213,21 @@ namespace MeatMotion
         internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot)
             => CreateNode(world, snapshot, TimeKind);
 
-        MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind)
+        internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, out int slot)
+            => CreateNode(world, snapshot, TimeKind, out slot);
+
+        MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind) =>
+            CreateNode(world, snapshot, kind, out _);
+
+        // Reaches the new motion's data through its slot and only writes its node (MotionWorld.Rent).
+        MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind, out int slot)
         {
             bool timed = timing.NeedsTimeline || duration == 0;
-            var node = world.Rent(timed ? timing.Total : duration);
+            var node = world.Rent(timed ? timing.Total : duration, out slot);
             if (timed) node.Timing = timing;
-            ref var data = ref node.Data;
+            ref var data = ref world.Data[slot];
             data.TimeKind = kind;
+            if (kind != MotionTimeKind.Time) world.SetTime(slot, 0);
             data.Timed = timed;
             data.CancelOnError = cancelOnError;
             data.From = from;
@@ -222,17 +238,18 @@ namespace MeatMotion
             if (debugName != null) node.DebugName = debugName;
             if (complete != null) node.OnComplete = complete;
             if (cancel != null) node.OnCancel = cancel;
+            if (complete != null || cancel != null) world.Hook(slot);
             return node;
         }
 
         MotionHandle Register(MotionWorld world, MotionTimeKind kind, CurveSnapshot snapshot, object state, Delegate setter)
         {
-            var node = CreateNode(world, snapshot, kind);
-            ref var data = ref node.Data;
+            CreateNode(world, snapshot, kind, out int slot);
+            ref var data = ref world.Data[slot];
             data.State = state;
             data.Setter = setter;
             data.Advance = MotionAdvance.Float;
-            return MotionDebugger.Scheduled(node, requestedScheduler);
+            return MotionDebugger.Scheduled(world, slot, requestedScheduler);
         }
     }
 }

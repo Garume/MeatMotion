@@ -21,20 +21,31 @@ namespace MeatMotion
             int origin = index - index % MotionPage.Size;
             ref var block = ref world.Pages[index / MotionPage.Size];
             var channels = (FloatChannels)block.Channels;
+            // Roots after the page's end have not joined it yet; Tick advances them on their own.
+            boundary = Math.Min(boundary, block.End);
             // Stop before the next root that Tick advances on its own; the page resumes after it.
             if (block.HasExceptions) boundary = origin + channels.NextException(index - origin, boundary - origin);
             bool sharedSetter = block.SharedSetter, sparse = block.Sparse, timeline = block.Timeline;
             var order = world.Roots;
             var stamps = world.Times;
             ref var first = ref world.Data[order[index]];
+            // Times holds time bases: a binding's time is its base plus this clock (MotionWorld.Elapsed).
+            double clock = world.Clocks[(int)first.TimeKind];
             var setter = UnsafeUtility.As<Delegate, Action<float, object>>(ref first.Setter);
             var targets = channels.Targets;
             double time = 0;
             float t = float.NaN;
+            // Set when a page whose bindings started together, each with its own duration and easing,
+            // has one that ends in this step: every binding is then sampled from its own time and the
+            // ones that end are ended in place, without leaving the page run.
+            bool ending = false;
             if (!timeline && block.SharedClock)
             {
-                time = stamps[order[index]] + dt;
-                if (!(time < block.EarliestEnd))
+                time = stamps[order[index]] + clock;
+                if (!(time < block.EarliestEnd) && !first.Timed && first.Curve == null && !block.SharedProgress &&
+                    channels.Curves != null)
+                    ending = true;
+                else if (!(time < block.EarliestEnd))
                 {
                     // Advance the bindings before the first one that ends; Tick ends that one in order.
                     int stop = world.FirstEnding(ref block, index, boundary, time);
@@ -58,7 +69,7 @@ namespace MeatMotion
                     if (loops != node.CompletedLoops) timeline = true;
                     else if (delayed && node.Timing.SkipDelay)
                     {
-                        while (index < boundary) stamps[order[index++]] = time;
+                        index = boundary;
                         return;
                     }
                 }
@@ -74,7 +85,7 @@ namespace MeatMotion
             }
             var values = world.FloatSamples;
             int begin = index;
-            if (!timeline && block.SharedClock && sharedSetter && !sparse)
+            if (!timeline && block.SharedClock && sharedSetter && !sparse && !ending)
             {
                 fixed (FloatCurve* curves = channels.Curves)
                 fixed (float* output = values)
@@ -82,53 +93,92 @@ namespace MeatMotion
                 WriteValues(world, ref index, boundary, origin, setter, targets, values, time);
                 return;
             }
-            var clock = world.ClockSamples;
             var setters = channels.Setters;
+            var speeds = block.Scaled ? channels.Speeds : null;
+            // Each binding's sample sits at i - sampleBase in values, loop samples and stops: the page's
+            // own samples start at begin, the workers' samples are indexed by root index.
+            int sampleBase = begin;
+            var stops = world.StopSamples;
+            // The bindings that end in this step, if any: ends[endsAt + k] + endsBase are their root indices.
+            var ends = world.EndSamples;
+            int endsAt = 0, endsBase = begin, endCount = 0;
             fixed (float* output = values)
-            fixed (double* cursor = clock)
             fixed (int* slots = order)
             fixed (double* started = stamps)
+            fixed (byte* stop = stops)
+            fixed (double* cursor = world.ClockSamples)
+            fixed (float* rate = speeds)
             {
                 if (timeline)
                 {
                     var state = world.LoopSamples;
-                    int usable;
-                    fixed (TimelineCurve* curves = channels.Timelines)
-                    fixed (int* loops = state)
-                        usable = FloatCurveKernel.EvaluateTimelines(curves + (begin - origin), slots + begin, started, cursor, output,
-                            loops, boundary - begin, dt);
-                    if (usable == 0)
+                    if (PagePrecompute.TryTake(world, ref block, PagePrecompute.Timeline, dt))
                     {
-                        MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
-                        return;
+                        var buffers = world.Precomputed;
+                        values = buffers.Values;
+                        state = buffers.Loops;
+                        stops = buffers.Stop;
+                        sampleBase = 0;
                     }
-                    // The bindings after one that ends are sampled again once Tick has ended it.
-                    int end = begin + usable;
-                    if (sharedSetter) WriteTimeline(world, ref index, end, origin, setter, targets, values, clock, state, channels.Loops);
-                    else WriteTimelineEach(world, ref index, end, origin, setters, targets, values, clock, state, channels.Loops);
+                    else
+                        fixed (TimelineCurve* curves = channels.Timelines)
+                        fixed (int* loops = state)
+                            FloatCurveKernel.EvaluateTimelinesAll(curves + (begin - origin), slots + begin, started,
+                                rate == null ? null : rate + (begin - origin), output, loops, stop,
+                                boundary - begin, clock);
+                    if (sharedSetter)
+                        WriteTimeline(world, ref index, boundary, origin, sampleBase, clock, speeds, setter, targets, values, stops, state, channels.Loops);
+                    else
+                        WriteTimelineEach(world, ref index, boundary, origin, sampleBase, clock, speeds, setters, targets, values, stops, state, channels.Loops);
                     return;
                 }
                 fixed (FloatCurve* curves = channels.Curves)
                 {
-                    // A shared progress comes from a timeline or an AnimationCurve; other pages
-                    // sample each binding at its own time and stop at the first one that ends.
+                    // A shared progress comes from a timeline or an AnimationCurve: every binding up to
+                    // boundary is in progress. Other pages sample each binding at its own time.
                     if (!float.IsNaN(t))
-                        FloatCurveKernel.EvaluateShared(curves + (begin - origin), cursor, output, boundary - begin, time, t);
-                    else
                     {
-                        int usable = FloatCurveKernel.EvaluateStaggered(curves + (begin - origin), slots + begin, started, cursor,
-                            output, boundary - begin, dt);
-                        if (usable == 0)
-                        {
-                            MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
-                            return;
-                        }
-                        boundary = begin + usable;
+                        FloatCurveKernel.EvaluateShared(curves + (begin - origin), cursor, output, boundary - begin, time, t);
+                        stops = MotionWorld.NoStops;
                     }
+                    else if (PagePrecompute.TryTake(world, ref block, PagePrecompute.Staggered, dt))
+                    {
+                        values = world.Precomputed.Values;
+                        stops = world.Precomputed.Stop;
+                        sampleBase = 0;
+                        ends = world.Precomputed.Ends;
+                        endsAt = endsBase = origin;
+                        endCount = PagePrecompute.EndsOf(world, ref block);
+                    }
+                    else
+                        fixed (int* list = ends)
+                            endCount = FloatCurveKernel.EvaluateStaggeredAll(curves + (begin - origin), slots + begin, started,
+                                rate == null ? null : rate + (begin - origin), output, stop,
+                                list, boundary - begin, clock);
                 }
             }
-            if (sharedSetter) WriteTimed(world, ref index, boundary, origin, setter, targets, values, clock);
-            else WriteTimedEach(world, ref index, boundary, origin, setters, targets, values, clock);
+            if (endCount > 0) TouchEnding(world, index, ends, endsAt, endsBase, endCount);
+            if (sharedSetter) WriteTimed(world, ref index, boundary, origin, sampleBase, clock, speeds, setter, targets, values, stops, channels.Curves);
+            else WriteTimedEach(world, ref index, boundary, origin, sampleBase, clock, speeds, setters, targets, values, stops, channels.Curves);
+        }
+
+        // Reads the node of every binding that ends in this page before the page writes any value.
+        // The nodes are rarely in the cache; read one after another in this short loop, the
+        // processor fetches them at the same time instead of waiting for each one in the write loop.
+        static int touched;
+        static void TouchEnding(MotionWorld world, int index, int[] ends, int at, int rootBase, int count)
+        {
+            var order = world.Roots;
+            var slots = world.Slots;
+            int sum = 0;
+            for (int k = 0; k < count; k++)
+            {
+                int i = rootBase + ends[at + k];
+                if (i < index) continue;
+                int slot = order[i];
+                if (slot >= 0) sum += slots[slot].CompletedLoops;
+            }
+            touched += sum;
         }
 
         // The write loops are separate methods: each is compiled on its own, and a failing setter
@@ -136,15 +186,13 @@ namespace MeatMotion
         static void WriteValue(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float value, double time)
         {
-            var order = world.Roots;
-            var stamps = world.Times;
             long version = world.Revision;
             int i = index;
             try
             {
                 do
                 {
-                    stamps[order[i]] = time;
+                    world.AdvancedTo = i + 1;
                     setter(value, targets[i - origin]);
                     i++;
                 } while (i < end && world.Revision == version);
@@ -157,19 +205,16 @@ namespace MeatMotion
             object[] targets, float value, double time)
         {
             var order = world.Roots;
-            var stamps = world.Times;
             long version = world.Revision;
             int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
-                    {
-                        stamps[slot] = time;
                         setter(value, targets[i - origin]);
-                    }
                     i++;
                 } while (i < end && world.Revision == version);
             }
@@ -180,15 +225,13 @@ namespace MeatMotion
         static void WriteValues(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float[] values, double time)
         {
-            var order = world.Roots;
-            var stamps = world.Times;
             long version = world.Revision;
             int begin = index, i = index;
             try
             {
                 do
                 {
-                    stamps[order[i]] = time;
+                    world.AdvancedTo = i + 1;
                     setter(values[i - begin], targets[i - origin]);
                     i++;
                 } while (i < end && world.Revision == version);
@@ -196,22 +239,89 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        static void WriteTimed(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
-            object[] targets, float[] values, double[] clock)
+        // The loops below take a sample per binding: values[i - begin], with stops[i - begin] set for a
+        // binding that leaves its range in this step. Every binding advances its start time by dt,
+        // as its sample did. A binding that leaves its range is ended in place, the way Tick ends one
+        // (Seek). The loop goes on as long as that only removed the binding from its page.
+        static bool End(MotionWorld world, int slot, double time, ref long version)
+        {
+            PageStats.CountSeek();
+            world.Slots[slot].Seek(time, ticking: true);
+            return Settled(world, slot, ref version);
+        }
+
+        // Ends a binding of a page without timing that reaches its end with nothing hooked to it: it
+        // writes the value Seek writes and releases the motion as Release does, but reads nothing
+        // from the node, which in a large world is rarely in the cache. Tweens that end on their own
+        // all the time (UI, effects) spend most of their ending there. If the write throws or runs
+        // user code that changes the world, the node finishes the way Seek would.
+        static bool EndPlain(MotionWorld world, int slot, int index, double time, in FloatCurve curve,
+            Action<float, object> setter, object target, ref long version)
+        {
+            PageStats.CountSeek();
+            var node = world.Slots[slot];
+            // A seek or a speed change from the setter moves the time base.
+            double start = world.Times[slot];
+            node.BeginPlainEnd();
+            float progress = EaseUtility.Evaluate(1f, curve.Ease);
+            bool failed = false;
+            try { setter(progress == 1f ? curve.To : UnityEngine.Mathf.LerpUnclamped(curve.From, curve.To, progress), target); }
+            catch (Exception ex)
+            {
+                MotionDispatcher.Report(ex);
+                failed = true;
+            }
+            if (failed || world.Revision != version || world.Times[slot] != start)
+            {
+                node.FinishPlainEnd(failed);
+                return Settled(world, slot, ref version);
+            }
+            world.EndPlain(node, slot, index, time);
+            version = world.Revision;
+            return true;
+        }
+
+        // Whether the loop may go on after ending the binding in slot: the end only removed it.
+        static bool Settled(MotionWorld world, int slot, ref long version)
+        {
+            long now = world.Revision;
+            if (now == version) return true;
+            if (now != version + 1 || world.RootOf(slot) >= 0) return false;
+            version = now;
+            return true;
+        }
+
+        static void WriteTimed(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
+            object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
         {
             var order = world.Roots;
             var stamps = world.Times;
             long version = world.Revision;
-            int begin = index, i = index;
+            int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        stamps[slot] = clock[i - begin];
-                        setter(values[i - begin], targets[i - origin]);
+                        if (stops[i - begin] != 0)
+                        {
+                            double time = stamps[slot] + (speeds == null ? clock : clock * speeds[i - origin]);
+                            bool on = time >= curves[i - origin].Duration && world.EndsPlain(slot)
+                                ? EndPlain(world, slot, i, time, in curves[i - origin], setter, targets[i - origin], ref version)
+                                : End(world, slot, time, ref version);
+                            if (!on)
+                            {
+                                i++;
+                                break;
+                            }
+                        }
+                        else
+                        {
+                            setter(values[i - begin], targets[i - origin]);
+                        }
                     }
                     i++;
                 } while (i < end && world.Revision == version);
@@ -221,29 +331,41 @@ namespace MeatMotion
 
         // samples holds each binding's completed loops, with the sign bit set while a skipped
         // delay withholds its value. A new loop count is published before the setter runs.
-        static void WriteTimeline(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
-            object[] targets, float[] values, double[] clock, int[] samples, int[] published)
+        static void WriteTimeline(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
+            object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
             var order = world.Roots;
             var stamps = world.Times;
             long version = world.Revision;
-            int begin = index, i = index;
+            int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        int sample = samples[i - begin];
-                        int completed = sample & int.MaxValue;
-                        stamps[slot] = clock[i - begin];
-                        if (completed != published[i - origin])
+                        if (stops[i - begin] != 0)
                         {
-                            published[i - origin] = completed;
-                            world.Slots[slot].CompletedLoops = completed;
+                            double time = stamps[slot] + (speeds == null ? clock : clock * speeds[i - origin]);
+                            if (!End(world, slot, time, ref version))
+                            {
+                                i++;
+                                break;
+                            }
                         }
-                        if (sample >= 0) setter(values[i - begin], targets[i - origin]);
+                        else
+                        {
+                            int sample = samples[i - begin];
+                            int completed = sample & int.MaxValue;
+                            if (completed != published[i - origin])
+                            {
+                                published[i - origin] = completed;
+                                world.Slots[slot].CompletedLoops = completed;
+                            }
+                            if (sample >= 0) setter(values[i - begin], targets[i - origin]);
+                        }
                     }
                     i++;
                 } while (i < end && world.Revision == version);
@@ -251,29 +373,85 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, Delegate[] setters,
-            object[] targets, float[] values, double[] clock, int[] samples, int[] published)
+        static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
+            object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
             var order = world.Roots;
             var stamps = world.Times;
             long version = world.Revision;
-            int begin = index, i = index;
+            int i = index;
             try
             {
                 do
                 {
+                    world.AdvancedTo = i + 1;
                     int slot = order[i];
                     if (slot >= 0)
                     {
-                        int sample = samples[i - begin];
-                        int completed = sample & int.MaxValue;
-                        stamps[slot] = clock[i - begin];
-                        if (completed != published[i - origin])
+                        if (stops[i - begin] != 0)
                         {
-                            published[i - origin] = completed;
-                            world.Slots[slot].CompletedLoops = completed;
+                            double time = stamps[slot] + (speeds == null ? clock : clock * speeds[i - origin]);
+                            if (!End(world, slot, time, ref version))
+                            {
+                                i++;
+                                break;
+                            }
                         }
-                        if (sample >= 0)
+                        else
+                        {
+                            int sample = samples[i - begin];
+                            int completed = sample & int.MaxValue;
+                            if (completed != published[i - origin])
+                            {
+                                published[i - origin] = completed;
+                                world.Slots[slot].CompletedLoops = completed;
+                            }
+                            if (sample >= 0)
+                            {
+                                var call = setters[i - origin];
+                                UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
+                            }
+                        }
+                    }
+                    i++;
+                } while (i < end && world.Revision == version);
+            }
+            finally { index = i; }
+        }
+
+        static void WriteTimedEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
+            object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
+        {
+            var order = world.Roots;
+            var stamps = world.Times;
+            long version = world.Revision;
+            int i = index;
+            try
+            {
+                do
+                {
+                    world.AdvancedTo = i + 1;
+                    int slot = order[i];
+                    if (slot >= 0)
+                    {
+                        if (stops[i - begin] != 0)
+                        {
+                            double time = stamps[slot] + (speeds == null ? clock : clock * speeds[i - origin]);
+                            bool on;
+                            if (time >= curves[i - origin].Duration && world.EndsPlain(slot))
+                            {
+                                var call = setters[i - origin];
+                                on = EndPlain(world, slot, i, time, in curves[i - origin],
+                                    UnsafeUtility.As<Delegate, Action<float, object>>(ref call), targets[i - origin], ref version);
+                            }
+                            else on = End(world, slot, time, ref version);
+                            if (!on)
+                            {
+                                i++;
+                                break;
+                            }
+                        }
+                        else
                         {
                             var call = setters[i - origin];
                             UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
@@ -285,28 +463,41 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        static void WriteTimedEach(MotionWorld world, ref int index, int end, int origin, Delegate[] setters,
-            object[] targets, float[] values, double[] clock)
+        // Takes a binding's new speed (speed) or a seek into its page in place, when the page samples
+        // each binding at its own time: the page drops only the samples taken ahead of the change.
+        // Returns false when the page must be built again: one that shares a clock, one without
+        // per-binding speeds, or one that leaves this binding to Tick.
+        internal static bool Retime(MotionWorld world, int index, bool speed)
         {
-            var order = world.Roots;
-            var stamps = world.Times;
-            long version = world.Revision;
-            int begin = index, i = index;
-            try
+            int page = index / MotionPage.Size;
+            if (index < 0 || page >= world.Pages.Length) return false;
+            ref var block = ref world.Pages[page];
+            if (!block.Checked || !block.Compatible || !block.Float || block.SharedClock || index < block.Head || index >= block.End)
+                return false;
+            var channels = (FloatChannels)block.Channels;
+            if (block.HasExceptions && channels.IsException(index % MotionPage.Size)) return false;
+            int slot = world.Roots[index];
+            if (slot < 0) return false;
+            if (speed)
             {
-                do
-                {
-                    int slot = order[i];
-                    if (slot >= 0)
-                    {
-                        var call = setters[i - origin];
-                        stamps[slot] = clock[i - begin];
-                        UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
-                    }
-                    i++;
-                } while (i < end && world.Revision == version);
+                ref var item = ref world.Data[slot];
+                if (!block.Scaled || (item.SpecialPlayback && !item.Scaled)) return false;
+                // A worker may be reading this page's speeds.
+                PagePrecompute.Leave(world, ref block);
+                channels.Speeds[index % MotionPage.Size] = world.Slots[slot].Speed;
             }
-            finally { index = i; }
+            block.Epoch++;
+            world.Revision++;
+            return true;
+        }
+
+        // After a seek that Retime kept in its page: the loops the seek published to the node.
+        internal static void Published(MotionWorld world, int index, MotionNode node)
+        {
+            ref var block = ref world.Pages[index / MotionPage.Size];
+            if (!block.Checked || !block.Timeline || world.Roots[index] != node.Slot) return;
+            var loops = ((FloatChannels)block.Channels).Loops;
+            if (loops != null) loops[index % MotionPage.Size] = node.CompletedLoops;
         }
 
         static bool Find(MotionWorld world, int index, int end)
@@ -318,6 +509,10 @@ namespace MeatMotion
                 // A cached page remains valid for every live binding after its head, except its exceptions.
                 if (cached.Checked && cached.End == end)
                     return cached.Compatible && cached.Float && index >= cached.Head &&
+                           !(cached.HasExceptions && ((FloatChannels)cached.Channels).IsException(index % MotionPage.Size));
+                // Roots appended since the page was built join it once they have started.
+                if (cached.Checked && cached.End < end && cached.Compatible && cached.Float && Extend(world, ref cached, end))
+                    return index >= cached.Head && index < cached.End &&
                            !(cached.HasExceptions && ((FloatChannels)cached.Channels).IsException(index % MotionPage.Size));
             }
             return world.Data[world.Roots[index]].Started && (world.IsPageHead(index) || OnlyOthersBefore(world, index)) &&
@@ -337,13 +532,15 @@ namespace MeatMotion
         }
 
         static bool IsOther(ref MotionData item, ref MotionData first) =>
-            item.SpecialPlayback || item.TimeKind != first.TimeKind || item.Advance != MotionAdvance.Float;
+            (item.SpecialPlayback && !item.Scaled) || item.TimeKind != first.TimeKind || item.Advance != MotionAdvance.Float;
 
         static bool Build(MotionWorld world, int begin, int end)
         {
             int page = begin / MotionPage.Size;
             if (page >= world.Pages.Length) Array.Resize(ref world.Pages, 1 + (world.RootCount - 1) / MotionPage.Size);
             ref var block = ref world.Pages[page];
+            // A worker may be reading this page's channels.
+            PagePrecompute.Leave(world, ref block);
             block.Reset();
             int origin = begin - begin % MotionPage.Size;
             bool sparse = begin != origin, sharedProgress = true, sharedEndpoints = true, sharedClock = true, sharedSetter = true;
@@ -354,6 +551,7 @@ namespace MeatMotion
             bool anyTimed = first.Timed, allTimed = first.Timed, sameTimeline = true;
             bool sameCurve = true, curved = first.Curve != null;
             bool loopCallbacks = first.Timed && firstNode.Timing.OnLoop != null;
+            bool scaled = first.Scaled;
             Span<ulong> exceptions = stackalloc ulong[(MotionPage.Size + 63) / 64];
             bool anyException = false;
             for (int i = begin + 1; i < end; i++)
@@ -368,7 +566,12 @@ namespace MeatMotion
                     anyException = true;
                     continue;
                 }
-                if (!other.Started) return false; // Retry after the newly scheduled bindings have advanced.
+                // Roots created since the last tick end the page; it takes them once they have started (Extend).
+                if (!other.Started)
+                {
+                    end = i;
+                    break;
+                }
                 if (other.Timed)
                 {
                     var node = world.Slots[slot];
@@ -381,6 +584,7 @@ namespace MeatMotion
                 sameCurve &= ReferenceEquals(first.Curve, other.Curve) && (first.Curve == null || first.Duration == other.Duration);
                 curved |= other.Curve != null;
                 sharedClock &= world.Times[slot] == start;
+                scaled |= other.Scaled;
                 sharedSetter &= ReferenceEquals(other.Setter, first.Setter);
                 sharedProgress &= other.Duration == first.Duration && other.Ease == first.Ease;
                 sharedEndpoints &= BitConverter.SingleToInt32Bits(other.From) == BitConverter.SingleToInt32Bits(first.From)
@@ -391,6 +595,8 @@ namespace MeatMotion
             block.Float = true;
             block.Head = begin;
             block.End = end;
+            // Bindings at their own speeds drift apart: each samples its own time.
+            if (scaled) sharedClock = false;
             // One sample serves a page whose bindings share a timeline, or an AnimationCurve and duration.
             // A shared timeline does not take holes: once one is cancelled, each binding samples its own.
             bool sharedTimeline = allTimed && sameTimeline && sharedClock && sameCurve && !sparse;
@@ -407,38 +613,16 @@ namespace MeatMotion
             var timelines = loopKernel ? (channels.Timelines ??= new TimelineCurve[MotionPage.Size]) : null;
             var loops = loopKernel ? (channels.Loops ??= new int[MotionPage.Size]) : null;
             var targets = channels.Targets;
+            var speeds = scaled ? (channels.Speeds ??= new float[MotionPage.Size]) : null;
             exceptions.CopyTo(channels.Exceptions);
             for (int i = begin; i < end; i++)
             {
                 int slot = world.Roots[i];
                 if (slot < 0 || (anyException && channels.IsException(i - origin))) continue;
-                ref var item = ref world.Data[slot];
-                targets[i - origin] = item.State;
-                if (setters != null) setters[i - origin] = item.Setter;
-                if (curves != null)
-                    curves[i - origin] = new FloatCurve { From = item.From, To = item.To,
-                        Duration = item.Duration, Ease = item.Ease };
-                if (timelines != null)
-                {
-                    var curve = new TimelineCurve { Duration = item.Duration, From = item.From, To = item.To, Ease = item.Ease };
-                    loops[i - origin] = 0;
-                    if (item.Timed)
-                    {
-                        var node = world.Slots[slot];
-                        curve.Timed = node.Timing.Loops == 1 && node.Timing.DelayType == DelayType.FirstLoop &&
-                            node.Timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
-                        curve.Length = node.Timing.Length;
-                        curve.Delay = node.Timing.Delay;
-                        curve.Loops = node.Timing.Loops;
-                        curve.DelayType = node.Timing.DelayType;
-                        curve.LoopType = node.Timing.LoopType;
-                        curve.SkipDelay = node.Timing.SkipDelay ? (byte)1 : (byte)0;
-                        loops[i - origin] = node.CompletedLoops;
-                    }
-                    timelines[i - origin] = curve;
-                }
+                Store(world, slot, i - origin, targets, setters, curves, timelines, loops, speeds);
             }
             block.Channels = channels;
+            block.Scaled = scaled;
             block.Sparse = sparse;
             block.AcceptsHoles = !sharedTimeline;
             block.SharedProgress = sharedProgress;
@@ -450,6 +634,96 @@ namespace MeatMotion
             block.HasExceptions = anyException;
             block.EarliestEnd = earliest;
             block.Compatible = true;
+            return true;
+        }
+
+        // Copies what a page run reads about the binding in slot into position at of the page.
+        static void Store(MotionWorld world, int slot, int at, object[] targets, Delegate[] setters, FloatCurve[] curves,
+            TimelineCurve[] timelines, int[] loops, float[] speeds)
+        {
+            ref var item = ref world.Data[slot];
+            targets[at] = item.State;
+            if (speeds != null) speeds[at] = item.Scaled ? world.Slots[slot].Speed : 1f;
+            if (setters != null) setters[at] = item.Setter;
+            if (curves != null)
+                curves[at] = new FloatCurve { From = item.From, To = item.To, Duration = item.Duration, Ease = item.Ease };
+            if (timelines != null)
+            {
+                var curve = new TimelineCurve { Duration = item.Duration, From = item.From, To = item.To, Ease = item.Ease };
+                loops[at] = 0;
+                if (item.Timed)
+                {
+                    var node = world.Slots[slot];
+                    curve.Timed = node.Timing.Loops == 1 && node.Timing.DelayType == DelayType.FirstLoop &&
+                        node.Timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
+                    curve.Length = node.Timing.Length;
+                    curve.Delay = node.Timing.Delay;
+                    curve.Loops = node.Timing.Loops;
+                    curve.DelayType = node.Timing.DelayType;
+                    curve.LoopType = node.Timing.LoopType;
+                    curve.SkipDelay = node.Timing.SkipDelay ? (byte)1 : (byte)0;
+                    loops[at] = node.CompletedLoops;
+                }
+                timelines[at] = curve;
+            }
+        }
+
+        // Adds the roots appended after a page was built, up to end or the first one that has not
+        // started, without building the page again. A page whose bindings each sample their own time
+        // (a timeline page or a staggered page) takes any binding that Build would have accepted with
+        // its others. Anything that would change how the page runs, such as a shared clock, a new
+        // setter in a page that shares one, a curve or a loop callback, builds the page again instead.
+        // UI code that keeps creating a few tweens every frame appends to the last page this way.
+        static bool Extend(MotionWorld world, ref MotionPage block, int end)
+        {
+            var channels = (FloatChannels)block.Channels;
+            bool timeline = block.Timeline;
+            if (!block.AcceptsHoles || (timeline ? !block.LoopKernel || channels.Timelines == null :
+                    block.SharedClock || channels.Curves == null))
+            {
+                block.Reset();
+                return false;
+            }
+            // A worker may be reading this page's channels.
+            PagePrecompute.Leave(world, ref block);
+            int origin = block.Head - block.Head % MotionPage.Size;
+            ref var first = ref world.Data[world.Roots[block.Head]];
+            var setters = block.SharedSetter ? null : channels.Setters;
+            var curves = timeline ? null : channels.Curves;
+            var timelines = timeline ? channels.Timelines : null;
+            var loops = timeline ? channels.Loops : null;
+            int i = block.End;
+            for (; i < end; i++)
+            {
+                int at = i - origin;
+                ulong bit = 1UL << (at & 63);
+                channels.Exceptions[at >> 6] &= ~bit;
+                int slot = world.Roots[i];
+                if (slot < 0)
+                {
+                    channels.ClearTarget(at);
+                    block.Sparse = true;
+                    continue;
+                }
+                ref var item = ref world.Data[slot];
+                if (IsOther(ref item, ref first))
+                {
+                    channels.ClearTarget(at);
+                    channels.Exceptions[at >> 6] |= bit;
+                    block.HasExceptions = true;
+                    continue;
+                }
+                if (!item.Started) break;
+                if (item.Curve != null || (setters == null && !ReferenceEquals(item.Setter, first.Setter)) || (item.Scaled && !block.Scaled) ||
+                    (timeline ? item.Timed && world.Slots[slot].Timing.OnLoop != null : item.Timed))
+                {
+                    block.Reset();
+                    return false;
+                }
+                Store(world, slot, at, channels.Targets, setters, curves, timelines, loops, block.Scaled ? channels.Speeds : null);
+            }
+            block.End = i;
+            block.Epoch++;
             return true;
         }
     }

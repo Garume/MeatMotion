@@ -69,6 +69,8 @@ namespace MeatMotion.Tests.PlayMode
         // 5 three start ticks. 6 and 7 end in the order they started, which vacates whole pages.
         // 8 one pass after a random delay. 9 random timelines without loop callbacks.
         // 10 same start and endpoints with random durations, so bindings end one by one.
+        // 11 as 3 without loop callbacks, driven like UI: many seeks and speed changes every tick,
+        //    including pauses (speed 0) and reverse play, so pages keep per-binding speeds.
         static Plan[] MakePlans(Random random, int profile)
         {
             var plans = new Plan[Count];
@@ -147,14 +149,14 @@ namespace MeatMotion.Tests.PlayMode
                         ha[i] = Create(plans[i], big, a[i]);
                         hb[i] = Create(plans[i], small[i / Group], b[i]);
                     }
-                    int actions = random.Next(6);
+                    int actions = profile == 11 ? 20 + random.Next(40) : random.Next(6);
                     for (int n = 0; n < actions && created > 0; n++)
                     {
                         int i = random.Next(created);
                         bool active = ha[i].IsActive();
                         if (active != hb[i].IsActive()) { Fail(tick, i, "active state differs before an action"); continue; }
                         if (!active) continue;
-                        switch (random.Next(5))
+                        switch (profile == 11 ? 2 + random.Next(4) : random.Next(5))
                         {
                             case 0: ha[i].Cancel(); hb[i].Cancel(); break;
                             case 1:
@@ -170,7 +172,7 @@ namespace MeatMotion.Tests.PlayMode
                                 ha[i].Time = time; hb[i].Time = time;
                                 break;
                             case 3:
-                                float speed = random.Next(3) * .75f;
+                                float speed = profile == 11 ? (random.Next(6) - 1) * .5f : random.Next(3) * .75f;
                                 ha[i].PlaybackSpeed = speed; hb[i].PlaybackSpeed = speed;
                                 break;
                             default:
@@ -209,10 +211,11 @@ namespace MeatMotion.Tests.PlayMode
         }
 
         [Test]
-        public void PagesMatchWorldsOfSix([Range(0, 10)] int profile)
+        public void PagesMatchWorldsOfSix([Range(0, 11)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
+            long carried = PageCarry.Carried;
             try
             {
                 var failures = new List<string>();
@@ -221,6 +224,199 @@ namespace MeatMotion.Tests.PlayMode
                 if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
             }
             finally { MotionDebugger.Enabled = tracked; }
+            TestContext.WriteLine($"profile {profile}: {PageCarry.Carried - carried} pages carried through compaction");
+        }
+
+        // Motions that end on their own at different times and are created again at once, as UI and
+        // effects do: their holes keep starting Compact, which carries the pages (PageCarry). Kind 0
+        // is plain, 1 adds delays and loops (timeline pages), 2 mixes two setters. Both worlds must
+        // agree after every tick, with and without samples from the job workers.
+        [Test]
+        public void RecreatedPagesMatchWorldsOfSix([Values(0, 1, 2)] int kind, [Values(false, true)] bool precompute)
+        {
+            bool tracked = MotionDebugger.Enabled;
+            int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
+            long carried = PageCarry.Carried;
+            MotionDebugger.Enabled = false;
+            // Every tick samples ahead: no timing decides it (PagePrecompute.Tuner).
+            if (precompute) PagePrecompute.MinBindings = PagePrecompute.MaxTuned = 1;
+            var failures = new List<string>();
+            var random = new Random(7 + kind);
+            var big = new MotionWorld();
+            var small = new MotionWorld[(Count + Group - 1) / Group];
+            for (int i = 0; i < small.Length; i++) small[i] = new MotionWorld();
+            var a = new Cell[Count];
+            var b = new Cell[Count];
+            var ha = new MotionHandle[Count];
+            var hb = new MotionHandle[Count];
+            void Start(int i)
+            {
+                var plan = new Plan
+                {
+                    From = (float)random.NextDouble() * 10 - 5,
+                    To = (float)random.NextDouble() * 10 + 5,
+                    Duration = .05f + (float)random.NextDouble() * .6f,
+                    Ease = Eases[random.Next(Eases.Length)],
+                    Immediate = random.Next(4) != 0,
+                    Loops = kind == 1 && random.Next(3) == 0 ? 2 : 1,
+                    LoopType = (LoopType)random.Next(4),
+                    Delay = kind == 1 && random.Next(3) == 0 ? (float)random.NextDouble() * .2f : 0f,
+                    SetterB = kind == 2 && random.Next(2) == 0,
+                    Victim = -1,
+                };
+                a[i] = new Cell { Handles = ha };
+                b[i] = new Cell { Handles = hb };
+                ha[i] = Create(plan, big, a[i]);
+                hb[i] = Create(plan, small[i / Group], b[i]);
+            }
+            try
+            {
+                for (int i = 0; i < Count; i++) Start(i);
+                for (int tick = 0; tick < Ticks && failures.Count == 0; tick++)
+                {
+                    double dt = random.Next(10) == 0 ? .1 : 1d / 60;
+                    big.Tick(dt);
+                    foreach (var world in small) world.Tick(dt);
+                    for (int i = 0; i < Count && failures.Count < 6; i++)
+                    {
+                        if (!(Math.Abs(a[i].Value - b[i].Value) <= 1e-4f * Math.Max(1f, Math.Abs(b[i].Value))))
+                            failures.Add(FormattableString.Invariant($"kind {kind} tick {tick} index {i}: value {a[i].Value:R} expected {b[i].Value:R}"));
+                        if (a[i].Writes != b[i].Writes)
+                            failures.Add($"kind {kind} tick {tick} index {i}: writes {a[i].Writes} expected {b[i].Writes}");
+                        bool active = ha[i].IsActive();
+                        if (active != hb[i].IsActive())
+                            failures.Add($"kind {kind} tick {tick} index {i}: active {active} expected {!active}");
+                        else if (active && !(Math.Abs(ha[i].Time - hb[i].Time) <= 1e-9 * Math.Max(1, Math.Abs(hb[i].Time))))
+                            failures.Add(FormattableString.Invariant($"kind {kind} tick {tick} index {i}: time {ha[i].Time:R} expected {hb[i].Time:R}"));
+                        else if (!active) Start(i);
+                    }
+                }
+            }
+            finally
+            {
+                big.Dispose();
+                foreach (var world in small) world.Dispose();
+                MotionDebugger.Enabled = tracked;
+                PagePrecompute.MinBindings = min;
+                PagePrecompute.MaxTuned = tuned;
+            }
+            if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+            TestContext.WriteLine($"kind {kind}: {PageCarry.Carried - carried} pages carried through compaction");
+            Assert.That(PageCarry.Carried - carried, Is.GreaterThan(0), "no page was carried through compaction");
+        }
+
+        // A page ends motions with nothing hooked to them itself (FloatPages.EndPlain). The last write
+        // may throw, with or without cancelOnError, or cancel or seek another motion of the world;
+        // every world must report the same errors and end the same motions as worlds of six.
+        [Test]
+        public void PlainEndsMatchWorldsOfSix([Values(false, true)] bool cancelOnError)
+        {
+            const int count = 1200;
+            var handler = MotionDispatcher.GetUnhandledExceptionHandler();
+            int errorsA = 0, errorsB = 0;
+            bool inA = false;
+            MotionDispatcher.RegisterUnhandledExceptionHandler(_ => { if (inA) errorsA++; else errorsB++; });
+            var big = new MotionWorld();
+            var small = new MotionWorld[(count + Group - 1) / Group];
+            for (int i = 0; i < small.Length; i++) small[i] = new MotionWorld();
+            var a = new Cell[count];
+            var b = new Cell[count];
+            var ha = new MotionHandle[count];
+            var hb = new MotionHandle[count];
+            var random = new Random(3);
+            var failures = new List<string>();
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    float duration = .05f + (float)random.NextDouble() * .5f;
+                    int behaviour = random.Next(12);
+                    int victim = random.Next(count);
+                    MotionHandle Make(MotionWorld world, Cell cell, MotionHandle[] handles) =>
+                        MMotion.Create(0f, 10f, duration).WithScheduler(world).WithEase(Eases[i % Eases.Length])
+                            .WithCancelOnError(cancelOnError).Bind(cell, (v, c) =>
+                            {
+                                c.Value = v;
+                                c.Writes++;
+                                if (v != 10f) return;
+                                if (behaviour == 0) throw new InvalidOperationException("last write");
+                                if (behaviour == 1 && handles[victim].IsActive()) handles[victim].Cancel();
+                                if (behaviour == 2 && handles[victim].IsActive()) handles[victim].Time = 0;
+                            });
+                    a[i] = new Cell();
+                    b[i] = new Cell();
+                    ha[i] = Make(big, a[i], ha);
+                    hb[i] = Make(small[i / Group], b[i], hb);
+                }
+                for (int tick = 0; tick < 50 && failures.Count < 6; tick++)
+                {
+                    inA = true;
+                    big.Tick(1d / 60);
+                    inA = false;
+                    foreach (var world in small) world.Tick(1d / 60);
+                    if (errorsA != errorsB) failures.Add($"tick {tick}: {errorsA} errors expected {errorsB}");
+                    for (int i = 0; i < count && failures.Count < 6; i++)
+                    {
+                        if (!(Math.Abs(a[i].Value - b[i].Value) <= 1e-4f * Math.Max(1f, Math.Abs(b[i].Value))) || a[i].Writes != b[i].Writes)
+                            failures.Add(FormattableString.Invariant($"tick {tick} index {i}: value {a[i].Value:R} ({a[i].Writes}) expected {b[i].Value:R} ({b[i].Writes})"));
+                        if (ha[i].IsActive() != hb[i].IsActive())
+                            failures.Add($"tick {tick} index {i}: active {ha[i].IsActive()} expected {hb[i].IsActive()}");
+                    }
+                }
+            }
+            finally
+            {
+                MotionDispatcher.RegisterUnhandledExceptionHandler(handler);
+                big.Dispose();
+                foreach (var world in small) world.Dispose();
+            }
+            if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+            Assert.That(errorsA, Is.GreaterThan(0));
+        }
+
+        // A world between PagePrecompute.MinBindings and MaxTuned bindings keeps whichever way its
+        // ticks were faster, with or without the workers, and runs few ticks the other way.
+        [Test]
+        public void TunerKeepsTheFasterWay([Values(false, true)] bool workersFaster)
+        {
+            var tuner = new PagePrecompute.Tuner();
+            int other = 0;
+            for (int tick = 0; tick < 4000; tick++)
+            {
+                bool on = tuner.Begin(4096);
+                tuner.Record(on == workersFaster ? 1.0 : 1.5);
+                if (tick >= 2000 && on != workersFaster) other++;
+            }
+            Assert.AreEqual(workersFaster, tuner.Prefers);
+            // Once settled, a probe of three ticks every 1,024.
+            Assert.LessOrEqual(other, 8, "ticks run the slower way after settling");
+
+            // Noise within 5% does not change the way.
+            tuner = new PagePrecompute.Tuner();
+            var random = new Random(3);
+            for (int tick = 0; tick < 2000; tick++)
+            {
+                tuner.Begin(4096);
+                tuner.Record(1.0 + 0.04 * random.NextDouble());
+            }
+            Assert.IsTrue(tuner.Prefers);
+        }
+
+        // The same scenarios with every kernel page sampled ahead on the job workers (PagePrecompute),
+        // which a real world does only from PagePrecompute.MinBindings bindings.
+        [Test]
+        public void PrecomputedPagesMatchWorldsOfSix([Range(0, 11)] int profile)
+        {
+            int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
+            long taken = PagePrecompute.Taken;
+            PagePrecompute.MinBindings = PagePrecompute.MaxTuned = 1;
+            try { PagesMatchWorldsOfSix(profile); }
+            finally
+            {
+                PagePrecompute.MinBindings = min;
+                PagePrecompute.MaxTuned = tuned;
+            }
+            TestContext.WriteLine($"profile {profile}: {PagePrecompute.Taken - taken} page runs used precomputed samples");
         }
     }
 }

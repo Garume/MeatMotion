@@ -16,6 +16,14 @@ namespace MeatMotion
         static readonly TrackingList tracked = new TrackingList();
         public static IReadOnlyList<TrackingState> Items => tracked;
 
+        // A handle to a motion just created in slot, made without reading its node.
+        internal static MotionHandle Scheduled(MotionWorld world, int slot, IMotionScheduler scheduler)
+        {
+            var handle = new MotionHandle(world, slot);
+            if (Enabled) AddTracking(handle, scheduler);
+            return handle;
+        }
+
         internal static MotionHandle Scheduled(MotionNode node, IMotionScheduler scheduler)
         {
             var handle = new MotionHandle(node);
@@ -83,6 +91,7 @@ namespace MeatMotion
                 entry.CreatedOnEditor = false;
 #endif
                 node.TrackingIndex = slots.Count;
+                node.World.Hook(node);
                 slots.Add(entry);
                 Count++;
             }

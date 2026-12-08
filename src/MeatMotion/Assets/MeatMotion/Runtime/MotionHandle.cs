@@ -5,6 +5,13 @@ namespace MeatMotion
     public struct MotionHandle : IEquatable<MotionHandle>
     {
         public int StorageId, Index, Version;
+        internal MotionHandle(MotionWorld world, int slot)
+        {
+            StorageId = world.StorageId;
+            Index = slot;
+            Version = world.Versions[slot];
+        }
+
         internal MotionHandle(MotionNode node)
         {
             StorageId = node.World.StorageId;
@@ -51,15 +58,22 @@ namespace MeatMotion
             {
                 if (float.IsNaN(value) || float.IsInfinity(value)) throw new ArgumentOutOfRangeException(nameof(value));
                 var node = RequireRoot();
+                // The root keeps its elapsed time and goes on from it at the new speed.
+                double elapsed = node.World.Elapsed(node.Slot);
                 node.Speed = value;
                 node.Data.SpecialPlayback = node.Preserved || value != 1f;
-                node.World.InvalidatePage(node.RootIndex);
+                node.Data.Scaled = !node.Preserved && value != 1f && value >= 0f;
+                node.World.SetTime(node.Slot, elapsed);
+                // UI code pauses, resumes and slows tweens often: a page that keeps per-binding
+                // speeds takes the new one in place instead of being built again.
+                if (!FloatPages.Retime(node.World, node.RootIndex, true)) node.World.InvalidatePage(node.RootIndex);
             }
         }
         public MotionHandle Preserve()
         {
             var node = RequireRoot();
             node.Preserved = node.Data.SpecialPlayback = true;
+            node.Data.Scaled = false;
             node.World.InvalidatePage(node.RootIndex);
             return this;
         }
@@ -70,8 +84,13 @@ namespace MeatMotion
             {
                 if (double.IsNaN(value) || double.IsInfinity(value)) throw new ArgumentOutOfRangeException(nameof(value));
                 var node = RequireRoot();
-                node.World.InvalidatePage(node.RootIndex);
+                // A page whose bindings each keep their own time reads the new time from the world:
+                // only its samples taken ahead are dropped. Other pages are built again.
+                int index = node.RootIndex;
+                bool kept = FloatPages.Retime(node.World, index, false);
+                if (!kept) node.World.InvalidatePage(index);
                 node.Seek(value);
+                if (kept) FloatPages.Published(node.World, index, node);
             }
         }
         public void Complete()

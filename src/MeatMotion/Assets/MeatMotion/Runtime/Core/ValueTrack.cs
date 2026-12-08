@@ -70,6 +70,11 @@ namespace MeatMotion
 
     internal abstract class ValueTrack
     {
+        static int lastKind;
+        // A number for each closed ValueTrack type, so that creation can tell whether a slot's
+        // track has the type it needs without reading the track (MotionWorld.TrackKinds).
+        internal static int NextKind() => System.Threading.Interlocked.Increment(ref lastKind);
+        internal abstract int Kind { get; }
         internal abstract void Describe(MotionDebugger.TrackingState state);
         internal abstract ValuePage CreatePage(int capacity);
         internal abstract void SampleSkipped(float progress);
@@ -103,6 +108,8 @@ namespace MeatMotion
         where TSink : struct, IValueSink<TValue>
     {
         internal override void Describe(MotionDebugger.TrackingState state) => state.SetTypes<TValue, TOptions, TAdapter>();
+        internal static readonly int KindId = NextKind();
+        internal override int Kind => KindId;
         internal MotionNode Node;
         internal TValue From, To;
         internal TOptions Options;
