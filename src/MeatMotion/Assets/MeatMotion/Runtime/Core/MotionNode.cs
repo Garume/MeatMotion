@@ -69,6 +69,7 @@ namespace MeatMotion
             int generation = Version;
             ref var data = ref Data;
             data.Started = true;
+            if (!ticking) World.ConfirmStart(Slot);
             World.SetTime(Slot, time);
             if (!data.Timed && !Ended && time >= 0 && time < data.Duration)
             {
@@ -134,9 +135,12 @@ namespace MeatMotion
             lastSeekDelayed = false;
         }
 
-        // The rest of Seek after a last write that failed or changed the world.
-        internal void FinishPlainEnd(bool failed)
+        // The rest of Seek after a last write that failed or changed the world. generation is the
+        // motion's version before the write: user code there may have reset the world and reused the
+        // slot for another motion, which this must not end.
+        internal void FinishPlainEnd(bool failed, int generation)
         {
+            if (Version != generation) return;
             if (failed && Active && Data.CancelOnError) Release(false);
             if (!Active || !Ended) return;
             if (!Owned && !Preserved) Release(true);

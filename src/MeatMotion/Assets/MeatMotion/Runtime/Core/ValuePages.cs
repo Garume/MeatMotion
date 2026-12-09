@@ -159,7 +159,7 @@ namespace MeatMotion
             // That includes tweens started together with different durations or eases: a page that
             // shares their clock stops at each one that ends and leaves it to Tick, while a timeline
             // page ends it in place (with 64,000 Vector3 tweens that end and are created again, about
-            // 450 a frame went back to Tick: records/2026-12-08-goal-beat-litmotion, section 43).
+            // 450 a frame went back to Tick).
             if ((!compatible || !sharedClock || !sharedProgress) && BuildTimeline<T>(world, ref block, begin, end, firstTrack))
                 return true;
             block.Checked = true;
@@ -367,9 +367,20 @@ namespace MeatMotion
                                 ahead[at >> 6] |= 1UL << (at & 63);
                                 if (completed > previous && world.Slots[slot].Timing.OnLoop != null) looped = world.Slots[slot];
                             }
-                            int generation = looped?.Version ?? 0;
-                            if (sample >= 0) sinks[i - origin].Write(values[i - valueBase]);
-                            if (looped != null) FloatPages.LoopCompleted(looped, generation, completed);
+                            if (looped == null)
+                            {
+                                if (sample >= 0) sinks[i - origin].Write(values[i - valueBase]);
+                            }
+                            else
+                            {
+                                int generation = looped.Version;
+                                if (sample >= 0)
+                                {
+                                    try { sinks[i - origin].Write(values[i - valueBase]); }
+                                    catch (Exception ex) { FloatPages.LoopWriteFailed(looped, generation, ex); }
+                                }
+                                FloatPages.LoopCompleted(looped, generation);
+                            }
                         }
                     }
                     i++;
@@ -391,6 +402,7 @@ namespace MeatMotion
             published[at] = 1;
             // A seek or a speed change from the setter moves the time base.
             double start = world.Times[slot];
+            int generation = node.Version;
             node.BeginPlainEnd();
             bool failed = false;
             try { sink.Write(value); }
@@ -403,7 +415,7 @@ namespace MeatMotion
             // then Release, which notifies them, ends it.
             if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlainValue(slot))
             {
-                node.FinishPlainEnd(failed);
+                node.FinishPlainEnd(failed, generation);
                 return FloatPages.Settled(world, slot, ref version);
             }
             world.EndPlainTrack(node, slot, index, time);

@@ -22,6 +22,8 @@ namespace MeatMotion.Tests.PlayMode
             public Vector3 V;
             public Color C;
             public int Writes, Completed, Cancelled, LoopCalls;
+            public bool Seeked;
+            public readonly List<int> LoopArgs = new List<int>();
             public MotionHandle[] Handles;
             public int Victim = -1, LoopVictim = -1;
             public float Threshold;
@@ -610,10 +612,10 @@ namespace MeatMotion.Tests.PlayMode
             Assert.IsNull(error, error?.Message);
         }
 
-        // After the tick in which a tween ends, its handle no longer resolves, as LitMotion's does once
-        // its update removes the motion: whether a page (40 in a world) or Tick (3) ended it.
+        // A handle to a tween that ended in a tick still resolves until the next tick, as LitMotion keeps a
+        // completed motion until its next update, whether a page (40 in a world) or Tick (3) ended it.
         [Test]
-        public void HandlesOfEndedTweensAfterTheTick([Values(0, 1)] int kind, [Values(3, 40)] int count)
+        public void HandlesOfEndedTweensResolveUntilTheNextTick([Values(0, 1)] int kind, [Values(3, 40)] int count)
         {
             var world = new MotionWorld();
             var handles = new MotionHandle[count];
@@ -621,24 +623,205 @@ namespace MeatMotion.Tests.PlayMode
             {
                 var cell = new Cell();
                 handles[i] = kind == 0
-                    ? MMotion.Create(0f, 1f, .1f).WithScheduler(world).Bind(cell, static (v, c) => c.Value = v)
-                    : MMotion.Create(Vector3.zero, Vector3.one, .1f).WithScheduler(world).Bind(cell, static (v, c) => c.V = v);
+                    ? MMotion.Create(0f, 1f, .05f).WithScheduler(world).Bind(cell, static (v, c) => c.Value = v)
+                    : MMotion.Create(Vector3.zero, Vector3.one, .05f).WithScheduler(world).Bind(cell, static (v, c) => c.V = v);
             }
-            for (int t = 0; t < 6; t++) world.Tick(1d / 30);
+            world.Tick(.1);
             for (int i = 0; i < count; i++)
             {
                 Assert.IsFalse(handles[i].IsActive(), $"motion {i}");
-                Assert.Throws<InvalidOperationException>(() => _ = handles[i].TotalDuration, $"motion {i}");
+                Assert.DoesNotThrow(() => _ = handles[i].TotalDuration, $"motion {i} right after the tick it ended in");
             }
-            // A later creation and tick do not bring them back.
+            // A creation before the next tick does not take their slots.
             var other = MMotion.Create(0f, 1f, 1f).WithScheduler(world).Bind(new Cell(), static (v, c) => c.Value = v);
-            world.Tick(1d / 30);
+            for (int i = 0; i < count; i++)
+                Assert.DoesNotThrow(() => _ = handles[i].TotalDuration, $"motion {i} after another creation");
+            world.Tick(.1);
             for (int i = 0; i < count; i++)
             {
                 Assert.IsFalse(handles[i].IsActive(), $"motion {i}");
-                Assert.Throws<InvalidOperationException>(() => _ = handles[i].TotalDuration, $"motion {i}");
+                Assert.Throws<InvalidOperationException>(() => _ = handles[i].TotalDuration, $"motion {i} after the next tick");
             }
             Assert.IsTrue(other.IsActive());
+        }
+
+        // The last write of a tween resets the world, creates as many tweens as there were (one of them
+        // takes the same slot) and throws. Ending the first tween must not cancel any new one.
+        [Test]
+        public void LastWriteThatResetsTheWorldLeavesTheNewTween([Values(0, 1)] int kind, [Values(3, 40)] int count)
+        {
+            var handler = MotionDispatcher.GetUnhandledExceptionHandler();
+            int errors = 0;
+            MotionDispatcher.RegisterUnhandledExceptionHandler(_ => errors++);
+            // The debugger observes every tween, which keeps pages from ending them on their own.
+            bool tracked = MotionDebugger.Enabled;
+            MotionDebugger.Enabled = false;
+            var world = new MotionWorld();
+            try
+            {
+                var fresh = new MotionHandle[count];
+                bool reset = false;
+                MotionHandle Make(float duration, Cell cell, bool first) => kind == 0
+                    ? MMotion.Create(0f, 1f, duration).WithScheduler(world).WithCancelOnError(true).Bind(cell, (v, c) =>
+                    {
+                        c.Value = v;
+                        if (first && v == 1f && !reset) Last();
+                    })
+                    : MMotion.Create(Vector3.zero, Vector3.one, duration).WithScheduler(world).WithCancelOnError(true).Bind(cell, (v, c) =>
+                    {
+                        c.V = v;
+                        if (first && v == Vector3.one && !reset) Last();
+                    });
+                void Last()
+                {
+                    reset = true;
+                    world.ResetWithoutCallbacks();
+                    for (int i = 0; i < count; i++) fresh[i] = Make(1f, new Cell(), false);
+                    throw new InvalidOperationException("last write");
+                }
+                // The first tween ends in the third tick, when a page holds it.
+                for (int i = 0; i < count; i++) Make(i == 0 ? .25f : 1f, new Cell(), i == 0);
+                for (int t = 0; t < 3; t++) world.Tick(.1);
+                Assert.IsTrue(reset);
+                Assert.AreEqual(1, errors);
+                for (int i = 0; i < count; i++) Assert.IsTrue(fresh[i].IsActive(), $"tween {i} created in the last write was ended");
+                world.Tick(.1);
+                for (int i = 0; i < count; i++) Assert.IsTrue(fresh[i].IsActive(), $"tween {i}");
+            }
+            finally
+            {
+                MotionDispatcher.RegisterUnhandledExceptionHandler(handler);
+                MotionDebugger.Enabled = tracked;
+                world.Dispose();
+            }
+        }
+
+        // Runs the same looping tweens in one world (pages) and in worlds of four (one at a time) and
+        // compares what each tween's setter and loop callback saw.
+        static List<string> LoopsAgree(int kind, Func<MotionWorld, Cell, int, MotionHandle[], MotionHandle> make, int count = 40, int ticks = 40)
+        {
+            var big = new MotionWorld();
+            var small = new MotionWorld[count / 4];
+            for (int i = 0; i < small.Length; i++) small[i] = new MotionWorld();
+            var a = new Cell[count];
+            var b = new Cell[count];
+            var ha = new MotionHandle[count];
+            var hb = new MotionHandle[count];
+            var failures = new List<string>();
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    a[i] = new Cell();
+                    b[i] = new Cell();
+                    ha[i] = make(big, a[i], i, ha);
+                    hb[i] = make(small[i / 4], b[i], i, hb);
+                }
+                for (int tick = 0; tick < ticks && failures.Count < 6; tick++)
+                {
+                    big.Tick(1d / 30);
+                    foreach (var world in small) world.Tick(1d / 30);
+                    for (int i = 0; i < count && failures.Count < 6; i++)
+                    {
+                        if (a[i].Writes != b[i].Writes || a[i].LoopCalls != b[i].LoopCalls || string.Join(",", a[i].LoopArgs) != string.Join(",", b[i].LoopArgs))
+                            failures.Add($"tick {tick} index {i}: writes {a[i].Writes}, loops [{string.Join(",", a[i].LoopArgs)}] expected {b[i].Writes}, [{string.Join(",", b[i].LoopArgs)}]");
+                        if (ha[i].IsActive() != hb[i].IsActive())
+                            failures.Add($"tick {tick} index {i}: active {ha[i].IsActive()} expected {hb[i].IsActive()}");
+                    }
+                }
+            }
+            finally
+            {
+                big.Dispose();
+                foreach (var world in small) world.Dispose();
+            }
+            return failures;
+        }
+
+        // Every write throws, also the ones at loop boundaries: the loop callback still runs unless the
+        // error cancelled the tween, on a page as for a tween advanced on its own.
+        [Test]
+        public void LoopCallbacksAfterThrowingWrites([Values(0, 1)] int kind, [Values(false, true)] bool cancelOnError)
+        {
+            var handler = MotionDispatcher.GetUnhandledExceptionHandler();
+            MotionDispatcher.RegisterUnhandledExceptionHandler(_ => { });
+            List<string> failures;
+            try
+            {
+                failures = LoopsAgree(kind, (world, cell, i, handles) =>
+                {
+                    float duration = .1f + i % 5 * .03f;
+                    if (kind == 0)
+                        return MMotion.Create(0f, 1f, duration).WithScheduler(world).WithLoops(-1).WithCancelOnError(cancelOnError).WithImmediateBind(false)
+                            .WithOnLoopComplete(n => { cell.LoopCalls++; cell.LoopArgs.Add(n); })
+                            .Bind(cell, (v, c) => { c.Value = v; c.Writes++; throw new InvalidOperationException("write"); });
+                    return MMotion.Create(Vector3.zero, Vector3.one, duration).WithScheduler(world).WithLoops(-1).WithCancelOnError(cancelOnError).WithImmediateBind(false)
+                        .WithOnLoopComplete(n => { cell.LoopCalls++; cell.LoopArgs.Add(n); })
+                        .Bind(cell, (v, c) => { c.V = v; c.Writes++; throw new InvalidOperationException("write"); });
+                });
+            }
+            finally { MotionDispatcher.RegisterUnhandledExceptionHandler(handler); }
+            if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+        }
+
+        // At its first loop boundary a tween's setter seeks the tween back into its first loop. The loop
+        // callback gets the count the tween has after the write, on a page as on its own.
+        [Test]
+        public void LoopCallbackAfterASelfSeek([Values(0, 1)] int kind)
+        {
+            var failures = LoopsAgree(kind, (world, cell, i, handles) =>
+            {
+                float duration = .2f + i % 5 * .05f;
+                void Seen(float x, Cell c)
+                {
+                    c.Writes++;
+                    // A restarted loop shows a smaller value than the last write.
+                    if (x < c.Value && !c.Seeked)
+                    {
+                        c.Seeked = true;
+                        handles[i].Time = .01;
+                    }
+                    c.Value = x;
+                }
+                if (kind == 0)
+                    return MMotion.Create(0f, 1f, duration).WithScheduler(world).WithLoops(-1)
+                        .WithOnLoopComplete(n => { cell.LoopCalls++; cell.LoopArgs.Add(n); })
+                        .Bind(cell, (v, c) => Seen(v, c));
+                return MMotion.Create(Vector3.zero, Vector3.one, duration).WithScheduler(world).WithLoops(-1)
+                    .WithOnLoopComplete(n => { cell.LoopCalls++; cell.LoopArgs.Add(n); })
+                    .Bind(cell, (v, c) => Seen(v.x, c));
+            });
+            if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+        }
+
+        // The first tween's setter seeks the last tween, created in the same tick and not reached yet, and
+        // then puts it in a sequence. The seek started it, so the sequence must refuse it, on a page (40 in
+        // a world) as with Tick advancing the tweens one at a time (3 in a world).
+        [Test]
+        public void SequenceRefusesATweenStartedByASeek([Values(3, 40)] int count)
+        {
+            var world = new MotionWorld();
+            var handles = new MotionHandle[count];
+            Exception error = null;
+            bool appended = false;
+            for (int i = 0; i < count; i++)
+            {
+                int index = i;
+                var cell = new Cell();
+                handles[i] = MMotion.Create(Vector3.zero, Vector3.one, .5f + i % 5 * .1f).WithScheduler(world).WithImmediateBind(false)
+                    .Bind(cell, (v, c) =>
+                    {
+                        c.V = v;
+                        if (index != 0 || appended) return;
+                        appended = true;
+                        handles[count - 1].Time = .1;
+                        try { MSequence.Create(world).Append(handles[count - 1]).Run(); }
+                        catch (Exception e) { error = e; }
+                    });
+            }
+            world.Tick(1d / 30);
+            Assert.IsTrue(appended);
+            Assert.IsInstanceOf<ArgumentException>(error, "a sequence took a tween that a seek had started");
         }
 
         // A world that ran its pages on the workers and then shrinks lets go of the arrays it kept pinned.

@@ -140,6 +140,28 @@ namespace MeatMotion
             earlyStarts[earlyStartCount++] = index + 1;
         }
 
+        // A seek from user code starts the motion in slot for real: it no longer counts as one a page
+        // marked Started ahead of the update (see earlyStarts).
+        internal void ConfirmStart(int slot)
+        {
+            if (earlyStartCount == 0) return;
+            int root = rootOf[slot];
+            if (root < AdvancedTo || root >= tickEnd) return;
+            for (int i = 0; i < earlyStartCount; i += 2)
+            {
+                int first = earlyStarts[i], last = earlyStarts[i + 1];
+                if (root < first || root >= last) continue;
+                // Split [first, last) around root.
+                if (earlyStartCount + 2 > earlyStarts.Length) Array.Resize(ref earlyStarts, earlyStarts.Length * 2);
+                Array.Copy(earlyStarts, i + 2, earlyStarts, i + 4, earlyStartCount - i - 2);
+                earlyStarts[i + 1] = root;
+                earlyStarts[i + 2] = root + 1;
+                earlyStarts[i + 3] = last;
+                earlyStartCount += 2;
+                return;
+            }
+        }
+
         // Whether the motion in slot has started, as user code sees it (see earlyStarts).
         internal bool StartedForUser(int slot)
         {
@@ -778,11 +800,8 @@ namespace MeatMotion
                     if (emptyPages > 0 && (long)emptyPages * MotionPage.Size * 2 >= holes) DropEmptyPages();
                     if (ShouldCompact) Compact();
                 }
-                // Motions that pages ended this tick give their slots back now, as Release does, rather
-                // than at the next tick: the motions created after the update (a game recreating the
-                // tweens that ended) then reuse nodes and tracks that this short loop just brought into
-                // the cache.
-                ReclaimRetired();
+                // Motions that ended this tick keep their slots until the next tick, as LitMotion keeps a
+                // completed motion until its next update: their handles still resolve until then.
                 settledRoots = RootCount;
             }
             finally

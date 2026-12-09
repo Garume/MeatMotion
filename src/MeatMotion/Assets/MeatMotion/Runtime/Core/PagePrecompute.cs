@@ -25,14 +25,14 @@ namespace MeatMotion
     [BurstCompile]
     internal static unsafe class PagePrecompute
     {
-        // Below this many sampled bindings, the main thread samples everything itself (measured: see
-        // records/2026-12-08-goal-beat-litmotion).
+        // Below this many sampled bindings, the main thread samples everything itself
+        // (measured on one 12-core, 24-thread desktop with the workloads of benchmarks/Audit; other machines may want other values).
         internal static int MinBindings = 2048;
         // From this many sampled bindings on, the workers always run (see Tuner).
         internal static int MaxTuned = 16384;
         // The main thread calls the setters at roughly half the rate one worker samples, so a few
-        // workers stay ahead of it. More only spin beside the main thread and slow it down (measured:
-        // see records/2026-12-08-goal-beat-litmotion).
+        // workers stay ahead of it. More only spin beside the main thread and slow it down
+        // (measured on one 12-core, 24-thread desktop with the workloads of benchmarks/Audit; other machines may want other values).
         internal static int MaxWorkers = 2;
         const int MaxPagedWorkers = 8;
         // One more worker for each PagesPerWorker pages past the first (Workers).
@@ -507,7 +507,7 @@ namespace MeatMotion
         // This replaced a rule that added a worker whenever the main thread caught up and sampled pages
         // itself (WaitFor): it rose to about 8 workers at 4,096 bindings, where the main thread catches
         // up because the workers start late, not because they are few. Measured under CoreCLR, frame
-        // median in us, fixed counts (records/2026-12-08-goal-beat-litmotion, section 18):
+        // median in us, fixed counts, on the machine above:
         //   4,096 bindings, UI-like / ending / delays-loops-cancels: 2 workers 42 / 47 / 39,
         //     4 workers 43-46 / 53-65 / 41-43, 8 workers 57-72 / 67-68 / 54-58, the old rule 54-56 / 67 / 54-59.
         //   64,000 bindings: 2 workers 727 / 962 / 494, 4 workers 485 / 971 / 478, 8 workers 475 / 893 / 506.
@@ -520,7 +520,7 @@ namespace MeatMotion
         // spends its tick on ending and creating tweens rather than on setters, fewer workers are enough
         // and the others only get in its way: with 64,000 tweens that end and are created again, IL2CPP
         // took about 1,000 us a frame with this rule alone (it went down to 2 workers) and about
-        // 1,270 us with 5 workers, against LitMotion's 1,050 (section 19). One more worker when the main
+        // 1,270 us with 5 workers. One more worker when the main
         // thread sampled more than an eighth of the pages, up to Workers(pages); one fewer, down to
         // MaxWorkers, after 60 ticks in a row where it sampled at most a 32nd. A tick with few pages says
         // little either way.

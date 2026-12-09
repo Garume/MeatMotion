@@ -262,6 +262,7 @@ namespace MeatMotion
             var node = world.Slots[slot];
             // A seek or a speed change from the setter moves the time base.
             double start = world.Times[slot];
+            int generation = node.Version;
             node.BeginPlainEnd();
             float progress = EaseUtility.Evaluate(1f, curve.Ease);
             bool failed = false;
@@ -275,7 +276,7 @@ namespace MeatMotion
             // then Release, which notifies them, ends it.
             if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlain(slot))
             {
-                node.FinishPlainEnd(failed);
+                node.FinishPlainEnd(failed, generation);
                 return Settled(world, slot, ref version);
             }
             world.EndPlain(node, slot, index, time);
@@ -373,9 +374,20 @@ namespace MeatMotion
                                 node.LoopsField = completed;
                                 if (completed > before && node.Timing.OnLoop != null) looped = node;
                             }
-                            int generation = looped?.Version ?? 0;
-                            if (sample >= 0) setter(values[i - begin], targets[i - origin]);
-                            if (looped != null) LoopCompleted(looped, generation, completed);
+                            if (looped == null)
+                            {
+                                if (sample >= 0) setter(values[i - begin], targets[i - origin]);
+                            }
+                            else
+                            {
+                                int generation = looped.Version;
+                                if (sample >= 0)
+                                {
+                                    try { setter(values[i - begin], targets[i - origin]); }
+                                    catch (Exception ex) { LoopWriteFailed(looped, generation, ex); }
+                                }
+                                LoopCompleted(looped, generation);
+                            }
                         }
                     }
                     i++;
@@ -384,13 +396,22 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        // A loop callback after the binding's value, as MotionNode.Advance calls it: once per step with the
-        // completed loop count, unless the write released or reused the motion.
-        internal static void LoopCompleted(MotionNode node, int generation, int completed)
+        // A loop callback after the binding's value, as MotionNode.Seek calls it: once per step with the
+        // loop count the node has after the write (the setter may seek its own motion), unless the write
+        // released or reused the motion.
+        internal static void LoopCompleted(MotionNode node, int generation)
         {
             if (!node.Active || node.Version != generation) return;
-            try { node.Timing.OnLoop?.Invoke(completed); }
+            try { node.Timing.OnLoop?.Invoke(node.CompletedLoops); }
             catch (Exception ex) { MotionDispatcher.Report(ex); }
+        }
+
+        // A write at a loop boundary that threw, handled as MotionNode.ApplySample does, so that the loop
+        // callback still runs unless the error cancelled the motion.
+        internal static void LoopWriteFailed(MotionNode node, int generation, Exception ex)
+        {
+            MotionDispatcher.Report(ex);
+            if (node.Active && node.Version == generation && node.Data.CancelOnError) node.Release(false);
         }
 
         static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
@@ -437,9 +458,14 @@ namespace MeatMotion
                             if (sample >= 0)
                             {
                                 var call = setters[i - origin];
-                                UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
+                                if (looped == null) UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
+                                else
+                                {
+                                    try { UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]); }
+                                    catch (Exception ex) { LoopWriteFailed(looped, generation, ex); }
+                                }
                             }
-                            if (looped != null) LoopCompleted(looped, generation, completed);
+                            if (looped != null) LoopCompleted(looped, generation);
                         }
                     }
                     i++;
