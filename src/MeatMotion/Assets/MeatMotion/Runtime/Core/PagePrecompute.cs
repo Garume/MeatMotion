@@ -131,14 +131,13 @@ namespace MeatMotion
             public int[] Ends = Array.Empty<int>();
             // Samples of value pages, four floats per root index; allocated once a value page is sampled.
             public float[] Components = Array.Empty<float>();
-            // A copy of MotionWorld.Times taken when the tick starts, which the workers read instead.
-            // The main thread writes the times of the page it has reached; workers that read Times
-            // for the pages ahead would hold those lines, and each write would wait for its line
-            // to come back (most of all when the threads run on cores that share no cache). Once
-            // tweens have ended and been created again, one line of Times also holds the times of
-            // motions from many pages. Copying 64,000 times takes 30-40 us and makes the main
-            // thread's page writes 70-130 us faster under Mono, IL2CPP and CoreCLR alike, also
-            // while the slots are still in order (ui-mixed at 64,000).
+            // What the workers read while the main thread runs the tick: Roots and Times in place (Start),
+            // and each page's curves or timelines and start and end values. The main thread writes
+            // these during the tick only through user code (a seek, a speed change, a cancel or a new
+            // tween), which changes the page's Epoch or the world's Revision; TryTake then ignores that
+            // page's samples and the page is sampled again on the main thread. The workers write only
+            // Values, Loops, Stop, Ends, Components and States, which the main thread reads after
+            // a page is Done.
             public Task[] Tasks = Array.Empty<Task>();
             // One cache line per page: the main thread reads a page's state while workers change
             // the states of the pages after it.
@@ -155,6 +154,8 @@ namespace MeatMotion
             public long[] Seen = Array.Empty<long>();
             public ulong[] Pins = Array.Empty<ulong>();
             public GCHandle[] Handles = Array.Empty<GCHandle>();
+            // How many places hold an array, so a tick without workers lets go of them cheaply (LetGo).
+            public int HeldCount;
             public int TaskCount;
             // The pages the main thread sampled itself this tick while it waited for the workers (WaitFor).
             // How many workers the next tick starts (Adapt), and the pages the main thread sampled itself
@@ -225,6 +226,7 @@ namespace MeatMotion
                     address = (void*)handle.AddrOfPinnedObject();
                 }
                 Held[place] = array;
+                HeldCount++;
                 Addresses[place] = (IntPtr)address;
                 return address;
             }
@@ -234,6 +236,7 @@ namespace MeatMotion
                 if (Handles[place].IsAllocated) Handles[place].Free();
                 else UnsafeUtility.ReleaseGCObject(Pins[place]);
                 Held[place] = null;
+                HeldCount--;
             }
 
             // Lets go of the arrays this tick did not pin, or of all of them.
@@ -273,14 +276,14 @@ namespace MeatMotion
             int count = world.RootCount;
             if (count < MinBindings || Environment.CurrentManagedThreadId != mainThread || JobsUtility.IsExecutingJob ||
                 JobsUtility.JobWorkerCount <= 0)
-                return false;
+                return LetGo(world);
             var pages = world.Pages;
             int pageCount = Math.Min(pages.Length, (count + MotionPage.Size - 1) / MotionPage.Size);
             int bindings = 0;
             for (int p = 0; p < pageCount; p++)
                 if (KindOf(ref pages[p]) != 0) bindings += Math.Min(MotionPage.Size, count - p * MotionPage.Size);
-            if (bindings < MinBindings) return false;
-            if (bindings < MaxTuned && !(world.PrecomputeTuner ??= new Tuner()).Begin(bindings)) return false;
+            if (bindings < MinBindings) return LetGo(world);
+            if (bindings < MaxTuned && !(world.PrecomputeTuner ??= new Tuner()).Begin(bindings)) return LetGo(world);
 
             var buffers = world.Precomputed ??= new Buffers();
             buffers.Ensure(world.Roots.Length, pageCount);
@@ -372,6 +375,15 @@ namespace MeatMotion
             buffers.Running = true;
             JobHandle.ScheduleBatchedJobs();
             return true;
+        }
+
+        // A tick that runs no workers lets go of the arrays the last one kept pinned: a world that shrinks
+        // or goes idle after a large update would otherwise keep them pinned until its next large update.
+        internal static bool LetGo(MotionWorld world)
+        {
+            var buffers = world.Precomputed;
+            if (buffers != null && !buffers.Running && buffers.HeldCount > 0) buffers.Sweep(true);
+            return false;
         }
 
         // Waits for the workers and lets go of what they read. Safe to call when nothing runs.

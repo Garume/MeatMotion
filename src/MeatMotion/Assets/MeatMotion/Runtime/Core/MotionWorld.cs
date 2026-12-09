@@ -29,6 +29,12 @@ namespace MeatMotion
         internal int AdvancedTo = int.MaxValue;
         int tickEnd;
         readonly double[] previous = new double[3];
+        // Roots that a value page marked Started before this tick reached them, as [begin, end) pairs:
+        // the page advances the tweens created since the last tick from this tick on (ValuePages).
+        // Until the tick reaches them, user code sees them as not started (MotionNode.Started), as it
+        // would if Tick advanced them one at a time.
+        int[] earlyStarts = Array.Empty<int>();
+        int earlyStartCount;
         // Set for a slot whose motion has had a callback, an observer, a debugger record, a cached
         // track or children since it was created. A page ends a motion without any of these itself,
         // without reading its node (FloatPages.EndPlain).
@@ -118,6 +124,33 @@ namespace MeatMotion
         }
 
         internal ref int RootOf(int slot) => ref rootOf[slot];
+
+        // Marks the root at index Started for a page (see earlyStarts).
+        internal void StartEarly(ref MotionData data, int index)
+        {
+            data.Started = true;
+            if (!updating) return;
+            if (earlyStartCount > 0 && earlyStarts[earlyStartCount - 1] == index)
+            {
+                earlyStarts[earlyStartCount - 1] = index + 1;
+                return;
+            }
+            if (earlyStartCount + 2 > earlyStarts.Length) Array.Resize(ref earlyStarts, Math.Max(8, earlyStarts.Length * 2));
+            earlyStarts[earlyStartCount++] = index;
+            earlyStarts[earlyStartCount++] = index + 1;
+        }
+
+        // Whether the motion in slot has started, as user code sees it (see earlyStarts).
+        internal bool StartedForUser(int slot)
+        {
+            if (!Data[slot].Started) return false;
+            if (earlyStartCount == 0) return true;
+            int root = rootOf[slot];
+            if (root < AdvancedTo || root >= tickEnd) return true;
+            for (int i = 0; i < earlyStartCount; i += 2)
+                if (root >= earlyStarts[i] && root < earlyStarts[i + 1]) return false;
+            return true;
+        }
 
         // The loop counts of the value timeline page that holds this slot's root, and its place in
         // them, or null: there the page's count is the node's (ValueChannelsBase.Ahead).
@@ -673,6 +706,7 @@ namespace MeatMotion
                 Clocks[0] += scaled;
                 Clocks[1] += unscaled;
                 Clocks[2] += realtime;
+                PagePrecompute.LetGo(this);
                 return;
             }
             updating = true;
@@ -754,6 +788,7 @@ namespace MeatMotion
             {
                 AdvancedTo = int.MaxValue;
                 tickEnd = 0;
+                earlyStartCount = 0;
                 PagePrecompute.Finish(this);
                 updating = false;
             }

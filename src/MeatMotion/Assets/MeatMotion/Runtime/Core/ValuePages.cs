@@ -105,13 +105,18 @@ namespace MeatMotion
         static bool Build<T>(MotionWorld world, int begin, int end) where T : class
         {
             int page = begin / MotionPage.Size;
+            // Prepare starts at the head of the page built so far, which may be another kind of page:
+            // a float page, or tracks of another type, that tweens of this type were appended to.
+            // That page stays as it is.
+            int head = world.Roots[begin];
+            if (head < 0 || world.Data[head].Advance != MotionAdvance.Page || world.Data[head].State is not T) return false;
             if (page >= world.Pages.Length) Array.Resize(ref world.Pages, 1 + (world.RootCount - 1) / MotionPage.Size);
             ref var block = ref world.Pages[page];
             // A worker may be reading this page's timelines and values.
             PagePrecompute.Leave(world, ref block);
             block.Reset();
             int origin = begin - begin % MotionPage.Size;
-            ref var first = ref world.Data[world.Roots[begin]];
+            ref var first = ref world.Data[head];
             var firstTrack = (ValueTrack)first.State;
             // Tweens created since the last tick have not advanced yet. A page takes them from this tick
             // on only if it is built (Started is set then); otherwise Tick advances them on their own.
@@ -163,7 +168,10 @@ namespace MeatMotion
             if (!compatible || (sparse && !flexible)) return false;
             if (fresh)
                 for (int i = begin; i < end; i++)
-                    if (world.Roots[i] >= 0) world.Data[world.Roots[i]].Started = true;
+                {
+                    int slot = world.Roots[i];
+                    if (slot >= 0 && !world.Data[slot].Started) world.StartEarly(ref world.Data[slot], i);
+                }
             sharedProgress &= sharedClock;
             var channels = block.Channels as ValueChannels<T> ?? new ValueChannels<T>();
             var valuePage = channels.ValuePage ??= firstTrack.CreatePage(MotionPage.Size);
@@ -247,7 +255,7 @@ namespace MeatMotion
                 int at = i - origin;
                 // A tween created since the last tick advances with the page from this tick on, as
                 // Tick would advance it (MotionWorld.AdvanceIndividually).
-                item.Started = true;
+                if (!item.Started) world.StartEarly(ref item, i);
                 valuePage.Copy(at, (ValueTrack)item.State);
                 var curve = new TimelineCurve { Duration = item.Duration, From = 0f, To = 1f, Ease = item.Ease };
                 loops[at] = 0;
@@ -387,7 +395,9 @@ namespace MeatMotion
                 MotionDispatcher.Report(ex);
                 failed = true;
             }
-            if (failed || world.Revision != version || world.Times[slot] != start)
+            // The setter may also have hooked the motion (an await or a sequence that observes its end):
+            // then Release, which notifies them, ends it.
+            if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlainValue(slot))
             {
                 node.FinishPlainEnd(failed);
                 return FloatPages.Settled(world, slot, ref version);

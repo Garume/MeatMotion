@@ -19,7 +19,7 @@ namespace MeatMotion
         internal ref MotionData Data => ref World.GetData(Slot);
         internal double Duration => Data.Duration;
         internal double Time => World.Elapsed(Slot);
-        internal bool Started => Data.Started;
+        internal bool Started => World.StartedForUser(Slot);
         internal Action OnComplete, OnCancel;
         internal MotionTiming Timing;
         // Read and written through CompletedLoops: while a value timeline page holds the root, the

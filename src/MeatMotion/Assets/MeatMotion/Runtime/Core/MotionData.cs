@@ -44,7 +44,10 @@ namespace MeatMotion
             UnsafeUtility.As<Delegate, Action<float, object>>(ref Setter)(t == 1f ? To : Mathf.LerpUnclamped(From, To, t), State);
         }
 
-        // Terminal handles expose Duration and Timed until the next update reclaims the slot.
+        // A handle to a motion that ended still exposes Duration and Timed until its slot is reclaimed:
+        // at the end of the tick it ended in (MotionWorld.Tick), or at the start of the next tick for
+        // a motion that ended outside a tick. As in LitMotion, which removes ended motions at the end
+        // of its update, the handle no longer resolves after that.
         internal void Retire()
         {
             State = null;

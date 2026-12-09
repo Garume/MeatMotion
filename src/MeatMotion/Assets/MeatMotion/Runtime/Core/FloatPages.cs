@@ -271,7 +271,9 @@ namespace MeatMotion
                 MotionDispatcher.Report(ex);
                 failed = true;
             }
-            if (failed || world.Revision != version || world.Times[slot] != start)
+            // The setter may also have hooked the motion (an await or a sequence that observes its end):
+            // then Release, which notifies them, ends it.
+            if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlain(slot))
             {
                 node.FinishPlainEnd(failed);
                 return Settled(world, slot, ref version);
