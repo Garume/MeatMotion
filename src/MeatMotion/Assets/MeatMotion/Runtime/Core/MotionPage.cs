@@ -47,6 +47,7 @@ namespace MeatMotion
 
         public void Reset()
         {
+            Channels?.FlushLoops();
             Epoch++;
             if (Compatible) Channels.ClearTargets();
             Checked = AcceptsHoles = Sparse = false;
@@ -59,13 +60,63 @@ namespace MeatMotion
     {
         public abstract void ClearTargets();
         public abstract void ClearTarget(int index);
+        // Hands back to the nodes what the page holds for them before it lets go of its roots.
+        public virtual void FlushLoops() { }
     }
 
     // T is the closed value track type whose page stores the endpoints and sinks.
-    internal sealed class ValueChannels<T> : PageChannels where T : class
+    // What PagePrecompute reads of a value page, whatever its track type.
+    internal abstract class ValueChannelsBase : PageChannels
     {
         public FloatCurve[] Curves;
         public ValuePage ValuePage;
+        // Timeline pages (MotionPage.Timeline): each binding's timing, and the loop counts already published.
+        public TimelineCurve[] Timelines;
+        public int[] Loops;
+        // While a timeline page holds a root, Loops holds its completed loops (MotionNode.CompletedLoops):
+        // a binding that crosses a loop boundary updates only Loops and its bit here, so the page does
+        // not write its node, which in a large world is rarely in the cache. FlushLoops writes the
+        // marked counts back before the roots leave the page.
+        // Owners holds the motion each count belongs to (its slot and version, Owner): a count is the
+        // node's only while the root it was copied for is still the same motion.
+        public readonly ulong[] Ahead = new ulong[(MotionPage.Size + 63) / 64];
+        public long[] Owners;
+        public MotionWorld World;
+        // An empty page of the same track type, for PageCarry.
+        public abstract ValueChannelsBase CreateEmpty();
+
+        internal static long Owner(int slot, int version) => ((long)slot << 32) | (uint)version;
+
+        public override void FlushLoops()
+        {
+            for (int word = 0; word < Ahead.Length; word++)
+            {
+                ulong bits = Ahead[word];
+                if (bits == 0) continue;
+                Ahead[word] = 0;
+                for (; bits != 0; bits &= bits - 1)
+                {
+                    int k = (word << 6) + Unity.Mathematics.math.tzcnt(bits);
+                    long owner = Owners[k];
+                    int slot = (int)(owner >> 32);
+                    if (World.Versions[slot] == (int)owner) World.Slots[slot].LoopsField = Loops[k];
+                }
+            }
+        }
+
+        // FlushLoops for one root, before it leaves the page on its own (MotionWorld.Detach).
+        public void FlushLoop(int k, MotionNode node)
+        {
+            ulong bit = 1UL << (k & 63);
+            if ((Ahead[k >> 6] & bit) == 0) return;
+            Ahead[k >> 6] &= ~bit;
+            if (Owners[k] == Owner(node.Slot, node.World.Versions[node.Slot])) node.LoopsField = Loops[k];
+        }
+    }
+
+    internal sealed class ValueChannels<T> : ValueChannelsBase where T : class
+    {
+        public override ValueChannelsBase CreateEmpty() => new ValueChannels<T> { ValuePage = ValuePage?.CreateEmpty() };
         public override void ClearTarget(int index) => ValuePage?.ClearAt(index);
         public override void ClearTargets() => ValuePage?.Clear();
     }

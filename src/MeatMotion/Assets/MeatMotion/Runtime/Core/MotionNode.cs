@@ -22,7 +22,23 @@ namespace MeatMotion
         internal bool Started => Data.Started;
         internal Action OnComplete, OnCancel;
         internal MotionTiming Timing;
-        internal int CompletedLoops;
+        // Read and written through CompletedLoops: while a value timeline page holds the root, the
+        // page's count is the current one (MotionWorld.PageLoops, ValueChannelsBase.Ahead).
+        internal int LoopsField;
+        internal int CompletedLoops
+        {
+            get
+            {
+                var loops = World.PageLoops(Slot, out int at);
+                return loops != null ? loops[at] : LoopsField;
+            }
+            set
+            {
+                LoopsField = value;
+                var loops = World.PageLoops(Slot, out int at);
+                if (loops != null) loops[at] = value;
+            }
+        }
         bool statusChanged, advancedLoop, lastSeekDelayed;
         internal SequenceItem[] Children;
         internal bool CancelChildrenOnComplete;
@@ -69,7 +85,10 @@ namespace MeatMotion
             float progress = 0f;
             bool delayed = false;
             if (data.Timed)
-                progress = Timing.Sample(time, force, ref data, out CompletedLoops, out delayed, out Ended);
+            {
+                progress = Timing.Sample(time, force, ref data, out int loops, out delayed, out Ended);
+                CompletedLoops = loops;
+            }
             else
             {
                 Ended = time >= data.Duration;
@@ -109,7 +128,8 @@ namespace MeatMotion
         internal void BeginPlainEnd()
         {
             Ended = true;
-            CompletedLoops = 1;
+            // A value page also sets its own count (ValuePages.EndPlain); a float page holds none.
+            LoopsField = 1;
             statusChanged = advancedLoop = true;
             lastSeekDelayed = false;
         }

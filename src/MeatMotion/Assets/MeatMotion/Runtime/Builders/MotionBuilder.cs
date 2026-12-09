@@ -344,16 +344,16 @@ namespace MeatMotion
             // Reaches the slot's data and track through the world's arrays: the node of a reused slot
             // and its track are rarely in the cache, and this only writes them.
             var node = clock.CreateNode(world, snapshot, out int slot);
-            world.Hook(slot);
+            // A float page must not end it on its own (FloatPages.EndPlain): its track holds the target.
+            world.HookTrack(slot);
+            // A type check on the slot's track (one comparison with the sealed type): comparing a
+            // number per track type cost about 70 ns per motion on CoreCLR, more than the check itself.
             var tracks = world.Tracks;
             ValueTrack<TValue, TOptions, TAdapter, TSink> track;
-            if (world.TrackKinds[slot] == ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId)
-                track = UnsafeUtility.As<ValueTrack, ValueTrack<TValue, TOptions, TAdapter, TSink>>(ref tracks[slot]);
+            if (tracks[slot] is ValueTrack<TValue, TOptions, TAdapter, TSink> same)
+                track = same;
             else
-            {
                 tracks[slot] = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
-                world.TrackKinds[slot] = ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId;
-            }
             track.Node = node;
             track.From = settings.From;
             track.To = settings.To;

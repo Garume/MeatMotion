@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using MeatMotion;
 using NUnit.Framework;
+using Color = UnityEngine.Color;
+using Vector3 = UnityEngine.Vector3;
 
 namespace MeatMotion.Tests.PlayMode
 {
@@ -17,6 +19,8 @@ namespace MeatMotion.Tests.PlayMode
         sealed class Cell
         {
             public float Value;
+            public Vector3 V;
+            public Color C;
             public int Writes, Completed, Cancelled, LoopCalls;
             public MotionHandle[] Handles;
             public int Victim = -1;
@@ -38,6 +42,11 @@ namespace MeatMotion.Tests.PlayMode
 
         static readonly Action<float, Cell> SetA = (v, c) => Write(v, c);
         static readonly Action<float, Cell> SetB = (v, c) => Write(v, c);
+        // Value tracks (kind 1: Vector3, kind 2: Color) keep their value and count the write through its x / r.
+        static readonly Action<Vector3, Cell> SetVA = (v, c) => { c.V = v; Write(v.x, c); };
+        static readonly Action<Vector3, Cell> SetVB = (v, c) => { c.V = v; Write(v.x, c); };
+        static readonly Action<Color, Cell> SetCA = (v, c) => { c.C = v; Write(v.r, c); };
+        static readonly Action<Color, Cell> SetCB = (v, c) => { c.C = v; Write(v.r, c); };
         static readonly Easing[] Eases = { Easing.Linear, Easing.OutQuad, Easing.InOutSine, Easing.OutBack, Easing.InExpo };
 
         struct Plan
@@ -52,8 +61,30 @@ namespace MeatMotion.Tests.PlayMode
             public int Victim;
         }
 
-        static MotionHandle Create(in Plan plan, MotionWorld world, Cell cell)
+        static MotionHandle Create(in Plan plan, MotionWorld world, Cell cell, int kind = 0)
         {
+            if (kind == 1)
+            {
+                var vector = MMotion.Create(new Vector3(plan.From, -plan.From, plan.From * .5f), new Vector3(plan.To, plan.To * .25f, -plan.To),
+                    plan.Duration).WithScheduler(world).WithEase(plan.Ease).WithImmediateBind(plan.Immediate);
+                if (plan.Delay > 0) vector = vector.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
+                if (plan.Loops != 1) vector = vector.WithLoops(plan.Loops, plan.LoopType);
+                if (plan.OnComplete) vector = vector.WithOnComplete(() => cell.Completed++);
+                if (plan.OnLoop) vector = vector.WithOnLoopComplete(n => cell.LoopCalls += n + 1);
+                if (plan.OnCancel) vector = vector.WithOnCancel(() => cell.Cancelled++);
+                return vector.Bind(cell, plan.SetterB ? SetVB : SetVA);
+            }
+            if (kind == 2)
+            {
+                var color = MMotion.Create(new Color(plan.From, 0f, -plan.From, 1f), new Color(plan.To, plan.To * .5f, 1f, 0f),
+                    plan.Duration).WithScheduler(world).WithEase(plan.Ease).WithImmediateBind(plan.Immediate);
+                if (plan.Delay > 0) color = color.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
+                if (plan.Loops != 1) color = color.WithLoops(plan.Loops, plan.LoopType);
+                if (plan.OnComplete) color = color.WithOnComplete(() => cell.Completed++);
+                if (plan.OnLoop) color = color.WithOnLoopComplete(n => cell.LoopCalls += n + 1);
+                if (plan.OnCancel) color = color.WithOnCancel(() => cell.Cancelled++);
+                return color.Bind(cell, plan.SetterB ? SetCB : SetCA);
+            }
             var builder = MMotion.Create(plan.From, plan.To, plan.Duration).WithScheduler(world).WithEase(plan.Ease)
                 .WithImmediateBind(plan.Immediate);
             if (plan.Delay > 0) builder = builder.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
@@ -121,7 +152,9 @@ namespace MeatMotion.Tests.PlayMode
             return plans;
         }
 
-        static void Scenario(int seed, int profile, List<string> failures)
+        static bool Near(float x, float y) => Math.Abs(x - y) <= 1e-4f * Math.Max(1f, Math.Abs(y));
+
+        static void Scenario(int seed, int profile, List<string> failures, int kind = 0)
         {
             var random = new Random(seed);
             var plans = MakePlans(random, profile);
@@ -146,8 +179,8 @@ namespace MeatMotion.Tests.PlayMode
                         int i = created++;
                         a[i] = new Cell { Handles = ha, Victim = plans[i].Victim, Threshold = (plans[i].From + plans[i].To) * .5f };
                         b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, Threshold = a[i].Threshold };
-                        ha[i] = Create(plans[i], big, a[i]);
-                        hb[i] = Create(plans[i], small[i / Group], b[i]);
+                        ha[i] = Create(plans[i], big, a[i], kind);
+                        hb[i] = Create(plans[i], small[i / Group], b[i], kind);
                     }
                     int actions = profile == 11 ? 20 + random.Next(40) : random.Next(6);
                     for (int n = 0; n < actions && created > 0; n++)
@@ -188,6 +221,9 @@ namespace MeatMotion.Tests.PlayMode
                         float x = a[i].Value, y = b[i].Value;
                         if (!(Math.Abs(x - y) <= 1e-4f * Math.Max(1f, Math.Abs(y))))
                             Fail(tick, i, FormattableString.Invariant($"value {x:R} expected {y:R}"));
+                        if (!Near(a[i].V.x, b[i].V.x) || !Near(a[i].V.y, b[i].V.y) || !Near(a[i].V.z, b[i].V.z) ||
+                            !Near(a[i].C.r, b[i].C.r) || !Near(a[i].C.g, b[i].C.g) || !Near(a[i].C.b, b[i].C.b) || !Near(a[i].C.a, b[i].C.a))
+                            Fail(tick, i, FormattableString.Invariant($"value {a[i].V} {a[i].C} expected {b[i].V} {b[i].C}"));
                         if (a[i].Writes != b[i].Writes) Fail(tick, i, $"writes {a[i].Writes} expected {b[i].Writes}");
                         if (a[i].Completed != b[i].Completed) Fail(tick, i, $"completions {a[i].Completed} expected {b[i].Completed}");
                         if (a[i].Cancelled != b[i].Cancelled) Fail(tick, i, $"cancellations {a[i].Cancelled} expected {b[i].Cancelled}");
@@ -227,12 +263,30 @@ namespace MeatMotion.Tests.PlayMode
             TestContext.WriteLine($"profile {profile}: {PageCarry.Carried - carried} pages carried through compaction");
         }
 
+        // The same plans with Vector3 (kind 1) and Color (kind 2) tracks: value pages, including pages
+        // whose bindings each sample their own timeline, must agree with worlds of six.
+        [Test]
+        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 11)] int profile)
+        {
+            bool tracked = MotionDebugger.Enabled;
+            MotionDebugger.Enabled = false;
+            try
+            {
+                var failures = new List<string>();
+                for (int n = 0; n < SeedsPerProfile && failures.Count == 0; n++)
+                    Scenario(profile == 0 ? (n + 1) * 10 : n * 10 + profile, profile, failures, kind);
+                if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+            }
+            finally { MotionDebugger.Enabled = tracked; }
+        }
+
         // Motions that end on their own at different times and are created again at once, as UI and
         // effects do: their holes keep starting Compact, which carries the pages (PageCarry). Kind 0
         // is plain, 1 adds delays and loops (timeline pages), 2 mixes two setters. Both worlds must
         // agree after every tick, with and without samples from the job workers.
         [Test]
-        public void RecreatedPagesMatchWorldsOfSix([Values(0, 1, 2)] int kind, [Values(false, true)] bool precompute)
+        public void RecreatedPagesMatchWorldsOfSix([Values(0, 1, 2)] int kind, [Values(false, true)] bool precompute,
+            [Values(0, 1, 2)] int track)
         {
             bool tracked = MotionDebugger.Enabled;
             int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
@@ -266,8 +320,8 @@ namespace MeatMotion.Tests.PlayMode
                 };
                 a[i] = new Cell { Handles = ha };
                 b[i] = new Cell { Handles = hb };
-                ha[i] = Create(plan, big, a[i]);
-                hb[i] = Create(plan, small[i / Group], b[i]);
+                ha[i] = Create(plan, big, a[i], track);
+                hb[i] = Create(plan, small[i / Group], b[i], track);
             }
             try
             {
@@ -283,6 +337,9 @@ namespace MeatMotion.Tests.PlayMode
                             failures.Add(FormattableString.Invariant($"kind {kind} tick {tick} index {i}: value {a[i].Value:R} expected {b[i].Value:R}"));
                         if (a[i].Writes != b[i].Writes)
                             failures.Add($"kind {kind} tick {tick} index {i}: writes {a[i].Writes} expected {b[i].Writes}");
+                        if (!Near(a[i].V.x, b[i].V.x) || !Near(a[i].V.y, b[i].V.y) || !Near(a[i].V.z, b[i].V.z) ||
+                            !Near(a[i].C.r, b[i].C.r) || !Near(a[i].C.g, b[i].C.g) || !Near(a[i].C.b, b[i].C.b) || !Near(a[i].C.a, b[i].C.a))
+                            failures.Add($"kind {kind} track {track} tick {tick} index {i}: value {a[i].V} {a[i].C} expected {b[i].V} {b[i].C}");
                         bool active = ha[i].IsActive();
                         if (active != hb[i].IsActive())
                             failures.Add($"kind {kind} tick {tick} index {i}: active {active} expected {!active}");
@@ -301,7 +358,7 @@ namespace MeatMotion.Tests.PlayMode
                 PagePrecompute.MaxTuned = tuned;
             }
             if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
-            TestContext.WriteLine($"kind {kind}: {PageCarry.Carried - carried} pages carried through compaction");
+            TestContext.WriteLine($"kind {kind} track {track}: {PageCarry.Carried - carried} pages carried through compaction");
             Assert.That(PageCarry.Carried - carried, Is.GreaterThan(0), "no page was carried through compaction");
         }
 
@@ -417,6 +474,74 @@ namespace MeatMotion.Tests.PlayMode
                 PagePrecompute.MaxTuned = tuned;
             }
             TestContext.WriteLine($"profile {profile}: {PagePrecompute.Taken - taken} page runs used precomputed samples");
+        }
+
+        // Vector3 tweens that a value page ends on its own (ValuePages.EndPlain) write their last value,
+        // complete their handles and let go of their targets, as Seek and Release do. The ones with an
+        // OnComplete callback end through Seek and still call it.
+        [Test]
+        public void ValuePagesEndPlainTweensLikeSeek()
+        {
+            var world = new MotionWorld();
+            const int count = 600;
+            var handles = new MotionHandle[count];
+            var cells = new Cell[count];
+            var targets = Bind(world, handles, cells, count);
+            for (int i = 0; i < 40; i++) world.Tick(1d / 30);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.IsFalse(handles[i].IsActive(), $"motion {i} is still active");
+                var expected = new Vector3(1f, -2f, 3f + i);
+                Assert.AreEqual(expected, cells[i].V, $"motion {i} ended at {cells[i].V}");
+                Assert.AreEqual(i % 3 == 0 ? 1 : 0, cells[i].Completed, $"motion {i}");
+            }
+            world.Tick(1d / 30);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            int alive = 0;
+            foreach (var target in targets) if (target.IsAlive) alive++;
+            Assert.AreEqual(0, alive, "targets still referenced after their tweens ended");
+            GC.KeepAlive(cells);
+        }
+
+        sealed class Box
+        {
+            public Cell Cell;
+        }
+
+        static WeakReference[] Bind(MotionWorld world, MotionHandle[] handles, Cell[] cells, int count)
+        {
+            var targets = new WeakReference[count];
+            for (int i = 0; i < count; i++)
+            {
+                var cell = cells[i] = new Cell { Handles = handles };
+                var box = new Box { Cell = cell };
+                targets[i] = new WeakReference(box);
+                var builder = MMotion.Create(Vector3.zero, new Vector3(1f, -2f, 3f + i), .2f + i % 7 * .1f)
+                    .WithScheduler(world).WithEase(Eases[i % Eases.Length]);
+                if (i % 3 == 0) builder = builder.WithOnComplete(() => cell.Completed++);
+                handles[i] = builder.Bind(box, static (v, b) => b.Cell.V = v);
+            }
+            return targets;
+        }
+
+        // Value pages sampled ahead on the job workers.
+        [Test]
+        public void PrecomputedValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 11)] int profile)
+        {
+            int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
+            long taken = PagePrecompute.Taken;
+            PagePrecompute.MinBindings = PagePrecompute.MaxTuned = 1;
+            try { ValuePagesMatchWorldsOfSix(kind, profile); }
+            finally
+            {
+                PagePrecompute.MinBindings = min;
+                PagePrecompute.MaxTuned = tuned;
+            }
+            long used = PagePrecompute.Taken - taken;
+            TestContext.WriteLine($"kind {kind} profile {profile}: {used} page runs used precomputed samples");
+            if (profile == 0) Assert.Greater(used, 0, "no value page took the workers' samples");
         }
     }
 }

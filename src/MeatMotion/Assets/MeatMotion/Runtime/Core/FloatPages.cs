@@ -176,7 +176,7 @@ namespace MeatMotion
                 int i = rootBase + ends[at + k];
                 if (i < index) continue;
                 int slot = order[i];
-                if (slot >= 0) sum += slots[slot].CompletedLoops;
+                if (slot >= 0) sum += slots[slot].LoopsField;
             }
             touched += sum;
         }
@@ -243,7 +243,7 @@ namespace MeatMotion
         // binding that leaves its range in this step. Every binding advances its start time by dt,
         // as its sample did. A binding that leaves its range is ended in place, the way Tick ends one
         // (Seek). The loop goes on as long as that only removed the binding from its page.
-        static bool End(MotionWorld world, int slot, double time, ref long version)
+        internal static bool End(MotionWorld world, int slot, double time, ref long version)
         {
             PageStats.CountSeek();
             world.Slots[slot].Seek(time, ticking: true);
@@ -282,7 +282,7 @@ namespace MeatMotion
         }
 
         // Whether the loop may go on after ending the binding in slot: the end only removed it.
-        static bool Settled(MotionWorld world, int slot, ref long version)
+        internal static bool Settled(MotionWorld world, int slot, ref long version)
         {
             long now = world.Revision;
             if (now == version) return true;
@@ -362,7 +362,7 @@ namespace MeatMotion
                             if (completed != published[i - origin])
                             {
                                 published[i - origin] = completed;
-                                world.Slots[slot].CompletedLoops = completed;
+                                world.Slots[slot].LoopsField = completed;
                             }
                             if (sample >= 0) setter(values[i - begin], targets[i - origin]);
                         }
@@ -404,7 +404,7 @@ namespace MeatMotion
                             if (completed != published[i - origin])
                             {
                                 published[i - origin] = completed;
-                                world.Slots[slot].CompletedLoops = completed;
+                                world.Slots[slot].LoopsField = completed;
                             }
                             if (sample >= 0)
                             {

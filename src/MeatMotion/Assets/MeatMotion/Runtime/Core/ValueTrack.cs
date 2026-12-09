@@ -4,6 +4,8 @@ using Unity.Collections.LowLevel.Unsafe;
 
 namespace MeatMotion
 {
+    // The page loops call Write once per target: the sinks ask for inlining so that Mono, which does
+    // not always inline on its own, calls the setter directly from the loop.
     internal interface IValueSink<TValue> { void Write(TValue value); }
 
     internal struct EmptySink<TValue> : IValueSink<TValue> { public void Write(TValue value) { } }
@@ -11,6 +13,7 @@ namespace MeatMotion
     internal struct Sink0<TValue> : IValueSink<TValue>
     {
         internal Action<TValue> Setter;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write(TValue value) => Setter(value);
     }
 
@@ -24,6 +27,7 @@ namespace MeatMotion
     {
         internal Action<TValue, T1> Setter;
         internal T1 State1;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write(TValue value) => Setter(value, State1);
 
         public void WritePage(MotionWorld world, ref int index, int end, double time, TValue[] values, Sink1<TValue, T1>[] sinks)
@@ -41,6 +45,7 @@ namespace MeatMotion
     {
         internal Action<TValue, object> Setter;
         internal object State;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write(TValue value) => Setter(value, State);
 
         public void WritePage(MotionWorld world, ref int index, int end, double time, TValue[] values, SinkObj<TValue>[] sinks)
@@ -56,6 +61,7 @@ namespace MeatMotion
         internal Action<TValue, T1, T2> Setter;
         internal T1 State1;
         internal T2 State2;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write(TValue value) => Setter(value, State1, State2);
     }
 
@@ -65,16 +71,12 @@ namespace MeatMotion
         internal T1 State1;
         internal T2 State2;
         internal T3 State3;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write(TValue value) => Setter(value, State1, State2, State3);
     }
 
     internal abstract class ValueTrack
     {
-        static int lastKind;
-        // A number for each closed ValueTrack type, so that creation can tell whether a slot's
-        // track has the type it needs without reading the track (MotionWorld.TrackKinds).
-        internal static int NextKind() => System.Threading.Interlocked.Increment(ref lastKind);
-        internal abstract int Kind { get; }
         internal abstract void Describe(MotionDebugger.TrackingState state);
         internal abstract ValuePage CreatePage(int capacity);
         internal abstract void SampleSkipped(float progress);
@@ -82,6 +84,8 @@ namespace MeatMotion
         // Whether a page of this track may hold removed roots and differing start times.
         internal abstract bool Flexible { get; }
         internal abstract void Advance(MotionWorld world, ref int index, int count, double dt);
+        // Packs tweens created since the last tick into their page before the update (ValuePages.Prepare).
+        internal abstract void Prepare(MotionWorld world, int index, int end);
     }
 
     internal abstract class ValuePage
@@ -96,6 +100,20 @@ namespace MeatMotion
         // that is the first one.
         internal virtual bool AdvanceFlexible(MotionWorld world, ref int index, int end, int origin, double time, float progress,
             FloatCurve[] varied, double dt) => false;
+        // A timeline page (ValuePages.Build): every binding samples its own time, delay and loops, and
+        // one that ends is ended in place. Returns false when this page cannot sample that way.
+        internal virtual bool AdvanceTimeline(MotionWorld world, ref MotionPage block, ref int index, int end, int origin,
+            double step, double clock) => false;
+        // The page's start and end values as float components, for a page whose values interpolate
+        // component by component; returns how many components a value has, or 0.
+        internal virtual int ComponentArrays(out Array from, out Array to)
+        {
+            from = to = null;
+            return 0;
+        }
+        // For PageCarry: an empty page like this one, and copying n bindings of a page like this one.
+        internal virtual ValuePage CreateEmpty() => null;
+        internal virtual bool CopyFrom(ValuePage source, int from, int to, int n) => false;
     }
 
 #if UNITY_6000_7_OR_NEWER
@@ -108,8 +126,6 @@ namespace MeatMotion
         where TSink : struct, IValueSink<TValue>
     {
         internal override void Describe(MotionDebugger.TrackingState state) => state.SetTypes<TValue, TOptions, TAdapter>();
-        internal static readonly int KindId = NextKind();
-        internal override int Kind => KindId;
         internal MotionNode Node;
         internal TValue From, To;
         internal TOptions Options;
@@ -124,6 +140,8 @@ namespace MeatMotion
         internal override bool Flexible => Components && !Vibrates && !FixedString;
         internal override void Advance(MotionWorld world, ref int index, int count, double dt)
             => ValuePages.Advance<ValueTrack<TValue, TOptions, TAdapter, TSink>>(world, ref index, count, dt);
+        internal override void Prepare(MotionWorld world, int index, int end)
+            => ValuePages.Prepare<ValueTrack<TValue, TOptions, TAdapter, TSink>>(world, index, end);
         internal static readonly Func<ValueTrack> Create = () => new ValueTrack<TValue, TOptions, TAdapter, TSink>();
         internal static readonly Action<float, ValueTrack<TValue, TOptions, TAdapter, TSink>> Write = (progress, track) =>
         {
@@ -276,6 +294,61 @@ namespace MeatMotion
                 }
                 if (Writer != null) Writer.WritePageAt(world, ref index, end, origin, clock, output, sinks);
                 else ValuePages.WriteValuesAt(world, ref index, end, origin, clock, output, sinks);
+                return true;
+            }
+
+            internal override ValuePage CreateEmpty() => vibration != null ? null : new ComponentPage(sinks.Length, output);
+
+            internal override bool CopyFrom(ValuePage source, int from, int to, int n)
+            {
+                if (vibration != null || source is not ComponentPage page || page.vibration != null) return false;
+                // The pages may be the same: the new place is never after the old one (PageCarry.Shift).
+                PageCarry.Shift(page.starts, from, starts, to, n);
+                PageCarry.Shift(page.ends, from, ends, to, n);
+                PageCarry.Shift(page.sinks, from, sinks, to, n);
+                return true;
+            }
+
+            internal override int ComponentArrays(out Array from, out Array to)
+            {
+                if (vibration != null)
+                {
+                    from = to = null;
+                    return 0;
+                }
+                from = starts;
+                to = ends;
+                return UnsafeUtility.SizeOf<TValue>() / sizeof(float);
+            }
+
+            internal override unsafe bool AdvanceTimeline(MotionWorld world, ref MotionPage block, ref int index, int end, int origin,
+                double step, double clock)
+            {
+                if (vibration != null) return false;
+                var channels = (ValueChannelsBase)block.Channels;
+                if (PagePrecompute.TryTake(world, ref block, PagePrecompute.ValueTimeline, step))
+                {
+                    // The workers' samples: values from the page's origin, loops and stops by root index.
+                    var buffers = world.Precomputed;
+                    ValuePages.WriteTimeline(world, ref index, end, origin, clock, (TValue*)(buffers.ComponentsPtr + origin * 4), origin,
+                        buffers.Stop, buffers.Loops, 0, channels, sinks);
+                    return true;
+                }
+                int components = sizeof(TValue) / sizeof(float);
+                int offset = index - origin, count = end - index;
+                var stops = world.StopSamples;
+                var samples = world.LoopSamples;
+                fixed (TValue* a = starts, b = ends, values = output)
+                {
+                    fixed (TimelineCurve* curves = channels.Timelines)
+                    fixed (int* order = world.Roots)
+                    fixed (double* stamps = world.Times)
+                    fixed (int* loops = samples)
+                    fixed (byte* stop = stops)
+                        FloatCurveKernel.EvaluateTimelineComponents(curves + offset, order + index, stamps, (float*)(a + offset),
+                            (float*)(b + offset), (float*)values, loops, stop, count, components, clock);
+                    ValuePages.WriteTimeline(world, ref index, end, origin, clock, values, index, stops, samples, index, channels, sinks);
+                }
                 return true;
             }
 

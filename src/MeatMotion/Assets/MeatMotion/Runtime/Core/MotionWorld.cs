@@ -37,11 +37,12 @@ namespace MeatMotion
         // has given the slot back, so that handles to the motion stop resolving without a write to
         // its node.
         internal int[] Versions = Array.Empty<int>();
-        // Each slot's ValueTrack, kept for the next motion in the slot, and its ValueTrack.Kind
-        // (0 when there is none). Creation reads these instead of the slot's node.
+        // Each slot's ValueTrack, kept for the next motion in the slot. Creation reads it instead of
+        // the slot's node.
         internal ValueTrack[] Tracks = Array.Empty<ValueTrack>();
-        internal int[] TrackKinds = Array.Empty<int>();
         int slotCount, liveSlots;
+        // RootCount at the end of the last tick: later roots were created since (PrepareCreated).
+        int settledRoots;
         // Free slots as a bit set, handed out lowest first. A last-in-first-out list would return
         // them in the order motions happened to end or be cancelled; after a while of natural
         // completion that order is random, and every later Rent and Tick touches the slot arrays
@@ -117,6 +118,30 @@ namespace MeatMotion
         }
 
         internal ref int RootOf(int slot) => ref rootOf[slot];
+
+        // The loop counts of the value timeline page that holds this slot's root, and its place in
+        // them, or null: there the page's count is the node's (ValueChannelsBase.Ahead).
+        internal int[] PageLoops(int slot, out int at)
+        {
+            at = 0;
+            int index = rootOf[slot];
+            if (index < 0) return null;
+            int page = index / MotionPage.Size;
+            if (page >= Pages.Length) return null;
+            ref var block = ref Pages[page];
+            if (!block.Checked || !block.Timeline || block.Float || index < block.Head || index >= block.End ||
+                block.Channels is not ValueChannelsBase values || values.Loops == null || values.Owners == null)
+                return null;
+            at = index % MotionPage.Size;
+            return values.Owners[at] == ValueChannelsBase.Owner(slot, Versions[slot]) ? values.Loops : null;
+        }
+
+        // Before roots move to other indices, the pages hand their loop counts back to the nodes.
+        void FlushLoops(int firstPage, int lastPage)
+        {
+            for (int page = firstPage; page <= lastPage && page < Pages.Length; page++)
+                Pages[page].Channels?.FlushLoops();
+        }
         internal ref MotionData GetData(int slot) => ref Data[slot];
         internal double Elapsed(int slot)
         {
@@ -225,11 +250,7 @@ namespace MeatMotion
             if (create == null) return;
             trackFactory = create;
             for (int i = 0; i < slotCount; i++)
-                if (Tracks[i] == null)
-                {
-                    var track = Tracks[i] = create();
-                    TrackKinds[i] = track.Kind;
-                }
+                if (Tracks[i] == null) Tracks[i] = create();
         }
 
         MotionNode NewNode()
@@ -237,11 +258,7 @@ namespace MeatMotion
             if (slotCount == Data.Length)
                 ResizeSlots(Math.Max(16, checked(Data.Length * 2)));
             var node = new MotionNode(this, slotCount);
-            if (trackFactory != null)
-            {
-                var track = Tracks[slotCount] = trackFactory();
-                TrackKinds[slotCount] = track.Kind;
-            }
+            if (trackFactory != null) Tracks[slotCount] = trackFactory();
             rootOf[slotCount] = -1;
             Slots[slotCount++] = node;
             return node;
@@ -257,7 +274,6 @@ namespace MeatMotion
             Array.Resize(ref Hooked, capacity);
             Array.Resize(ref Versions, capacity);
             Array.Resize(ref Tracks, capacity);
-            Array.Resize(ref TrackKinds, capacity);
         }
 
         void ResizeRoots(int capacity)
@@ -308,7 +324,8 @@ namespace MeatMotion
             node.Valid = true;
             node.Owned = node.Ended = node.Preserved = false;
             node.Speed = 1f;
-            node.CompletedLoops = 0;
+            // A new root lies after every page (PageLoops does not apply).
+            node.LoopsField = 0;
             node.Active = true;
             Hooked[slot] = 0;
             Data[slot].Duration = duration;
@@ -360,6 +377,10 @@ namespace MeatMotion
                 // A node released by Release cleared its bindings when it ended; one that a page
                 // ended (EndPlain) clears them here.
                 Data[slot].Clear();
+                // So does its value track, which holds the target. Clearing it here, in the short loop
+                // of ReclaimRetired, also brings it into the cache for Rent, which reuses the slot
+                // later in the frame and writes the track again (MotionBuilder.ScheduleIn).
+                if (Hooked[slot] == 3) Tracks[slot]?.Clear();
                 ReturnToPool(slot);
             }
         }
@@ -376,16 +397,32 @@ namespace MeatMotion
             retiredCount = 0;
         }
 
+        // 1: user code observes the motion's end. 2: a value track that its end must clear (HookTrack).
+        // 3: a value track that a page ended (EndPlainTrack), which Free clears.
         internal void Hook(MotionNode node) => Hooked[node.Slot] = 1;
         internal void Hook(int slot) => Hooked[slot] = 1;
+        internal void HookTrack(int slot)
+        {
+            if (Hooked[slot] == 0) Hooked[slot] = 2;
+        }
 
         // Whether a page may end the motion in slot itself (FloatPages.EndPlain).
         internal bool EndsPlain(int slot) => Hooked[slot] == 0 && trackFactory == null;
+        // The same for a value track's motion on a value page (ValuePages.EndPlain), which clears the
+        // track as Release does.
+        internal bool EndsPlainValue(int slot) => Hooked[slot] == 2;
 
         // Ends the root at index, which a page run found in progress with nothing hooked to it, as
         // MotionNode.Release does after Seek: only writes reach the node. Its bindings are cleared
         // when the next tick frees the slot (Free), which writes the same data then anyway.
         // time is the elapsed time the binding ended at, which the slot keeps from here on.
+        // EndPlain for a motion with a value track (ValuePages.EndPlain): Free clears the track.
+        internal void EndPlainTrack(MotionNode node, int slot, int index, double time)
+        {
+            Hooked[slot] = 3;
+            EndPlain(node, slot, index, time);
+        }
+
         internal void EndPlain(MotionNode node, int slot, int index, double time)
         {
             node.Active = false;
@@ -408,6 +445,8 @@ namespace MeatMotion
             if (--pageLive[page] == 0) emptyPages++;
             Revision++;
             firstHole = Math.Min(firstHole, index);
+            if (page < Pages.Length && Pages[page].Channels is ValueChannelsBase held)
+                held.FlushLoop(index % MotionPage.Size, Slots[slot]);
             Roots[index] = -1;
             if (page < Pages.Length)
             {
@@ -434,33 +473,39 @@ namespace MeatMotion
         {
             int firstPage = firstHole / MotionPage.Size;
             int lastPage = (RootCount - 1) / MotionPage.Size;
+            FlushLoops(firstPage, lastPage);
             var carry = pageCarry ??= new PageCarry();
             carry.Begin(this, firstPage, lastPage);
             int write = firstPage * MotionPage.Size;
-            for (int read = write; read < RootCount;)
+            // Locals: Mono reads a field again at every use.
+            var roots = Roots;
+            var places = rootOf;
+            int count = RootCount;
+            for (int read = write; read < count;)
             {
-                if (Roots[read] < 0)
+                if (roots[read] < 0)
                 {
                     read++;
                     continue;
                 }
                 // A run of live roots that stays in one old page and one new page moves together.
-                int limit = Math.Min(RootCount, read + Math.Min(MotionPage.Size - read % MotionPage.Size,
+                int limit = Math.Min(count, read + Math.Min(MotionPage.Size - read % MotionPage.Size,
                     MotionPage.Size - write % MotionPage.Size));
                 int end = read + 1;
-                while (end < limit && Roots[end] >= 0) end++;
+                while (end < limit && roots[end] >= 0) end++;
                 for (int i = read; i < end; i++)
                 {
-                    int slot = Roots[i];
+                    int slot = roots[i];
                     int to = write + (i - read);
-                    rootOf[slot] = to;
-                    Roots[to] = slot;
+                    places[slot] = to;
+                    roots[to] = slot;
                 }
                 carry.Move(this, read, write, end - read);
                 write += end - read;
                 read = end;
             }
             RootCount = write;
+            settledRoots = 0; // Roots moved: PrepareCreated looks at every page.
             carry.End(this, lastPage);
             for (int page = firstPage; page <= lastPage; page++)
                 pageLive[page] = Math.Max(0, Math.Min(MotionPage.Size, RootCount - page * MotionPage.Size));
@@ -476,6 +521,7 @@ namespace MeatMotion
             int pages = (RootCount + MotionPage.Size - 1) / MotionPage.Size;
             int write = 0, kept = 0;
             Revision++;
+            FlushLoops(0, pages - 1);
             for (int page = 0; page < pages; page++)
             {
                 int from = page * MotionPage.Size;
@@ -513,6 +559,7 @@ namespace MeatMotion
                 write++;
             }
             RootCount = kept;
+            settledRoots = 0; // Roots moved: PrepareCreated looks at every page.
             emptyPages = 0;
             firstHole = int.MaxValue;
             if (holes > 0)
@@ -638,6 +685,7 @@ namespace MeatMotion
             Clocks[2] += realtime;
             try
             {
+                if (settledRoots < RootCount) PrepareCreated(scaled, unscaled, realtime);
                 PagePrecompute.Start(this, scaled, unscaled, realtime);
                 int count = RootCount;
                 tickEnd = count;
@@ -695,6 +743,12 @@ namespace MeatMotion
                     if (emptyPages > 0 && (long)emptyPages * MotionPage.Size * 2 >= holes) DropEmptyPages();
                     if (ShouldCompact) Compact();
                 }
+                // Motions that pages ended this tick give their slots back now, as Release does, rather
+                // than at the next tick: the motions created after the update (a game recreating the
+                // tweens that ended) then reuse nodes and tracks that this short loop just brought into
+                // the cache.
+                ReclaimRetired();
+                settledRoots = RootCount;
             }
             finally
             {
@@ -705,11 +759,32 @@ namespace MeatMotion
             }
         }
 
+        // Value pages for the roots created since the last tick, before the update loop (ValuePages.Prepare).
+        void PrepareCreated(double scaled, double unscaled, double realtime)
+        {
+            int count = RootCount;
+            for (int i = settledRoots; i < count;)
+            {
+                int boundary = Math.Min(count, i - i % MotionPage.Size + MotionPage.Size);
+                int slot = Roots[i];
+                if (slot >= 0)
+                {
+                    ref var item = ref Data[slot];
+                    double dt = item.TimeKind == MotionTimeKind.Time ? scaled :
+                        item.TimeKind == MotionTimeKind.UnscaledTime ? unscaled : realtime;
+                    if (item.Advance == MotionAdvance.Page && !item.SpecialPlayback && item.Setter != null && dt >= 0)
+                        ((ValueTrack)item.State).Prepare(this, i, boundary);
+                }
+                i = boundary;
+            }
+        }
+
         public void Dispose()
         {
             if (disposed) return;
             Revision++;
             disposed = true;
+            PagePrecompute.Dispose(this);
             ReclaimRetired();
             if (ScheduledWorlds != null)
                 foreach (var world in ScheduledWorlds) world.Dispose();

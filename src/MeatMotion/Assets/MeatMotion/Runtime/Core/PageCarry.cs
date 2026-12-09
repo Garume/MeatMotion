@@ -18,10 +18,25 @@ namespace MeatMotion
     // What they share (setter, start time, duration and easing, endpoints) is what all of them
     // share. Any root that its old page did not hold ends the new page there; Find extends the
     // page or builds it again when Tick reaches it, as after any other change.
+    // Value timeline pages (Vector2/3/4 and Color tracks, ValuePages.BuildTimeline) are carried the
+    // same way: a new page takes old pages of the same track type and setter.
     internal sealed class PageCarry
     {
         // Pages carried so far, for tests.
         internal static long Carried;
+
+        // Moves n elements left within one array or between two (to <= from when they are the same).
+        // Compact moves runs of live roots that are a few elements long when the holes are spread out;
+        // a loop copies those faster than Array.Copy, whose fixed cost is far larger under Mono.
+        internal static void Shift<T>(T[] source, int from, T[] target, int to, int n)
+        {
+            if (n > 16)
+            {
+                Array.Copy(source, from, target, to, n);
+                return;
+            }
+            for (int i = 0; i < n; i++) target[to + i] = source[from + i];
+        }
         MotionPage[] old = Array.Empty<MotionPage>();
         int firstPage;
 
@@ -34,6 +49,9 @@ namespace MeatMotion
         Easing ease;
         float first, last;
         FloatChannels channels;
+        // The page being written holds value timeline bindings.
+        bool value;
+        ValueChannelsBase values;
 
         // The old page the current root comes from.
         int source = -1;
@@ -72,23 +90,39 @@ namespace MeatMotion
                 closed = true;
                 return;
             }
-            var held = (FloatChannels)block.Channels;
             int at = read % MotionPage.Size, here = write % MotionPage.Size;
-            // The old and the new page may be the same: Array.Copy moves overlapping ranges.
-            Array.Copy(held.Targets, at, channels.Targets, here, n);
+            if (value)
+            {
+                var from = (ValueChannelsBase)block.Channels;
+                if (!values.ValuePage.CopyFrom(from.ValuePage, at, here, n))
+                {
+                    closed = true;
+                    return;
+                }
+                Shift(from.Timelines, at, values.Timelines, here, n);
+                Shift(from.Loops, at, values.Loops, here, n);
+                // The counts go with their motions; the pages handed back what they held (FlushLoops).
+                if (from.Owners != null) Shift(from.Owners, at, values.Owners ??= new long[MotionPage.Size], here, n);
+                count = here + n;
+                if (n < length) closed = true;
+                return;
+            }
+            var held = (FloatChannels)block.Channels;
+            // The old and the new page may be the same: the new place is never after the old one (Shift).
+            Shift(held.Targets, at, channels.Targets, here, n);
             if (!sharedSetter)
             {
-                if (sourceSetters != null) Array.Copy(sourceSetters, at, channels.Setters, here, n);
+                if (sourceSetters != null) Shift(sourceSetters, at, channels.Setters, here, n);
                 else
                     for (int i = here; i < here + n; i++)
                         channels.Setters[i] = sourceSetter;
             }
             if (timeline)
             {
-                Array.Copy(held.Timelines, at, channels.Timelines, here, n);
-                Array.Copy(held.Loops, at, channels.Loops, here, n);
+                Shift(held.Timelines, at, channels.Timelines, here, n);
+                Shift(held.Loops, at, channels.Loops, here, n);
             }
-            else Array.Copy(held.Curves, at, channels.Curves, here, n);
+            else Shift(held.Curves, at, channels.Curves, here, n);
             count = here + n;
             if (n < length) closed = true;
         }
@@ -102,6 +136,7 @@ namespace MeatMotion
                 world.Pages[p].Reset();
             Array.Clear(old, 0, Math.Min(old.Length, last - firstPage + 1));
             channels = null;
+            values = null;
             sourceSetters = null;
             sourceSetter = setter = null;
         }
@@ -113,12 +148,14 @@ namespace MeatMotion
             source = -1;
             closed = target >= world.Pages.Length;
             channels = null;
-            if (!closed) channels = world.Pages[target].Channels as FloatChannels ?? new FloatChannels(MotionPage.Size);
+            values = null;
         }
 
         // Whether the roots of old page p can join the page being written; slot is the first of them.
         bool Enter(MotionWorld world, ref MotionPage block, int p, int slot)
         {
+            if (!block.Float) return EnterValue(world, ref block, p, slot);
+            if (count > 0 && value) return false;
             // A page with per-binding speeds is built again instead (FloatChannels.Speeds is not carried).
             if (!block.Checked || !block.Compatible || !block.Float || !block.AcceptsHoles || block.HasExceptions || block.Scaled ||
                 !(block.Channels is FloatChannels held))
@@ -130,6 +167,8 @@ namespace MeatMotion
             var shared = block.SharedSetter ? item.Setter : null;
             if (count == 0)
             {
+                value = false;
+                channels = world.Pages[page].Channels as FloatChannels ?? new FloatChannels(MotionPage.Size);
                 timeline = block.Timeline;
                 loopKernel = block.LoopKernel;
                 timeKind = item.TimeKind;
@@ -174,6 +213,35 @@ namespace MeatMotion
             return true;
         }
 
+        // Whether the roots of old value page p can join the page being written.
+        bool EnterValue(MotionWorld world, ref MotionPage block, int p, int slot)
+        {
+            if (!block.Checked || !block.Compatible || !block.Timeline || !block.AcceptsHoles || block.HasExceptions ||
+                block.Scaled || !(block.Channels is ValueChannelsBase held) || held.Timelines == null || held.Loops == null ||
+                held.ValuePage == null)
+                return false;
+            ref var item = ref world.Data[slot];
+            if (item.Curve != null) return false;
+            if (count == 0)
+            {
+                // The new page writes into the old page's arrays only when it is the same kind of page.
+                var target = world.Pages[page].Channels as ValueChannelsBase;
+                values = target != null && target.GetType() == held.GetType() && target.ValuePage != null &&
+                    target.ValuePage.GetType() == held.ValuePage.GetType() ? target : held.CreateEmpty();
+                if (values.ValuePage == null) return false;
+                values.Timelines ??= new TimelineCurve[MotionPage.Size];
+                values.Loops ??= new int[MotionPage.Size];
+                value = true;
+                timeKind = item.TimeKind;
+                setter = item.Setter;
+            }
+            else if (!value || held.GetType() != values.GetType() || held.ValuePage.GetType() != values.ValuePage.GetType() ||
+                item.TimeKind != timeKind || !ReferenceEquals(item.Setter, setter))
+                return false;
+            source = p;
+            return true;
+        }
+
         void Finish(MotionWorld world)
         {
             if (page < 0 || page >= world.Pages.Length) return;
@@ -181,6 +249,26 @@ namespace MeatMotion
             if (count == 0)
             {
                 block.Reset();
+                return;
+            }
+            if (value)
+            {
+                for (int i = count; i < MotionPage.Size; i++) values.ValuePage.ClearAt(i);
+                int start = page * MotionPage.Size;
+                Carried++;
+                block = new MotionPage
+                {
+                    Channels = values,
+                    Epoch = block.Epoch + 1,
+                    Checked = true,
+                    Compatible = true,
+                    AcceptsHoles = true,
+                    Head = start,
+                    End = start + count,
+                    SharedSetter = true,
+                    Timeline = true,
+                    EarliestEnd = double.PositiveInfinity,
+                };
                 return;
             }
             // Every root of the old pages has been read: a new page only takes roots from its own

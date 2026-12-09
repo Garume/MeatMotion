@@ -105,6 +105,79 @@ namespace MeatMotion
             }
         }
 
+        // EvaluateTimelinesAll for value tracks of float components (Vector2/3/4, Color): the same timing,
+        // then each binding's components interpolate from its start to its end at its eased progress,
+        // as the track's adapter does (LerpUnclamped). from, to and values hold count * components floats.
+        // stop also tells the write loop how much it must read (ValuePages.WriteTimeline): 0 when the
+        // binding only takes its value, 1 or 2 when it ends, 3 when the loop has to look at its loop
+        // count (it has completed loops, or a delay withholds its value). A page runs only forward
+        // (dt >= 0) and is built again after a seek, so a binding with no completed loop also has
+        // none in the page's counts: comparing with them here cost more than the write loop saves.
+        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
+        internal static void EvaluateTimelineComponents([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
+            [NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values, [NoAlias] int* loops, [NoAlias] byte* stop,
+            int count, int components, double dt)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int slot = order[i];
+                stop[i] = 0;
+                if (slot < 0)
+                {
+                    loops[i] = 0;
+                    continue;
+                }
+                double time = stamps[slot] + dt;
+                ref var curve = ref curves[i];
+                if (!(time >= 0 && time < curve.Duration))
+                {
+                    // An untimed binding that reaches its end: its last value is the one Seek writes
+                    // there (the end of its easing), and the page may end it itself (stop 2).
+                    if (curve.Timed == 0 && time >= curve.Duration)
+                    {
+                        stop[i] = 2;
+                        Lerp(from, to, values, i, components, EaseUtility.Evaluate(1f, curve.Ease));
+                    }
+                    else stop[i] = 1;
+                    continue;
+                }
+                float t;
+                int completed = 0;
+                bool withheld = false;
+                if (curve.Timed == 0) t = EaseUtility.Evaluate((float)(time / curve.Duration), curve.Ease);
+                else if (curve.Timed == 2)
+                {
+                    double elapsed = time - curve.Delay;
+                    float length = curve.Length;
+                    if (length > 0 ? elapsed >= length : elapsed > 0) { stop[i] = 1; continue; }
+                    t = EaseUtility.Evaluate(length > 0 ? (float)System.Math.Max(0, System.Math.Min(1, elapsed / length)) : 0, curve.Ease);
+                    withheld = elapsed < 0 && curve.SkipDelay != 0;
+                }
+                else
+                {
+                    t = TimelineMath.Sample(time, false, curve.Length, curve.Delay, curve.Loops, curve.DelayType, curve.LoopType,
+                        ref curve, out completed, out bool delayed, out bool ended);
+                    if (ended) { stop[i] = 1; continue; }
+                    withheld = delayed && curve.SkipDelay != 0;
+                }
+                loops[i] = withheld ? completed | int.MinValue : completed;
+                if (withheld || completed != 0) stop[i] = 3;
+                Lerp(from, to, values, i, components, t);
+            }
+        }
+
+        // The adapters' LerpUnclamped, component by component.
+        static void Lerp(float* from, float* to, float* values, int i, int components, float t)
+        {
+            switch (components)
+            {
+                case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[i], ((float4*)to)[i], t); break;
+                case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[i], ((float3*)to)[i], t); break;
+                case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[i], ((float2*)to)[i], t); break;
+                default: values[i] = math.lerp(from[i], to[i], t); break;
+            }
+        }
+
         // Samples every binding of a page run from its own time, marking the ones that leave their range.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         // Also lists the ones that leave their range in ends, by their position in this run, and
