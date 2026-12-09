@@ -15,7 +15,7 @@ namespace MeatMotion
         internal static unsafe void Advance(MotionWorld world, ref int index, int count, double dt)
         {
             int boundary = Math.Min(count, index - index % MotionPage.Size + MotionPage.Size);
-            if (boundary - index < 16 || !(dt >= 0) || !Find(world, index, boundary))
+            if (!MotionPage.Runs(index, boundary, count) || !(dt >= 0) || !Find(world, index, boundary))
             {
                 MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
                 return;
@@ -185,7 +185,6 @@ namespace MeatMotion
 
         // The write loops are separate methods: each is compiled on its own, and a failing setter
         // leaves index at its binding. Every loop stops as soon as user code changes the world.
-        [MethodImpl(Jit.Optimized)]
         static void WriteValue(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float value, double time)
         {
@@ -204,7 +203,6 @@ namespace MeatMotion
         }
 
         // Surviving targets retain their array offsets and callback order.
-        [MethodImpl(Jit.Optimized)]
         static void WriteValueSparse(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float value, double time)
         {
@@ -226,7 +224,6 @@ namespace MeatMotion
         }
 
         // values starts at the binding index names.
-        [MethodImpl(Jit.Optimized)]
         static void WriteValues(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float[] values, double time)
         {
@@ -303,7 +300,6 @@ namespace MeatMotion
             return true;
         }
 
-        [MethodImpl(Jit.Optimized)]
         static void WriteTimed(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
             object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
         {
@@ -344,7 +340,6 @@ namespace MeatMotion
 
         // samples holds each binding's completed loops, with the sign bit set while a skipped
         // delay withholds its value. A new loop count is published before the setter runs.
-        [MethodImpl(Jit.Optimized)]
         static void WriteTimeline(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
             object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
@@ -425,7 +420,6 @@ namespace MeatMotion
             if (node.Active && node.Version == generation && node.Data.CancelOnError) node.Release(false);
         }
 
-        [MethodImpl(Jit.Optimized)]
         static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
             object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
@@ -486,7 +480,6 @@ namespace MeatMotion
             finally { index = i; }
         }
 
-        [MethodImpl(Jit.Optimized)]
         static void WriteTimedEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
             object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
         {

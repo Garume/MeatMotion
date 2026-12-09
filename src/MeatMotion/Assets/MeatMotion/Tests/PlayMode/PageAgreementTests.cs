@@ -7,14 +7,15 @@ using Vector3 = UnityEngine.Vector3;
 
 namespace MeatMotion.Tests.PlayMode
 {
-    // One world runs every motion, so float pages form. The same motions also run in worlds of six,
-    // which are too small for pages and advance one binding at a time. Both must agree after every tick.
+    // One world runs every motion, so float pages form. The same motions also run in worlds of three,
+    // which are too small for pages (MotionPage.MinSmall) and advance one binding at a time. Both must
+    // agree after every tick.
 #if UNITY_6000_7_OR_NEWER
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // Immutable.
 #endif
     public sealed class PageAgreementTests
     {
-        const int Count = 1500, Group = 6, Ticks = 150, SeedsPerProfile = 12;
+        const int Count = 1500, Group = 3, Ticks = 150, SeedsPerProfile = 12;
 
         sealed class Cell
         {
@@ -190,11 +191,14 @@ namespace MeatMotion.Tests.PlayMode
 
         static bool Near(float x, float y) => Math.Abs(x - y) <= 1e-4f * Math.Max(1f, Math.Abs(y));
 
-        static void Scenario(int seed, int profile, List<string> failures, int kind = 0)
+        // bigGroup: the motions run in worlds of that many instead of one world (small worlds whose
+        // runs still form pages, MotionPage.Runs).
+        static void Scenario(int seed, int profile, List<string> failures, int kind = 0, int bigGroup = Count)
         {
             var random = new Random(seed);
             var plans = MakePlans(random, profile);
-            var big = new MotionWorld();
+            var bigs = new MotionWorld[(Count + bigGroup - 1) / bigGroup];
+            for (int i = 0; i < bigs.Length; i++) bigs[i] = new MotionWorld();
             var small = new MotionWorld[(Count + Group - 1) / Group];
             for (int i = 0; i < small.Length; i++) small[i] = new MotionWorld();
             var a = new Cell[Count];
@@ -217,7 +221,7 @@ namespace MeatMotion.Tests.PlayMode
                             EndVictim = plans[i].EndVictim, EndAction = plans[i].EndAction };
                         b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = a[i].Threshold,
                             EndVictim = plans[i].EndVictim, EndAction = plans[i].EndAction };
-                        ha[i] = Create(plans[i], big, a[i], kind);
+                        ha[i] = Create(plans[i], bigs[i / bigGroup], a[i], kind);
                         hb[i] = Create(plans[i], small[i / Group], b[i], kind);
                         if (plans[i].Await)
                         {
@@ -258,7 +262,7 @@ namespace MeatMotion.Tests.PlayMode
                         }
                     }
                     double dt = random.Next(12) switch { 0 => 0, 1 => .21, 2 => 1d / 600, _ => 1d / 60 };
-                    big.Tick(dt);
+                    foreach (var world in bigs) world.Tick(dt);
                     foreach (var world in small) world.Tick(dt);
                     for (int i = 0; i < created; i++)
                     {
@@ -286,13 +290,34 @@ namespace MeatMotion.Tests.PlayMode
             }
             finally
             {
-                big.Dispose();
+                foreach (var world in bigs) world.Dispose();
                 foreach (var world in small) world.Dispose();
             }
         }
 
+        // Worlds of one page or less run short runs as pages too (MotionPage.MinSmall): float (kind 0),
+        // Vector3 and Color tracks in worlds of 4 to 15 must agree with worlds of three.
         [Test]
-        public void PagesMatchWorldsOfSix([Range(0, 14)] int profile)
+        public void SmallWorldPagesMatchWorldsOfThree([Values(4, 7, 12, 15)] int size, [Values(0, 1, 2)] int kind,
+            [Values(3, 10, 11, 14)] int profile)
+        {
+            bool tracked = MotionDebugger.Enabled;
+            MotionDebugger.Enabled = false;
+            try
+            {
+                var failures = new List<string>();
+                long paged = PageStats.Float;
+                for (int n = 0; n < 4 && failures.Count == 0; n++)
+                    Scenario(n * 10 + profile, profile, failures, kind, size);
+                if (failures.Count > 0) Assert.Fail(string.Join("\n", failures));
+                // Float pages count what they advance (MEATMOTION_PAGE_STATS, set in this project).
+                if (kind == 0) Assert.That(PageStats.Float, Is.GreaterThan(paged), "no small world ran a page");
+            }
+            finally { MotionDebugger.Enabled = tracked; }
+        }
+
+        [Test]
+        public void PagesMatchWorldsOfThree([Range(0, 14)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -309,9 +334,9 @@ namespace MeatMotion.Tests.PlayMode
         }
 
         // The same plans with Vector3 (kind 1) and Color (kind 2) tracks: value pages, including pages
-        // whose bindings each sample their own timeline, must agree with worlds of six.
+        // whose bindings each sample their own timeline, must agree with worlds of three.
         [Test]
-        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 14)] int profile)
+        public void ValuePagesMatchWorldsOfThree([Values(1, 2)] int kind, [Range(0, 14)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -330,7 +355,7 @@ namespace MeatMotion.Tests.PlayMode
         // is plain, 1 adds delays and loops (timeline pages), 2 mixes two setters. Both worlds must
         // agree after every tick, with and without samples from the job workers.
         [Test]
-        public void RecreatedPagesMatchWorldsOfSix([Values(0, 1, 2)] int kind, [Values(false, true)] bool precompute,
+        public void RecreatedPagesMatchWorldsOfThree([Values(0, 1, 2)] int kind, [Values(false, true)] bool precompute,
             [Values(0, 1, 2)] int track)
         {
             bool tracked = MotionDebugger.Enabled;
@@ -409,9 +434,9 @@ namespace MeatMotion.Tests.PlayMode
 
         // A page ends motions with nothing hooked to them itself (FloatPages.EndPlain). The last write
         // may throw, with or without cancelOnError, or cancel or seek another motion of the world;
-        // every world must report the same errors and end the same motions as worlds of six.
+        // every world must report the same errors and end the same motions as worlds of three.
         [Test]
-        public void PlainEndsMatchWorldsOfSix([Values(false, true)] bool cancelOnError)
+        public void PlainEndsMatchWorldsOfThree([Values(false, true)] bool cancelOnError)
         {
             const int count = 1200;
             var handler = MotionDispatcher.GetUnhandledExceptionHandler();
@@ -507,12 +532,12 @@ namespace MeatMotion.Tests.PlayMode
         // The same scenarios with every kernel page sampled ahead on the job workers (PagePrecompute),
         // which a real world does only from PagePrecompute.MinBindings bindings.
         [Test]
-        public void PrecomputedPagesMatchWorldsOfSix([Range(0, 13)] int profile)
+        public void PrecomputedPagesMatchWorldsOfThree([Range(0, 13)] int profile)
         {
             int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
             long taken = PagePrecompute.Taken;
             PagePrecompute.MinBindings = PagePrecompute.MaxTuned = 1;
-            try { PagesMatchWorldsOfSix(profile); }
+            try { PagesMatchWorldsOfThree(profile); }
             finally
             {
                 PagePrecompute.MinBindings = min;
@@ -970,12 +995,12 @@ namespace MeatMotion.Tests.PlayMode
 
         // Value pages sampled ahead on the job workers.
         [Test]
-        public void PrecomputedValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 13)] int profile)
+        public void PrecomputedValuePagesMatchWorldsOfThree([Values(1, 2)] int kind, [Range(0, 13)] int profile)
         {
             int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
             long taken = PagePrecompute.Taken;
             PagePrecompute.MinBindings = PagePrecompute.MaxTuned = 1;
-            try { ValuePagesMatchWorldsOfSix(kind, profile); }
+            try { ValuePagesMatchWorldsOfThree(kind, profile); }
             finally
             {
                 PagePrecompute.MinBindings = min;

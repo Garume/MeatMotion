@@ -4,7 +4,7 @@
 #   ./run.sh [out-dir]          then: python summarize.py <out-dir>
 # Every launch is listed in <out-dir>/plan.txt before the first one starts; summarize.py fails on any launch,
 # row or value dump that is missing, and on any launch that did not exit with 0.
-#   manual: ManualMotionDispatcher, sets main / validation / odd, 6 rounds, every backend
+#   manual: ManualMotionDispatcher, sets main / validation / odd / small, 6 rounds, every backend
 #   loop  : each library's default player-loop scheduler, no WithScheduler call (AUDIT_LOOP), same sets, 6 rounds
 #   w2    : manual, main set, job workers limited to 2 for both libraries, IL2CPP and CoreCLR, 4 rounds
 # In a round both libraries run in separate launches with the same workload order (AUDIT_SEED = round):
@@ -33,7 +33,7 @@ add() { plan+=("$1 $2 $3 $4"); } # mode backend set round
 BE=(Mono2x IL2CPP CoreCLR)
 for k in 1 2 3 4 5 6; do
   for i in 0 1 2; do be=${BE[$(( (i + k - 1) % 3 ))]}
-    for set in main validation odd; do add manual $be $set $k; add loop $be $set $k; done
+    for set in main validation odd small; do add manual $be $set $k; add loop $be $set $k; done
     if [ $k -le 4 ] && [ $be != Mono2x ]; then add w2 $be main $k; fi
   done
 done

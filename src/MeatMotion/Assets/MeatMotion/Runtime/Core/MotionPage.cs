@@ -23,6 +23,16 @@ namespace MeatMotion
     internal struct MotionPage
     {
         internal const int Size = 256;
+        // The fewest bindings in a row that a page run takes; shorter runs advance one at a time.
+        // In a world of one page (Size roots or fewer) a run of MinSmall is enough: under Mono one at a
+        // time cost about 130 ns per looping or delayed tween, so 4-15 of them took up to 1.7 times
+        // LitMotion's frame. In larger worlds a short run (after a root that Tick advanced on its own)
+        // still goes one at a time: with 5,000 tweens, finding its page again made some frames 25-40%
+        // longer (records 2026-12-08, log 75).
+        internal const int MinRun = 16, MinSmall = 4;
+
+        internal static bool Runs(int index, int boundary, int count) =>
+            boundary - index >= MinRun || (boundary - index >= MinSmall && count <= Size);
 
         public bool Checked, AcceptsHoles, Sparse;
         public int Head, End;

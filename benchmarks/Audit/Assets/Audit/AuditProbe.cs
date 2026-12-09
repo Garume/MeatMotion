@@ -661,6 +661,19 @@ namespace Audit
                 Add(new ValueUi { Kind = 0 }, "v3-ui", 15, 100, 1000, 5000);
                 Add(new ValueNatural { Kind = 0 }, "v3-natural", 15, 100, 1000, 5000);
             }
+            else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "small")
+            {
+                // Counts below and around the page threshold, added to choose that threshold (log 75): this set
+                // and the odd set's 15 rows were used for tuning from then on.
+                Add(new Uniform(), "first-uniform", 64000);
+                Add(new Idle(), "idle", 0);
+                Add(new Uniform(), "uniform", 2, 4, 8, 12, 15, 24, 48);
+                Add(new UiMixed(), "ui-mixed", 2, 4, 8, 12, 15, 24, 48);
+                Add(new Natural(), "natural-end", 2, 4, 8, 12, 15, 24, 48);
+                Add(new Mixed(), "delay-loop-cancel", 4, 8, 15, 48);
+                Add(new ValueUi { Kind = 0 }, "v3-ui", 2, 4, 8, 12, 15, 24, 48);
+                Add(new ValueNatural { Kind = 0 }, "v3-natural", 2, 4, 8, 12, 15, 24, 48);
+            }
             else
             {
             // First: 64,000 uniform floats in a fresh process (cold creation and per-tween memory with empty pools).

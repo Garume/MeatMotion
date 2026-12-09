@@ -21,7 +21,7 @@ METRICS = ['frame_med_us', 'frame_mean_us', 'frame_p95_us', 'frame_max_us', 'cre
 TOL, BOUNDARY = 1e-3, ('sequence', 'end')
 run = sys.argv[1]
 out = sys.argv[2] if len(sys.argv) > 2 else os.path.join(run, 'summary.csv')
-name = re.compile(r'^(manual|loop|w2)-(Mono2x|IL2CPP|CoreCLR)-(main|validation|odd)-(meat|lit)-(\d+)\.csv$')
+name = re.compile(r'^(manual|loop|w2)-(Mono2x|IL2CPP|CoreCLR)-(main|validation|odd|small)-(meat|lit)-(\d+)\.csv$')
 errors = []
 
 plan_path = os.path.join(run, 'plan.txt')

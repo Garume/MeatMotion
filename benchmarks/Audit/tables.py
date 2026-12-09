@@ -3,7 +3,7 @@ import csv, sys
 sys.stdout.reconfigure(encoding="utf-8")
 rows = [r for f in sys.argv[1:] for r in csv.DictReader(open(f, encoding='utf-8'))]
 BE = ('Mono2x', 'IL2CPP', 'CoreCLR')
-MODES = [('loop', 'main'), ('loop', 'validation'), ('loop', 'odd'), ('manual', 'main'), ('manual', 'validation'), ('manual', 'odd'), ('w2', 'main')]
+MODES = [('loop', 'main'), ('loop', 'validation'), ('loop', 'odd'), ('loop', 'small'), ('manual', 'main'), ('manual', 'validation'), ('manual', 'odd'), ('manual', 'small'), ('w2', 'main')]
 # Rows where every tween has the same start, duration, ease and ends: MeatMotion evaluates one timeline per page there.
 IDENTICAL = ('first-uniform', 'uniform', 'churn', 'uniform-after-churn', 'uniform-again')
 index = {(r['mode'], r['backend'], r['set'], r['workload'], r['n'], r['metric']): r for r in rows}
@@ -11,7 +11,7 @@ def get(mode, be, st, w, n, m): return index.get((mode, be, st, w, str(n), m))
 def cell(r, scale=1, fmt='{:,.0f}'):
     if r is None: return '—'
     return (fmt.format(float(r['meat_median']) / scale) + ' / ' + fmt.format(float(r['lit_median']) / scale) +
-            ' ({:.2f}, {}/{})'.format(float(r['ratio']), r['wins'], r['rounds']))
+            (' ({:.2f}, {}/{})'.format(float(r['ratio']), r['wins'], r['rounds']) if r['ratio'] else ' (both 0)'))
 def largest(mode, st):
     big = {}
     for r in rows:
