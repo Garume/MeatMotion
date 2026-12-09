@@ -18,8 +18,13 @@ namespace MeatMotion
         public void UnsafeOnCompleted(Action continuation)
         {
             if (continuation == null) return;
-            if (handle.Node is { Active: true } node) Continuation.Attach(node, continuation);
-            else continuation();
+            if (handle.Node is not { Active: true } node) continuation();
+            else if (node.Observers == null && node.Awaiting == null)
+            {
+                node.World.HookCallbacks(node.Slot);
+                node.Awaiting = continuation;
+            }
+            else Continuation.Attach(node, continuation);
         }
 
         // One per await, taken from a pool: a game that awaits many short tweens would otherwise
@@ -72,7 +77,7 @@ namespace MeatMotion
         internal void Attach(MotionNode node)
         {
             owner = node;
-            node.World.Hook(node);
+            node.World.HookCallbacks(node.Slot);
             previous = node.LastObserver;
             if (previous == null) node.Observers = this;
             else previous.next = this;

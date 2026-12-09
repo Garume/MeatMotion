@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
@@ -35,9 +36,12 @@ namespace MeatMotion
         // would if Tick advanced them one at a time.
         int[] earlyStarts = Array.Empty<int>();
         int earlyStartCount;
-        // Set for a slot whose motion has had a callback, an observer, a debugger record, a cached
-        // track or children since it was created. A page ends a motion without any of these itself,
-        // without reading its node (FloatPages.EndPlain).
+        // What has been hooked to a slot's motion since it was created. 0: nothing; a page ends the
+        // motion itself without reading its node (FloatPages.EndPlain). 4: only completion or cancel
+        // callbacks and observers (await, waits); a float page also ends it itself, then calls them.
+        // 2: a value track; a value page ends it itself (ValuePages.EndPlain), 3 once it has.
+        // 1: anything else (a debugger record, a sequence, children, or callbacks on a value track);
+        // the motion ends through Seek.
         internal byte[] Hooked = Array.Empty<byte>();
         // Each slot's version: MotionNode.Version while a motion holds the slot, one more once Free
         // has given the slot back, so that handles to the motion stop resolving without a write to
@@ -457,13 +461,22 @@ namespace MeatMotion
         // 3: a value track that a page ended (EndPlainTrack), which Free clears.
         internal void Hook(MotionNode node) => Hooked[node.Slot] = 1;
         internal void Hook(int slot) => Hooked[slot] = 1;
+        // A completion or cancel callback, or an observer (MotionObserver).
+        internal void HookCallbacks(int slot)
+        {
+            byte hooked = Hooked[slot];
+            if (hooked == 0) Hooked[slot] = 4;
+            else if (hooked == 2) Hooked[slot] = 1;
+        }
         internal void HookTrack(int slot)
         {
             if (Hooked[slot] == 0) Hooked[slot] = 2;
         }
 
-        // Whether a page may end the motion in slot itself (FloatPages.EndPlain).
-        internal bool EndsPlain(int slot) => Hooked[slot] == 0 && trackFactory == null;
+        // Whether a float page may end the motion in slot itself (FloatPages.EndPlain), and whether it
+        // then calls its callbacks and observers.
+        internal bool EndsPlain(int slot) => (Hooked[slot] & 3) == 0 && trackFactory == null;
+        internal bool EndsWithCallbacks(int slot) => Hooked[slot] == 4;
         // The same for a value track's motion on a value page (ValuePages.EndPlain), which clears the
         // track as Release does.
         internal bool EndsPlainValue(int slot) => Hooked[slot] == 2;
@@ -630,6 +643,7 @@ namespace MeatMotion
 
         // Reference path for one binding at a time. It stops at the first root that needs Tick:
         // another kind of motion, special playback, or a binding that reaches its end.
+        [MethodImpl(Jit.Optimized)]
         internal static void AdvanceIndividually(MotionWorld world, ref int index, int boundary, double dt)
         {
             var order = world.Roots;
@@ -663,6 +677,7 @@ namespace MeatMotion
         }
 
         // Unbound motions only keep time. No user code runs, so the arrays cannot change.
+        [MethodImpl(Jit.Optimized)]
         static void AdvanceClocks(MotionWorld world, ref int index, int count, double dt)
         {
             var order = world.Roots;
@@ -700,6 +715,7 @@ namespace MeatMotion
             return true;
         }
 
+        [MethodImpl(Jit.Optimized)]
         public void Tick(double deltaTime)
         {
             CheckTime(deltaTime, nameof(deltaTime));

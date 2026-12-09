@@ -238,7 +238,7 @@ namespace MeatMotion
             if (debugName != null) node.DebugName = debugName;
             if (complete != null) node.OnComplete = complete;
             if (cancel != null) node.OnCancel = cancel;
-            if (complete != null || cancel != null) world.Hook(slot);
+            if (complete != null || cancel != null) world.HookCallbacks(slot);
             return node;
         }
 

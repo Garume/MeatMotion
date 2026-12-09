@@ -14,6 +14,10 @@ namespace MeatMotion
         internal int TrackingIndex = -1;
         internal MotionDebugger.TrackingState Tracking;
         internal MotionObserver Observers, LastObserver;
+        // The continuation of the first await on the motion while no other observer is attached: most
+        // awaited tweens have one, and keeping it here spares an observer object and a virtual call.
+        // It runs after the completion callback and before the observers attached after it.
+        internal Action Awaiting;
         internal bool Active, Owned, Ended, Preserved;
         internal float Speed;
         internal ref MotionData Data => ref World.GetData(Slot);
@@ -54,6 +58,7 @@ namespace MeatMotion
                 foreach (var item in Children)
                     if (item.Handle.IsActive()) item.Handle.Node.Abandon();
             MotionObserver.Forget(this);
+            Awaiting = null;
             Data.Clear();
             Timing = default;
             World.Tracks[Slot]?.Clear();
@@ -147,6 +152,17 @@ namespace MeatMotion
             else if (statusChanged) NotifyTerminal(Tracking == null ? OnComplete : Tracking.OriginalOnCompleteCallback, true);
         }
 
+        // What Release calls after a page ended the motion itself (MotionWorld.EndPlain) when the only
+        // things hooked to it are callbacks and observers (MotionWorld.HookCallbacks).
+        internal void NotifyPlainEnd()
+        {
+            var action = OnComplete;
+            OnComplete = null;
+            OnCancel = null;
+            Timing.OnLoop = null;
+            NotifyTerminal(action, true);
+        }
+
         // A sequence resamples every child, including clips already at their endpoint.
         // Keep repeat samples on the short path while still invoking every setter in order.
         internal void SeekChild(double time)
@@ -222,7 +238,7 @@ namespace MeatMotion
             Data.Retire();
             World.Tracks[Slot]?.Clear();
             Timing.OnLoop = null;
-            if (children == null && action == null && Observers == null)
+            if (children == null && action == null && Observers == null && Awaiting == null)
             {
                 // Nothing observes this motion: no user code runs.
                 OnComplete = null; OnCancel = null; CancelChildrenOnComplete = false;
@@ -256,13 +272,21 @@ namespace MeatMotion
 
         void NotifyTerminal(Action callback, bool completed)
         {
+            // Observers are one-shot: all of them are taken before user code runs.
+            var awaiting = Awaiting;
+            Awaiting = null;
             if (Observers == null)
             {
                 if (callback != null) ManagedMotionData.Invoke(callback);
+                if (awaiting != null) ManagedMotionData.Invoke(awaiting);
                 return;
             }
             var pending = MotionObserver.Detach(this);
-            try { ManagedMotionData.Invoke(callback); }
+            try
+            {
+                ManagedMotionData.Invoke(callback);
+                if (awaiting != null) ManagedMotionData.Invoke(awaiting);
+            }
             finally { MotionObserver.Finish(pending, completed); }
         }
 

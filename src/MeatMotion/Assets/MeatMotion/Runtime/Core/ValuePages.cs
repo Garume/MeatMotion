@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 
 namespace MeatMotion
 {
@@ -8,6 +9,7 @@ namespace MeatMotion
     {
         // Value tracks with a page record this typed entry point. Consecutive tracks of one
         // closed type advance together; sequences, other bindings and endpoints return to Tick.
+        [MethodImpl(Jit.Optimized)]
         internal static void Advance<T>(MotionWorld world, ref int index, int count, double dt) where T : class
         {
             int boundary = Math.Min(count, index - index % MotionPage.Size + MotionPage.Size);
@@ -318,6 +320,7 @@ namespace MeatMotion
         // ended in place (Seek), the way Tick ends one. Values and samples start at index, sinks keep
         // their page offsets. A new loop count goes to the page (owner.Loops and owner.Ahead), not to
         // the node: the node reads it from there (MotionNode.CompletedLoops).
+        [MethodImpl(Jit.Optimized)]
         internal static unsafe void WriteTimeline<TValue, TSink>(MotionWorld world, ref int index, int end, int origin, double clock,
             TValue* values, int valueBase, byte[] stops, int[] samples, int sampleBase, ValueChannelsBase owner, TSink[] sinks)
             where TValue : unmanaged
@@ -423,6 +426,7 @@ namespace MeatMotion
             return true;
         }
 
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteValues<TValue, TSink>(MotionWorld world, ref int index, int end, double time, TValue[] values, TSink[] sinks)
             where TSink : struct, IValueSink<TValue>
         {
@@ -444,6 +448,7 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteStateValues<TValue, TState>(MotionWorld world, ref int index, int end, double time, TValue[] values, Sink1<TValue, TState>[] sinks)
         {
             var order = world.Roots;
@@ -464,6 +469,7 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteObjectValues<TValue>(MotionWorld world, ref int index, int end, double time, TValue[] values, SinkObj<TValue>[] sinks)
         {
             var order = world.Roots;
@@ -484,6 +490,7 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteObjectValuesAt<TValue>(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values,
             SinkObj<TValue>[] sinks)
         {
@@ -510,6 +517,7 @@ namespace MeatMotion
 
         // Pages with removed roots or differing start times: values and clock start at index,
         // sinks keep their page offsets.
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteValuesAt<TValue, TSink>(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values, TSink[] sinks)
             where TSink : struct, IValueSink<TValue>
         {
@@ -533,6 +541,7 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        [MethodImpl(Jit.Optimized)]
         internal static void WriteStateValuesAt<TValue, TState>(MotionWorld world, ref int index, int end, int origin, double[] clock, TValue[] values,
             Sink1<TValue, TState>[] sinks)
         {

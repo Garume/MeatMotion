@@ -21,7 +21,8 @@ namespace MeatMotion.Tests.PlayMode
             public float Value;
             public Vector3 V;
             public Color C;
-            public int Writes, Completed, Cancelled, LoopCalls;
+            public int Writes, Completed, Cancelled, LoopCalls, Continued;
+            public int EndVictim = -1, EndAction;
             public bool Seeked;
             public readonly List<int> LoopArgs = new List<int>();
             public MotionHandle[] Handles;
@@ -59,8 +60,22 @@ namespace MeatMotion.Tests.PlayMode
             public int Loops;
             public LoopType LoopType;
             public DelayType DelayType;
-            public bool SkipDelay, SetterB, OnComplete, OnLoop, OnCancel, Immediate;
-            public int Victim, LoopVictim;
+            public bool SkipDelay, SetterB, OnComplete, OnLoop, OnCancel, Immediate, Await;
+            public int Victim, LoopVictim, EndVictim, EndAction;
+        }
+
+        // A completion callback may cancel, seek or pause another motion of its own world, in the middle
+        // of a page that ends the motion itself (MotionWorld.HookCallbacks).
+        static void Ended(Cell cell)
+        {
+            cell.Completed++;
+            if (cell.EndVictim < 0) return;
+            var handle = cell.Handles[cell.EndVictim];
+            cell.EndVictim = -1;
+            if (!handle.IsActive()) return;
+            if (cell.EndAction == 0) handle.Cancel();
+            else if (cell.EndAction == 1) handle.Time = .05;
+            else handle.PlaybackSpeed = 0f;
         }
 
         // A loop callback may cancel another motion of its own world, in the middle of a page.
@@ -81,7 +96,7 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Duration).WithScheduler(world).WithEase(plan.Ease).WithImmediateBind(plan.Immediate);
                 if (plan.Delay > 0) vector = vector.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
                 if (plan.Loops != 1) vector = vector.WithLoops(plan.Loops, plan.LoopType);
-                if (plan.OnComplete) vector = vector.WithOnComplete(() => cell.Completed++);
+                if (plan.OnComplete) vector = vector.WithOnComplete(() => Ended(cell));
                 if (plan.OnLoop) vector = vector.WithOnLoopComplete(n => Looped(n, cell));
                 if (plan.OnCancel) vector = vector.WithOnCancel(() => cell.Cancelled++);
                 return vector.Bind(cell, plan.SetterB ? SetVB : SetVA);
@@ -92,7 +107,7 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Duration).WithScheduler(world).WithEase(plan.Ease).WithImmediateBind(plan.Immediate);
                 if (plan.Delay > 0) color = color.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
                 if (plan.Loops != 1) color = color.WithLoops(plan.Loops, plan.LoopType);
-                if (plan.OnComplete) color = color.WithOnComplete(() => cell.Completed++);
+                if (plan.OnComplete) color = color.WithOnComplete(() => Ended(cell));
                 if (plan.OnLoop) color = color.WithOnLoopComplete(n => Looped(n, cell));
                 if (plan.OnCancel) color = color.WithOnCancel(() => cell.Cancelled++);
                 return color.Bind(cell, plan.SetterB ? SetCB : SetCA);
@@ -101,7 +116,7 @@ namespace MeatMotion.Tests.PlayMode
                 .WithImmediateBind(plan.Immediate);
             if (plan.Delay > 0) builder = builder.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
             if (plan.Loops != 1) builder = builder.WithLoops(plan.Loops, plan.LoopType);
-            if (plan.OnComplete) builder = builder.WithOnComplete(() => cell.Completed++);
+            if (plan.OnComplete) builder = builder.WithOnComplete(() => Ended(cell));
             if (plan.OnLoop) builder = builder.WithOnLoopComplete(n => Looped(n, cell));
             if (plan.OnCancel) builder = builder.WithOnCancel(() => cell.Cancelled++);
             return builder.Bind(cell, plan.SetterB ? SetB : SetA);
@@ -116,6 +131,8 @@ namespace MeatMotion.Tests.PlayMode
         //    including pauses (speed 0) and reverse play, so pages keep per-binding speeds.
         // 12 as 3 with a loop callback on every binding, some of which cancel another motion.
         // 13 as 1 (shared timeline, endless or three loops) with a loop callback on every binding.
+        // 14 as 10 with a completion callback on every binding and an await on half of them; some
+        //    completion callbacks cancel, seek or pause another motion.
         static Plan[] MakePlans(Random random, int profile)
         {
             var plans = new Plan[Count];
@@ -129,12 +146,12 @@ namespace MeatMotion.Tests.PlayMode
             {
                 ref var plan = ref plans[i];
                 bool uniform = profile <= 2 || profile == 6 || profile == 7 || profile == 13;
-                plan.Start = profile <= 1 || profile == 10 || profile == 13 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
-                plan.From = uniform || profile == 10 ? 0f : (float)random.NextDouble() * 10 - 5;
-                plan.To = uniform || profile == 10 ? 10f : (float)random.NextDouble() * 10 + 5;
+                plan.Start = profile <= 1 || profile == 10 || profile == 13 || profile == 14 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
+                plan.From = uniform || profile >= 14 || profile == 10 ? 0f : (float)random.NextDouble() * 10 - 5;
+                plan.To = uniform || profile >= 14 || profile == 10 ? 10f : (float)random.NextDouble() * 10 + 5;
                 plan.Duration = profile == 6 ? .5f : profile == 7 ? .3f + .2f * (i / 256 * 7 % 3) :
                     uniform ? sharedDuration : .05f + (float)random.NextDouble() * 1.5f;
-                plan.Ease = uniform || profile == 10 ? Easing.OutQuad : Eases[random.Next(Eases.Length)];
+                plan.Ease = uniform || profile >= 14 || profile == 10 ? Easing.OutQuad : Eases[random.Next(Eases.Length)];
                 plan.Immediate = random.Next(8) != 0;
                 plan.Loops = 1;
                 if (uniform)
@@ -149,7 +166,7 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Delay = random.Next(4) == 0 ? 0f : (float)random.NextDouble() * .4f;
                     plan.SkipDelay = random.Next(2) == 0;
                 }
-                else if (profile != 4 && profile != 10 && random.Next(3) != 0)
+                else if (profile != 4 && profile != 10 && profile != 14 && random.Next(3) != 0)
                 {
                     plan.Delay = random.Next(2) == 0 ? 0f : (float)random.NextDouble() * .3f;
                     plan.DelayType = (DelayType)random.Next(2);
@@ -157,8 +174,11 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Loops = random.Next(4) switch { 0 => 1, 1 => 2, 2 => 3, _ => -1 };
                     plan.LoopType = (LoopType)random.Next(4);
                 }
-                plan.SetterB = profile >= 3 && profile != 10 && profile != 13 && random.Next(2) == 0;
-                plan.OnComplete = random.Next(4) == 0;
+                plan.SetterB = profile >= 3 && profile != 10 && profile != 13 && profile != 14 && random.Next(2) == 0;
+                plan.OnComplete = profile == 14 || random.Next(4) == 0;
+                plan.Await = profile == 14 && random.Next(2) == 0;
+                plan.EndVictim = profile == 14 && random.Next(8) == 0 ? random.Next(Count) : -1;
+                plan.EndAction = random.Next(3);
                 // Profiles 8 and 9 have no loop callbacks; 12 and 13 have one on every binding.
                 plan.OnLoop = profile >= 12 || (profile >= 3 && profile < 8 && random.Next(25) == 0);
                 plan.LoopVictim = profile == 12 && random.Next(40) == 0 ? random.Next(Count) : -1;
@@ -193,10 +213,18 @@ namespace MeatMotion.Tests.PlayMode
                     while (created < Count && plans[created].Start <= tick)
                     {
                         int i = created++;
-                        a[i] = new Cell { Handles = ha, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = (plans[i].From + plans[i].To) * .5f };
-                        b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = a[i].Threshold };
+                        a[i] = new Cell { Handles = ha, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = (plans[i].From + plans[i].To) * .5f,
+                            EndVictim = plans[i].EndVictim, EndAction = plans[i].EndAction };
+                        b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = a[i].Threshold,
+                            EndVictim = plans[i].EndVictim, EndAction = plans[i].EndAction };
                         ha[i] = Create(plans[i], big, a[i], kind);
                         hb[i] = Create(plans[i], small[i / Group], b[i], kind);
+                        if (plans[i].Await)
+                        {
+                            var ca = a[i]; var cb = b[i];
+                            new MotionAwaiter(ha[i]).UnsafeOnCompleted(() => ca.Continued++);
+                            new MotionAwaiter(hb[i]).UnsafeOnCompleted(() => cb.Continued++);
+                        }
                     }
                     int actions = profile == 11 ? 20 + random.Next(40) : random.Next(6);
                     for (int n = 0; n < actions && created > 0; n++)
@@ -244,6 +272,7 @@ namespace MeatMotion.Tests.PlayMode
                         if (a[i].Completed != b[i].Completed) Fail(tick, i, $"completions {a[i].Completed} expected {b[i].Completed}");
                         if (a[i].Cancelled != b[i].Cancelled) Fail(tick, i, $"cancellations {a[i].Cancelled} expected {b[i].Cancelled}");
                         if (a[i].LoopCalls != b[i].LoopCalls) Fail(tick, i, $"loop callbacks {a[i].LoopCalls} expected {b[i].LoopCalls}");
+                        if (a[i].Continued != b[i].Continued) Fail(tick, i, $"continuations {a[i].Continued} expected {b[i].Continued}");
                         bool active = ha[i].IsActive();
                         if (active != hb[i].IsActive()) { Fail(tick, i, $"active {active} expected {!active}"); continue; }
                         if (!active) continue;
@@ -263,7 +292,7 @@ namespace MeatMotion.Tests.PlayMode
         }
 
         [Test]
-        public void PagesMatchWorldsOfSix([Range(0, 13)] int profile)
+        public void PagesMatchWorldsOfSix([Range(0, 14)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -282,7 +311,7 @@ namespace MeatMotion.Tests.PlayMode
         // The same plans with Vector3 (kind 1) and Color (kind 2) tracks: value pages, including pages
         // whose bindings each sample their own timeline, must agree with worlds of six.
         [Test]
-        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 13)] int profile)
+        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 14)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -581,6 +610,34 @@ namespace MeatMotion.Tests.PlayMode
                 Assert.IsFalse(handles[i].IsActive(), $"motion {i} is still active");
                 Assert.AreEqual(1, cells[i].Completed, $"motion {i}: continuation awaited from its last write");
             }
+        }
+
+        // The first await on a tween is kept on its node, later ones as observers. On a page (40 in a
+        // world) or not (3), the completion callback runs first, then the awaits in the order they were
+        // made; a cancel runs them too; a reset drops them.
+        [Test]
+        public void AwaitsRunInOrderAfterTheCompletionCallback([Values(3, 40)] int count, [Values(0, 1, 2)] int end)
+        {
+            var world = new MotionWorld();
+            var order = new List<string>[count];
+            var handles = new MotionHandle[count];
+            for (int i = 0; i < count; i++)
+            {
+                var calls = order[i] = new List<string>();
+                handles[i] = MMotion.Create(0f, 1f, .1f + i % 4 * .05f).WithScheduler(world).WithOnComplete(() => calls.Add("complete"))
+                    .WithOnCancel(() => calls.Add("cancel")).Bind(new Cell(), (v, c) => c.Value = v);
+                for (int k = 0; k < 3; k++)
+                {
+                    string name = "await" + k;
+                    new MotionAwaiter(handles[i]).UnsafeOnCompleted(() => calls.Add(name));
+                }
+            }
+            if (end == 1) foreach (var h in handles) h.Cancel();
+            if (end == 2) world.ResetWithoutCallbacks();
+            for (int t = 0; t < 20; t++) world.Tick(1d / 30);
+            string expected = end == 0 ? "complete await0 await1 await2" : end == 1 ? "cancel await0 await1 await2" : "";
+            for (int i = 0; i < count; i++) Assert.AreEqual(expected, string.Join(" ", order[i]), $"tween {i}");
+            world.Dispose();
         }
 
         // Await continuations come from a pool. One that awaits another tween when it runs takes the

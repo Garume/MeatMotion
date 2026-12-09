@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using Unity.Collections.LowLevel.Unsafe;
 
 namespace MeatMotion
@@ -10,6 +11,7 @@ namespace MeatMotion
     {
         // Every float binding stores its target as an object and its setter as Action<float, T>.
         // A page may mix target types, setters, endpoints, easing, start times, delays and loops.
+        [MethodImpl(Jit.Optimized)]
         internal static unsafe void Advance(MotionWorld world, ref int index, int count, double dt)
         {
             int boundary = Math.Min(count, index - index % MotionPage.Size + MotionPage.Size);
@@ -183,6 +185,7 @@ namespace MeatMotion
 
         // The write loops are separate methods: each is compiled on its own, and a failing setter
         // leaves index at its binding. Every loop stops as soon as user code changes the world.
+        [MethodImpl(Jit.Optimized)]
         static void WriteValue(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float value, double time)
         {
@@ -201,6 +204,7 @@ namespace MeatMotion
         }
 
         // Surviving targets retain their array offsets and callback order.
+        [MethodImpl(Jit.Optimized)]
         static void WriteValueSparse(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float value, double time)
         {
@@ -222,6 +226,7 @@ namespace MeatMotion
         }
 
         // values starts at the binding index names.
+        [MethodImpl(Jit.Optimized)]
         static void WriteValues(MotionWorld world, ref int index, int end, int origin, Action<float, object> setter,
             object[] targets, float[] values, double time)
         {
@@ -250,11 +255,12 @@ namespace MeatMotion
             return Settled(world, slot, ref version);
         }
 
-        // Ends a binding of a page without timing that reaches its end with nothing hooked to it: it
-        // writes the value Seek writes and releases the motion as Release does, but reads nothing
-        // from the node, which in a large world is rarely in the cache. Tweens that end on their own
-        // all the time (UI, effects) spend most of their ending there. If the write throws or runs
-        // user code that changes the world, the node finishes the way Seek would.
+        // Ends a binding of a page without timing that reaches its end with nothing hooked to it, or
+        // only callbacks and observers: it writes the value Seek writes and releases the motion as
+        // Release does, but reads nothing from the node, which in a large world is rarely in the
+        // cache, unless it has callbacks to call. Tweens that end on their own all the time (UI,
+        // effects) spend most of their ending there. If the write throws or runs user code that
+        // changes the world, the node finishes the way Seek would.
         static bool EndPlain(MotionWorld world, int slot, int index, double time, in FloatCurve curve,
             Action<float, object> setter, object target, ref long version)
         {
@@ -281,7 +287,10 @@ namespace MeatMotion
             }
             world.EndPlain(node, slot, index, time);
             version = world.Revision;
-            return true;
+            if (!world.EndsWithCallbacks(slot)) return true;
+            // The callbacks may change the world: the caller goes on only if they did not.
+            node.NotifyPlainEnd();
+            return world.Revision == version;
         }
 
         // Whether the loop may go on after ending the binding in slot: the end only removed it.
@@ -294,6 +303,7 @@ namespace MeatMotion
             return true;
         }
 
+        [MethodImpl(Jit.Optimized)]
         static void WriteTimed(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
             object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
         {
@@ -334,6 +344,7 @@ namespace MeatMotion
 
         // samples holds each binding's completed loops, with the sign bit set while a skipped
         // delay withholds its value. A new loop count is published before the setter runs.
+        [MethodImpl(Jit.Optimized)]
         static void WriteTimeline(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Action<float, object> setter,
             object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
@@ -414,6 +425,7 @@ namespace MeatMotion
             if (node.Active && node.Version == generation && node.Data.CancelOnError) node.Release(false);
         }
 
+        [MethodImpl(Jit.Optimized)]
         static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
             object[] targets, float[] values, byte[] stops, int[] samples, int[] published)
         {
@@ -474,6 +486,7 @@ namespace MeatMotion
             finally { index = i; }
         }
 
+        [MethodImpl(Jit.Optimized)]
         static void WriteTimedEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
             object[] targets, float[] values, byte[] stops, FloatCurve[] curves)
         {
