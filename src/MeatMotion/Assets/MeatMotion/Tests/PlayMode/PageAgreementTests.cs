@@ -583,6 +583,50 @@ namespace MeatMotion.Tests.PlayMode
             }
         }
 
+        // Await continuations come from a pool. One that awaits another tween when it runs takes the
+        // object it just gave back; continuations discarded by a reset go back too and must not run.
+        [Test]
+        public void PooledContinuationsAwaitAgainAndSurviveReset([Values(3, 40)] int count)
+        {
+            var world = new MotionWorld();
+            var first = new int[count];
+            var second = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                int index = i;
+                var handle = MMotion.Create(0f, 1f, .1f + i % 4 * .05f).WithScheduler(world).Bind(new Cell(), (v, c) => c.Value = v);
+                new MotionAwaiter(handle).UnsafeOnCompleted(() =>
+                {
+                    first[index]++;
+                    var next = MMotion.Create(0f, 1f, .1f).WithScheduler(world).Bind(new Cell(), (v, c) => c.Value = v);
+                    new MotionAwaiter(next).UnsafeOnCompleted(() => second[index]++);
+                });
+            }
+            for (int t = 0; t < 20; t++) world.Tick(1d / 30);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.AreEqual(1, first[i], $"first continuation {i}");
+                Assert.AreEqual(1, second[i], $"continuation {i} awaited from a continuation");
+            }
+
+            int discarded = 0;
+            for (int i = 0; i < count; i++)
+                new MotionAwaiter(MMotion.Create(0f, 1f, .1f).WithScheduler(world).Bind(new Cell(), (v, c) => c.Value = v))
+                    .UnsafeOnCompleted(() => discarded++);
+            world.ResetWithoutCallbacks();
+            var after = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                int index = i;
+                new MotionAwaiter(MMotion.Create(0f, 1f, .1f).WithScheduler(world).Bind(new Cell(), (v, c) => c.Value = v))
+                    .UnsafeOnCompleted(() => after[index]++);
+            }
+            for (int t = 0; t < 10; t++) world.Tick(1d / 30);
+            Assert.AreEqual(0, discarded, "a continuation discarded by the reset ran");
+            for (int i = 0; i < count; i++) Assert.AreEqual(1, after[i], $"continuation {i} after the reset");
+            world.Dispose();
+        }
+
         // The first tween's setter puts the last tween, created in the same tick and not reached yet, in a
         // sequence. A page that already took the new tweens (40 in a world) must allow it, as Tick
         // advancing them one at a time (3 in a world) does.

@@ -18,15 +18,47 @@ namespace MeatMotion
         public void UnsafeOnCompleted(Action continuation)
         {
             if (continuation == null) return;
-            if (handle.Node is { Active: true } node) new Continuation(continuation).Attach(node);
+            if (handle.Node is { Active: true } node) Continuation.Attach(node, continuation);
             else continuation();
         }
 
+        // One per await, taken from a pool: a game that awaits many short tweens would otherwise
+        // allocate an object for each.
+#if UNITY_6000_7_OR_NEWER
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // A pool of finished continuations.
+#endif
         sealed class Continuation : MotionObserver
         {
-            readonly Action action;
-            internal Continuation(Action action) => this.action = action;
-            protected override void Signal(bool completed) => action();
+            [ThreadStatic] static Continuation pool;
+            Continuation nextFree;
+            Action action;
+
+            internal static void Attach(MotionNode node, Action action)
+            {
+                var continuation = pool ?? new Continuation();
+                pool = continuation.nextFree;
+                continuation.nextFree = null;
+                continuation.action = action;
+                continuation.Attach(node);
+            }
+
+            // The observer is detached when this runs, so it goes back to the pool before the
+            // continuation runs and may await again.
+            protected override void Signal(bool completed)
+            {
+                var run = action;
+                Release();
+                run();
+            }
+
+            protected override void OnReset() => Release();
+
+            void Release()
+            {
+                action = null;
+                nextFree = pool;
+                pool = this;
+            }
         }
     }
 

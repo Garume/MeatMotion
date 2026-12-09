@@ -371,18 +371,35 @@ namespace Audit
             public override void Dump(BinaryWriter b) { foreach (var t in Transforms) { var p = t.position; b.Write(p.x); b.Write(p.y); b.Write(p.z); } }
         }
 
-        // ---------- validation set (AUDIT_SET=validation): shapes that were not used to tune either library ----------
-        // natural-end where every tween also has a completion callback (1), a closure Bind (2) or an awaiter (8).
-        sealed class NaturalEx : Work
+        // ---------- validation set (AUDIT_SET=validation): callbacks, awaits and closures ----------
+        // These workloads were added after the main set had been used for tuning. They are not held out:
+        // when ui-loopcallback first ran, MeatMotion was 5.8x slower at 4,096 tweens on Mono, and loop
+        // callbacks were then moved onto pages (eb68b07) before the published runs.
+        // What the callbacks saw goes into the dumps, so both libraries must make the same calls.
+        abstract class CallbackWork : Work
         {
             public int Flags;
-            int done; Action onDone;
+            protected readonly Callbacks cb = new Callbacks();
+            public override double Check() => base.Check() + cb.Completed + cb.Continued + cb.Loops;
+            public override void Restart() { base.Restart(); cb.Clear(); }
+            public override void Dump(BinaryWriter b)
+            {
+                base.Dump(b);
+                b.Write((float)cb.Completed); b.Write((float)cb.Continued); b.Write((float)cb.Loops);
+                b.Write((float)(cb.LoopArgs & 0xFFFFFF)); b.Write((float)(cb.LoopArgs >> 24));
+            }
+        }
+
+        // natural-end where every tween also has a completion callback (1), a closure Bind (2), an awaiter's
+        // continuation (8) or an await in an async method (16).
+        sealed class NaturalEx : CallbackWork
+        {
             double[] ends; double now; int generation;
             public override void Create(Lib lib)
             {
-                done = 0; onDone = () => done++;
+                cb.Clear();
                 ends = new double[N]; now = 0; generation = 0;
-                for (int i = 0; i < N; i++) { float d = 0.2f + 1.8f * Hash(i, 3); lib.FloatEx(i, Targets[i], d, i % 6, 0, false, Flags, onDone); ends[i] = d; }
+                for (int i = 0; i < N; i++) { float d = 0.2f + 1.8f * Hash(i, 3); lib.FloatEx(i, Targets[i], d, i % 6, 0, false, Flags, cb); ends[i] = d; }
             }
             public override void Frame(Lib lib, int frame)
             {
@@ -391,24 +408,20 @@ namespace Audit
                 {
                     if (ends[i] > now) continue;
                     float d = 0.2f + 1.8f * Hash(i, 3 + generation);
-                    lib.FloatEx(i, Targets[i], d, i % 6, 0, false, Flags, onDone);
+                    lib.FloatEx(i, Targets[i], d, i % 6, 0, false, Flags, cb);
                     ends[i] = now + d;
                 }
             }
-            public override double Check() => base.Check() + done;
         }
 
         // ui-mixed with a closure Bind (2) or a loop callback (4).
-        sealed class UiEx : Work
+        sealed class UiEx : CallbackWork
         {
-            public int Flags;
-            int done; Action onDone;
             public override void Create(Lib lib)
             {
-                done = 0; onDone = () => done++;
-                for (int i = 0; i < N; i++) lib.FloatEx(i, Targets[i], 0.3f + 1.2f * Hash(i, 1), i % 6, 0.5f * Hash(i, 2), true, Flags, onDone);
+                cb.Clear();
+                for (int i = 0; i < N; i++) lib.FloatEx(i, Targets[i], 0.3f + 1.2f * Hash(i, 1), i % 6, 0.5f * Hash(i, 2), true, Flags, cb);
             }
-            public override double Check() => base.Check() + done;
         }
 
         sealed class Idle : Work
@@ -628,12 +641,13 @@ namespace Audit
             }
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "validation")
             {
-                // Shapes added after the tuning was done (log 72) and never used to tune either library.
+                // Added after the main set was used for tuning; ui-loopcallback was then tuned on (see CallbackWork).
                 Add(new Uniform(), "first-uniform", 64000);
                 Add(new Idle(), "idle", 0);
                 Add(new NaturalEx { Flags = 1 }, "natural-oncomplete", 256, 4096, 64000);
                 Add(new NaturalEx { Flags = 2 }, "natural-closure", 256, 4096, 64000);
                 Add(new NaturalEx { Flags = 8 }, "natural-await", 256, 4096, 64000);
+                Add(new NaturalEx { Flags = 16 }, "natural-asyncawait", 256, 4096, 64000);
                 Add(new UiEx { Flags = 2 }, "ui-closure", 256, 4096, 64000);
                 Add(new UiEx { Flags = 4 }, "ui-loopcallback", 256, 4096, 64000);
             }

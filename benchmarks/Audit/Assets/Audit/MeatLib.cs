@@ -44,14 +44,16 @@ namespace Audit
             if (dispatcher == null)
             {
                 dispatcher = new ManualMotionDispatcher();
-                var scheduler = Sched;
-                sequenceSettings = b => b.WithLoops(-1).WithScheduler(scheduler);
+                var scheduler = dispatcher.Scheduler;
+                if (Loop) sequenceSettings = b => b.WithLoops(-1);
+                else sequenceSettings = b => b.WithLoops(-1).WithScheduler(scheduler);
             }
             if (handles.Length < capacity) handles = new MotionHandle[capacity];
         }
 
-        // The manual dispatcher, or with AUDIT_LOOP the default player-loop scheduler.
-        IMotionScheduler Sched => Loop ? MotionScheduler.Update : dispatcher.Scheduler;
+        // The manual dispatcher. With AUDIT_LOOP no scheduler is set, so each library takes the path of
+        // its default scheduler (MotionScheduler.Update), as user code that sets none does.
+        IMotionScheduler Sched => dispatcher.Scheduler;
 
         public override void Update(double dt)
         {
@@ -66,21 +68,36 @@ namespace Audit
             foreach (var h in handles) h.TryCancel();
         }
 
-        public override void FloatEx(int slot, Target target, float duration, int ease, float delay, bool yoyo, int flags, Action done)
+        public override void FloatEx(int slot, Target target, float duration, int ease, float delay, bool yoyo, int flags, Callbacks cb)
         {
-            var b = MMotion.Create(0f, 1f, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(0f, 1f, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
-            if ((flags & 1) != 0) b = b.WithOnComplete(done);
-            if ((flags & 4) != 0) b = b.WithOnLoopComplete(_ => done());
-            var h = (flags & 2) != 0 ? b.Bind(v => target.Value = v) : b.Bind(target, Set);
-            if ((flags & 8) != 0) h.GetAwaiter().UnsafeOnCompleted(done);
+            if ((flags & 1) != 0) b = b.WithOnComplete(cb.OnComplete);
+            if ((flags & 4) != 0) b = b.WithOnLoopComplete(cb.OnLoop);
+            var h = (flags & 2) != 0 ? b.Bind(Closure(target)) : b.Bind(target, Set);
+            if ((flags & 8) != 0) h.GetAwaiter().UnsafeOnCompleted(cb.OnContinue);
+            if ((flags & 16) != 0) Await(h, cb);
             handles[slot] = h;
+        }
+
+        // Kept out of FloatEx: a lambda there that captures a parameter makes C# allocate its closure on
+        // every call, whether or not the flag uses it.
+        static Action<float> Closure(Target target) => v => target.Value = v;
+
+        // An await in an async method, as user code writes it (the method's state machine is allocated by
+        // the compiler's builder in both libraries).
+        static async void Await(MotionHandle handle, Callbacks cb)
+        {
+            await handle;
+            cb.Continued++;
         }
 
         public override void Float(int slot, Target target, float duration, int ease, float delay, bool yoyo)
         {
-            var b = MMotion.Create(0f, 1f, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(0f, 1f, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
 #if AUDIT_WRITER
@@ -91,12 +108,15 @@ namespace Audit
 
         public override void Vector(int slot, Transform target, float duration)
         {
-            handles[slot] = MMotion.Create(Vector3.zero, Vector3.one, duration).WithScheduler(Sched).BindToPosition(target);
+            var b = MMotion.Create(From3, To3, duration);
+            if (!Loop) b = b.WithScheduler(Sched);
+            handles[slot] = b.BindToPosition(target);
         }
 
         public override void BuildVec3(float duration, int ease, float delay, bool yoyo)
         {
-            var b = MMotion.Create(Vector3.zero, Vector3.one, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(From3, To3, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
             b.Dispose();
@@ -113,7 +133,8 @@ namespace Audit
 
         public override void Vec3(int slot, VTarget target, float duration, int ease, float delay, bool yoyo)
         {
-            var b = MMotion.Create(Vector3.zero, Vector3.one, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(From3, To3, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
             handles[slot] = b.Bind(target, SetV);
@@ -121,7 +142,8 @@ namespace Audit
 
         public override void Col(int slot, VTarget target, float duration, int ease, float delay, bool yoyo)
         {
-            var b = MMotion.Create(Color.black, Color.white, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(FromC, ToC, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
             handles[slot] = b.Bind(target, SetC);
@@ -129,7 +151,8 @@ namespace Audit
 
         public override void Pos(int slot, Transform target, float duration, int ease, float delay, bool yoyo)
         {
-            var b = MMotion.Create(Vector3.zero, Vector3.one, duration).WithEase(Eases[ease]).WithScheduler(Sched);
+            var b = MMotion.Create(From3, To3, duration).WithEase(Eases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
             if (delay > 0) b = b.WithDelay(delay);
             if (yoyo) b = b.WithLoops(-1, LoopType.Yoyo);
             handles[slot] = b.BindToPosition(target);
@@ -140,7 +163,8 @@ namespace Audit
             var s = LSequence.Create();
             for (int c = 0; c < children; c++)
             {
-                var child = MMotion.Create(0f, 1f, childDuration).WithEase(Eases[c % Eases.Length]).WithScheduler(Sched);
+                var child = MMotion.Create(0f, 1f, childDuration).WithEase(Eases[c % Eases.Length]);
+                if (!Loop) child = child.WithScheduler(Sched);
 #if AUDIT_WRITER
                 if (writer) { s = s.Append(child.Bind(targets[offset + c], TargetWriter.Instance)); continue; }
 #endif
