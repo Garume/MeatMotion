@@ -1,6 +1,6 @@
 # Tween creation and update benchmarks
 
-MeatMotion was the fastest in all 31 timed update workloads. It was also the fastest of the seven libraries in both creation workloads.
+In this comparison MeatMotion had the shortest time in all 31 timed update workloads and in both creation workloads, under these conditions: one Windows machine, a Mono Release player, rendering included in the update rows, capacity and targets prepared before each creation batch, and MeatMotion's own position batch for Transforms. A separate audit against LitMotion with the same public API on both sides, including the rows where MeatMotion is slower, is at the end of this page.
 
 All numbers come from three launches of a Unity 6000.6.5f1 Windows x64 Mono Release player (not a Development build).
 
@@ -72,3 +72,16 @@ Churn takes a replacement stride. The curve flag enables weights, the debugger f
 DOTween ran on the same manual clock, through `UpdateType.Manual` and `DOTween.ManualUpdate`, with the same counts, steps and value checks. DOTween has no per-loop delay, so its `DelayedYoyo64000` is an endlessly looping sequence that starts with an interval. DOTween's `Churn` frames include 640 `Kill` calls and creations and took 0.6 to 0.9 seconds each.
 
 The fixed-text MyMotion glyph case exceeded the uploaded vertex error tolerance. Its changing-text result passed the geometry check and is included.
+
+## Audit against LitMotion with the same API
+
+The comparison above uses each library's documented style and MeatMotion's own Transform batch. A separate audit runs MeatMotion and LitMotion 2.0.2 with the same public API and setters in the same Release player, on Mono, IL2CPP and CoreCLR, on one machine (Unity 6000.7), with garbage collection on, the same frames for both and every written value compared.
+
+MeatMotion's frame was shorter in most rows, for example 0.22–0.35× LitMotion's for 32,000 looping sequences and 0.73–0.75× for 64,000 Color tweens with delays, loops and cancels. It was slower in these rows:
+
+- 64,000 tweens that end with a completion callback or an awaiter: 1.15–1.30×.
+- 64,000 UI-like yoyo tweens with delays on IL2CPP and CoreCLR: up to 1.19×. LitMotion spreads them over every job worker; with two workers for both, MeatMotion was 0.58–0.67×.
+- On CoreCLR, the first second after start, before MeatMotion's C# update is optimized.
+- Creating value and Transform tweens on Mono and CoreCLR: up to 2.6×. Value tweens also hold about 2.5–3× the managed memory.
+
+[Method, every row and how to rerun it](https://github.com/Garume/MeatMotion/blob/main/benchmarks/Audit/README.md)

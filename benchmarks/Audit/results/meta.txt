@@ -1,0 +1,21 @@
+# v72 (main, validation, player loop, two workers)
+commit eb68b07aa1fedd4ee6992db66b3afb67de252ef2
+4fe70eb1fa2cd2ffa16d463b4c062c5280161195f9f89817101b67d2e5b38f4d *Assets/Audit/AuditProbe.cs
+5e3b7548e9452c408e447bcb1ea3ec4689d44f89d9424da081600c8fb0461c28 *Assets/Audit/BaseLib.cs
+f18b1ba0ca99ef1785f0a34fd771e2580bf291ce5573baa2ec56d6cece18e727 *Assets/Audit/Libs.cs
+d65ae2372cb5c4593650cc045bf1299cecf35b8a4ee7fbe376c20e7979d94f91 *Assets/Audit/LitLib.cs
+ed1d9bfdbf3e68315047a46db88ff79ff97a74fb0f1ecbb968268423c361dd9a *Assets/Audit/MeatLib.cs
+209debc3677fc3c22d6c3d79f035b4304a6b83d887db9970d8311614c2fcfe18 *Assets/Audit/TransformJobLib.cs
+AMD Ryzen AI 9 HX 370 w/ Radeon 890M           
+Microsoft Windows 11 Pro 26300
+RAM 63 GB
+m_EditorVersion: 6000.7.0b11
+
+# v72-odd (odd counts; the harness differs from v72 only by the AUDIT_SET=odd list)
+commit eb68b07aa1fedd4ee6992db66b3afb67de252ef2
+1736ec6b826e2de04a3d94fc01795588064ed8f6584460d9118d7208ce94c8b3 *Assets/Audit/AuditProbe.cs
+5e3b7548e9452c408e447bcb1ea3ec4689d44f89d9424da081600c8fb0461c28 *Assets/Audit/BaseLib.cs
+f18b1ba0ca99ef1785f0a34fd771e2580bf291ce5573baa2ec56d6cece18e727 *Assets/Audit/Libs.cs
+d65ae2372cb5c4593650cc045bf1299cecf35b8a4ee7fbe376c20e7979d94f91 *Assets/Audit/LitLib.cs
+ed1d9bfdbf3e68315047a46db88ff79ff97a74fb0f1ecbb968268423c361dd9a *Assets/Audit/MeatLib.cs
+209debc3677fc3c22d6c3d79f035b4304a6b83d887db9970d8311614c2fcfe18 *Assets/Audit/TransformJobLib.cs

@@ -15,12 +15,10 @@ v0.2.0 · [MIT License](LICENSE) · English · [日本語](README_JA.md) · [API
 
 MeatMotion is a tween library for Unity 6.3 and later. Combine a menu slide and fade into one sequence, then set the parent handle’s `Time` to preview any point in the animation. The runtime is implemented independently of LitMotion.
 
-> **If MeatMotion saves you time, [★ star the repository](https://github.com/Garume/MeatMotion).** Stars help other Unity developers find the project and are the main signal that it is worth maintaining.
-
 ## Why MeatMotion
 
 - **One handle owns the whole timeline.** `Append`, `Join` and `Insert` build a sequence; setting `sequence.Time` seeks every child at once, forwards or backwards. That makes scrubbing, recording and replaying UI motion straightforward.
-- **Built for scale.** The update path runs in Burst jobs over native storage. With 64,000 float tweens the median frame was 1.727 ms, against 2.292 ms for LitMotion 2.0.2 and 5.891 ms for DOTween.
+- **Built for scale.** Tweens are grouped into pages whose timelines are evaluated by Burst-compiled kernels, on job worker threads when there are many; the main thread then writes the values. In the seven-library comparison below (Mono Release player, rendering included), 64,000 float tweens took a median 1.727 ms a frame, against 2.292 ms for LitMotion 2.0.2 and 5.891 ms for DOTween.
 - **A migration, not a rewrite.** The API targets LitMotion 2.0.2: rename `LMotion` to `MMotion` and switch the namespaces. All 149 ported tests pass, and only a few documented differences remain.
 
 ## Install
@@ -96,6 +94,10 @@ Three launches of a Unity 6000.6.5f1 Windows x64 Mono Release Player. These numb
 
 At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A manual update took 0.34 µs with MeatMotion and 0.96 µs with LitMotion. If your UI runs a handful of tweens, that difference alone is a weak reason to migrate.
 
+### Against LitMotion with the same API
+
+A separate audit runs both libraries with the same public API and setters in the same Release player, on Mono, IL2CPP and CoreCLR (one machine, Unity 6000.7). MeatMotion's frame was shorter in most rows: for example 0.22–0.35× LitMotion's for 32,000 looping sequences and 0.73–0.75× for 64,000 Color tweens with delays, loops and cancels. It was slower for 64,000 tweens that end with a completion callback or an awaiter (1.15–1.30×) and for 64,000 UI-like yoyo tweens on IL2CPP and CoreCLR (up to 1.19×), where LitMotion uses every job worker. Creating value and Transform tweens is slower on Mono and CoreCLR (up to 2.6×), and value tweens hold about 2.5–3× the managed memory. [Method, every row and how to rerun it](benchmarks/Audit/README.md)
+
 ### How it compares
 
 | | MeatMotion | LitMotion 2.0.2 | DOTween | PrimeTween |
@@ -103,7 +105,7 @@ At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A
 | Burst job update path | Yes | Yes | No | No |
 | Managed source, no DLL | Yes | Yes | No | Yes |
 | Seek a whole sequence from one handle | Yes | Yes | Partial | Yes |
-| LitMotion API drop-in | Yes | — | No | No |
+| LitMotion 2.0.2 API | Mostly; [differences](docs/pages/en/migration.md) | — | No | No |
 | 64,000 float tweens, median frame | **1.727 ms** | 2.292 ms | 5.891 ms | 9.260 ms |
 
 MeatMotion requires Unity 6.3 or later. LitMotion, DOTween and PrimeTween support older editors. Numbers are from the comparison project in this repository; reproduce them with the linked harness.
@@ -142,8 +144,10 @@ Issues and pull requests are welcome. [Open an issue](https://github.com/Garume/
 - [UniAquarium](https://github.com/Garume/UniAquarium) — build an aquarium in the Unity Editor.
 - [Unity Redux Middleware](https://github.com/Garume/Unity-Redux-Middleware) — domain middleware for AppUI Redux.
 
+## Acknowledgements
+
+MeatMotion's API follows [LitMotion](https://github.com/annulusgames/LitMotion) by annulusgames, and its compatibility tests are ported from LitMotion's own tests (MIT). The comparison project builds on [annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance). Thanks to the LitMotion author and contributors.
+
 ## License
 
 [MIT](LICENSE)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Garume/MeatMotion&type=Date)](https://star-history.com/#Garume/MeatMotion&Date)

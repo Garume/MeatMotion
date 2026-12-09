@@ -29,7 +29,7 @@
 
 <section class="block">
 <h2>64,000個のfloatを1フレーム1.73 msで更新</h2>
-<p class="intro">64,000個のfloatを動かしたときのフレーム時間で、3回起動した中央値です。比較した更新31項目すべてで、MeatMotionが最短でした。</p>
+<p class="intro">64,000個のfloatを動かしたときの描画込みのフレーム時間で、Mono Release Playerを3回起動した中央値です。この7ライブラリ比較では、更新31項目すべてでMeatMotionのフレームが最短でした（TransformはMeatMotion専用の座標バッチを使用）。LitMotionより遅い項目もベンチマークのページに載せています。</p>
 <div class="bench">
 <figure class="chart" aria-label="フレーム時間（ミリ秒、短いほど高速）">
 <div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.727</b></div>

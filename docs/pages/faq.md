@@ -6,6 +6,8 @@ Unityへの導入、LitMotionとの性能差、シーケンスの挙動を、測
 
 64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした（Releaseビルド）。同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。フレーム時間のP95は3.146 msと3.398 msでした。[7ライブラリの比較と条件](benchmark.md)
 
+どの場合でも速いわけではありません。同じAPIで動かした監査では、完了コールバックやawaitの付いたTweenが多数終わっていく場合、24スレッドのマシンのIL2CPP・CoreCLRでUI風のヨーヨーTweenが64,000個ある場合、MonoとCoreCLRで値やTransformのTweenを生成する場合に、MeatMotionのほうが遅くなりました。値のTween 1個あたりのマネージドメモリも多く使います。[監査の結果](benchmark.md)
+
 ## Unity 6.3で使えますか？
 
 配布パッケージの最低バージョンはUnity 6000.3です。Unity 6000.3.29f1の新規プロジェクトで、導入例のCubeがローカルX座標5に到達することをPlay Modeで確認しました。比較ベンチマークはMyMotionの要件に合わせてUnity 6000.6.5f1で実行しています。[導入ガイド](start.md)

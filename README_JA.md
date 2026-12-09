@@ -15,12 +15,10 @@ v0.2.0 · [MITライセンス](LICENSE) · [English](README.md) · 日本語 · 
 
 MeatMotionはUnity 6.3以降向けの独立したTweenライブラリです。たとえばメニューの移動とフェードを重ね、親ハンドルの `Time` を指定して、演出の途中の状態を確認できます。
 
-> **MeatMotionが役に立ったら、[リポジトリに★を付けてください](https://github.com/Garume/MeatMotion)。** スターは他のUnity開発者が見つける手がかりになり、メンテナンスを続ける指標になります。
-
 ## MeatMotionを選ぶ理由
 
 - **タイムラインを1つのハンドルが持つ。** `Append`、`Join`、`Insert` でシーケンスを組み、`sequence.Time` を設定すると全子Tweenが一斉にその時刻へ移ります。シーク、収録、UI演出の再生に使えます。
-- **規模を前提にした実装。** 更新はネイティブ領域上のBurstジョブで動きます。float 64,000個のときのフレーム時間中央値は1.727 msで、LitMotion 2.0.2の2.292 ms、DOTweenの5.891 msを下回りました。
+- **規模を前提にした実装。** Tweenをページにまとめ、各タイムラインをBurstでコンパイルしたカーネルで計算します。件数が多いときはジョブのワーカースレッドで計算し、値はメインスレッドが書き込みます。下の7ライブラリ比較（Mono Release Player、描画込み）では、float 64,000個のフレーム時間中央値が1.727 msで、LitMotion 2.0.2は2.292 ms、DOTweenは5.891 msでした。
 - **書き直しではなく移行。** APIの目標はLitMotion 2.0.2です。`LMotion` を `MMotion` に変えて名前空間を切り替えます。移植したテスト149件はすべて通り、既知の差は文書化しています。
 
 ## インストール
@@ -96,6 +94,10 @@ Unity 6000.6.5f1のWindows x64 Mono Release Playerを3回起動して計測し�
 
 Unity 6.3の別試験で独立したTransformを16個動かしたところ、手動更新1回はMeatMotionが0.34 µs、LitMotionが0.96 µsでした。数個のUIを動かす用途なら、この差だけで既存のTweenを移行する理由は薄いです。
 
+### 同じAPIで動かしたLitMotionとの比較
+
+両方のライブラリを同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査も行いました（Mono・IL2CPP・CoreCLR、マシン1台、Unity 6000.7）。多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.22〜0.35倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.73〜0.75倍でした。一方、完了コールバックやawaitの付いたTween 64,000個が終わっていく項目（1.15〜1.30倍）と、IL2CPP・CoreCLRでのUI風のヨーヨーTween 64,000個（最大1.19倍、LitMotionはジョブのワーカーをすべて使う）では遅くなりました。値とTransformのTweenの生成はMonoとCoreCLRで遅く（最大2.6倍）、値のTweenのマネージドメモリは約2.5〜3倍です。[方法・全項目・再実行の手順](benchmarks/Audit/README.md)
+
 ### 他のライブラリとの比較
 
 | | MeatMotion | LitMotion 2.0.2 | DOTween | PrimeTween |
@@ -103,7 +105,7 @@ Unity 6.3の別試験で独立したTransformを16個動かしたところ、手
 | Burstジョブによる更新 | あり | あり | なし | なし |
 | DLLではなくソースを同梱 | あり | あり | なし | あり |
 | 1つのハンドルからシーケンスをシーク | 可能 | 可能 | 一部 | 可能 |
-| LitMotion APIの置き換え | 可能 | — | 不可 | 不可 |
+| LitMotion 2.0.2のAPI | ほぼ互換（[差の一覧](docs/pages/migration.md)） | — | 不可 | 不可 |
 | float 64,000個のフレーム時間中央値 | **1.727 ms** | 2.292 ms | 5.891 ms | 9.260 ms |
 
 MeatMotionはUnity 6.3以降が必要です。LitMotion、DOTween、PrimeTweenはより古いエディタにも対応します。数値はこのリポジトリの比較プロジェクトによるものなので、公開しているハーネスで再現できます。
@@ -142,8 +144,10 @@ IssueとPull Requestを歓迎します。不具合や不足しているバイン
 - [UniAquarium](https://github.com/Garume/UniAquarium) — Unityエディタで水槽を作る。
 - [Unity Redux Middleware](https://github.com/Garume/Unity-Redux-Middleware) — AppUI Redux向けのドメインミドルウェア。
 
+## 謝辞
+
+MeatMotionのAPIはannulusgamesの[LitMotion](https://github.com/annulusgames/LitMotion)にならっており、互換性のテストはLitMotion自身のテスト（MIT）を移植したものです。比較プロジェクトは[annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance)をもとにしています。LitMotionの作者とコントリビューターに感謝します。
+
 ## ライセンス
 
 [MIT](LICENSE)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Garume/MeatMotion&type=Date)](https://star-history.com/#Garume/MeatMotion&Date)

@@ -1,6 +1,6 @@
 # Tweenの生成・更新ベンチマーク
 
-比較した更新31項目すべてで、MeatMotionが最短でした。生成の2項目でも7ライブラリ中で最短です。
+この比較では、更新31項目すべてと生成2項目で、MeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、更新の項目は描画込み、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
 
 計測にはUnity 6000.6.5f1のWindows x64 Mono Release Player（Developmentではないビルド）を使い、3回起動しました。
 
@@ -72,3 +72,16 @@ Churnの引数は交換する対象の間隔です。Curveの真偽値は重み�
 DOTweenは `UpdateType.Manual` と `DOTween.ManualUpdate` で他と同じ手動更新にそろえ、件数・時間刻み・値の検証も同じにしています。毎ループのディレイを持たないため、`DelayedYoyo64000` は先頭に待機を置いた無限ループのシーケンスで書いています。`Churn` は640件の `Kill` と生成を含み、1フレームあたり0.6〜0.9秒かかりました。
 
 MyMotionの固定テキストの文字アニメーションは、アップロードした頂点の誤差が許容値を超えたため集計から除外しました。文字差し替えの試験は頂点検証に合格したため掲載しています。
+
+## 同じAPIで動かしたLitMotionとの監査
+
+上の比較は、各ライブラリの説明どおりの書き方と、MeatMotion専用のTransformバッチを使っています。これとは別に、MeatMotionとLitMotion 2.0.2を同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査を行いました。Mono・IL2CPP・CoreCLR、マシン1台（Unity 6000.7）で、GCは自動のまま、両方に同じフレームを回し、書き込んだ値をすべて照合しています。
+
+多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.22〜0.35倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.73〜0.75倍でした。次の項目では遅くなりました。
+
+- 完了コールバックやawaitの付いたTween 64,000個が終わっていく項目：1.15〜1.30倍。
+- IL2CPPとCoreCLRでの、遅延付きのUI風ヨーヨーTween 64,000個：最大1.19倍。LitMotionはジョブのワーカーをすべて使います。両方のワーカーを2本にすると、MeatMotionは0.58〜0.67倍でした。
+- CoreCLRで、起動直後のMeatMotionのC#の更新処理が最適化されるまでの約1秒。
+- MonoとCoreCLRでの、値とTransformのTweenの生成：最大2.6倍。値のTweenはマネージドメモリも約2.5〜3倍使います。
+
+[方法・全項目・再実行の手順](https://github.com/Garume/MeatMotion/blob/main/benchmarks/Audit/README.md)

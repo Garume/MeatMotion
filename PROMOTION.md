@@ -10,7 +10,7 @@ One rule for the day: reply to comments faster than you post.
 - [ ] Pin the [welcome discussion](https://github.com/Garume/MeatMotion/discussions/3).
 - [ ] Confirm https://openupm.com/packages/com.garume.meat-motion/ resolves and `0.2.0` is installable.
 - [ ] Record a 15-second capture: start **Tools → MeatMotion → Sequence Preview**, drag the slider back and forth. This is the clip for X, Bluesky and Reddit.
-- [ ] Keep the reply to "why not LitMotion/PrimeTween" short: seekable sequences, Burst, 25% lower frame time at 64k tweens, MIT, and a migration guide. Link, do not argue.
+- [ ] Keep the reply to "why not LitMotion/PrimeTween" short: seekable sequences, Burst, a median frame of 1.73 ms against 2.29 ms for LitMotion 2.0.2 with 64k float tweens in one Release-player comparison, MIT, and a migration guide. Link, do not argue.
 
 ## 2. Timing
 
@@ -32,20 +32,22 @@ Reddit and HN peaks are on weekdays, US morning. Do not post two English channel
 Title:
 
 ```
-Show HN: MeatMotion – seekable tweens for Unity, 25% faster than LitMotion
+Show HN: MeatMotion – seekable tween sequences for Unity with a LitMotion-compatible API
 ```
 
 URL: `https://github.com/Garume/MeatMotion`
 
 Maker comment, post immediately after submitting:
 
-> I wrote MeatMotion after hitting two walls in LitMotion: scrubbing UI motion meant keeping my own timeline, and a 64k-property HUD was eating the frame.
+> I like LitMotion's API and wanted to keep it while lowering the cost of running tens of thousands of tweens at once, and to scrub whole UI sequences from a single handle.
 >
 > It keeps the LitMotion 2.0.2 API (`MMotion.Create`, the `BindTo*` extensions, sequences), so migration is a namespace swap and a rename. The 149 ported upstream tests pass. The differences are documented; the main one is a setter that seeks another tween in the same frame.
 >
 > The update path runs in Burst jobs. Median whole-frame time with 64,000 float tweens is 1.727 ms against 2.292 ms for LitMotion 2.0.2, measured on a Release player with three launches. The harness and every result are in `benchmarks/TweenComparison`.
 >
-> Unity 6.3+ only, MIT. Happy to answer anything about the scheduler, the native storage or the benchmark setup.
+> Creation without reserved capacity can be slower than LitMotion, and MeatMotion keeps more managed memory per tween; the benchmark page lists those rows too.
+>
+> Unity 6.3+ only, MIT. Happy to answer anything about the scheduler, the page layout or the benchmark setup.
 
 ### r/Unity3D
 
@@ -63,7 +65,7 @@ Body:
 >
 > If you use LitMotion, migration is `LMotion` → `MMotion` plus namespaces. All 149 ported tests pass and the known differences are in the migration guide.
 >
-> The update path is Burst jobs over native storage. At 64,000 float tweens the median frame was 1.727 ms vs 2.292 ms for LitMotion 2.0.2 on a Release player; the comparison project is in the repo. At ten UI tweens the difference alone is not a reason to move.
+> Tweens are evaluated in pages by Burst-compiled kernels. At 64,000 float tweens the median frame was 1.727 ms vs 2.292 ms for LitMotion 2.0.2 on a Release player; the comparison project is in the repo. At ten UI tweens the difference alone is not a reason to move.
 >
 > Repo: https://github.com/Garume/MeatMotion — feedback welcome, especially on the compatibility surface.
 
@@ -73,7 +75,7 @@ Flair: **Show Off** (or **Resources/Tutorial** if the sub requires it).
 
 Attach the 15-second GIF to post 1.
 
-1. `Unity tweens you can scrub like a timeline. MeatMotion is MIT, built on Burst, and 25% faster than LitMotion at 64k tweens. Unity 6.3+.`
+1. `Unity tweens you can scrub like a timeline. MeatMotion is MIT, built on Burst, with a LitMotion-compatible API. Unity 6.3+.`
 2. `One handle owns the sequence. Append/Join/Insert build it, then sequence.Time seeks every child at once, forward or back.` (short code image)
 3. `Coming from LitMotion? Rename LMotion to MMotion and switch namespaces. 149 ported tests pass, differences documented.`
 4. `GitHub + OpenUPM: https://github.com/Garume/MeatMotion` #unity3d #gamedev
@@ -118,7 +120,7 @@ Outline:
 1. 何を作ったか（1ハンドルでシーケンスをシーク、Burst、MIT）
 2. コード例（`MSequence.Create()`、`Insert`、`handle.Time = 1.25`）— 実際に動くGIFを必ず添える
 3. LitMotion 2.0.2との互換範囲（移行は改名と名前空間、149テスト通過、既知の差は1つ）
-4. 計測（Releaseプレイヤー、64,000件で1.727 ms / 2.292 ms、ハーネスへのリンク、小規模では差が小さいこと）
+4. 計測（Releaseプレイヤー、64,000件で1.727 ms / 2.292 ms、ハーネスへのリンク、小規模では差が小さいこと、予約なしの作成とメモリでは LitMotion に負ける行があること）
 5. 導入（OpenUPM、Git URL、Unity 6.3+）
 6. おわりに（Issue歓迎、MIT）
 
@@ -126,7 +128,7 @@ Zenn は「自分のプロダクト紹介」枠として問題ありません。
 
 ## 4. After each post
 
-- [ ] Answer every comment in the first hour; a fast, concrete reply is what turns a reader into a star.
+- [ ] Answer every comment in the first hour with a concrete reply.
 - [ ] Put the OpenUPM link in the first reply, not only the repo.
 - [ ] Turn any bug report into an issue the same day.
 - [ ] If a post dies at under 10 points in an hour, edit the title once rather than reposting.
@@ -135,5 +137,6 @@ Zenn は「自分のプロダクト紹介」枠として問題ありません。
 
 - No star-for-star asks in the first comment. Say what it does, and only mention stars if asked.
 - Do not claim DOTween or PrimeTween are slow in general; quote the workload (64k tweens, Release player) and link the harness.
+- Do not say MeatMotion is faster than LitMotion in general. Name the workload, the runtime and the conditions, and say where it is slower (creation without reserved capacity, managed memory).
 - Do not cross-post the same text verbatim to two subreddits in one hour; Reddit flags it.
 - Do not compare against a Development-player measurement; the current numbers are Release.

@@ -6,6 +6,8 @@ Find the measured performance difference, the minimum Unity version, and the cal
 
 With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively. Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
 
+It is not faster everywhere. In an audit with the same API on both sides, MeatMotion was slower for many tweens that end with completion callbacks or awaiters, for 64,000 UI-like yoyo tweens on IL2CPP and CoreCLR on a 24-thread machine, and in creating value and Transform tweens on Mono and CoreCLR; it also uses more managed memory per value tween. [Audit results](benchmark.md)
+
 ## Does it run on Unity 6.3?
 
 The UPM package requires Unity 6000.3 or later. In a new Unity 6000.3.29f1 project, a Play Mode test confirmed that the quickstart Cube reached local X = 5. The library comparison ran on 6000.6.5f1 to meet MyMotion's requirement. [Install and run the sample](start.md)
