@@ -23,7 +23,7 @@ namespace MeatMotion.Tests.PlayMode
             public Color C;
             public int Writes, Completed, Cancelled, LoopCalls;
             public MotionHandle[] Handles;
-            public int Victim = -1;
+            public int Victim = -1, LoopVictim = -1;
             public float Threshold;
         }
 
@@ -58,7 +58,17 @@ namespace MeatMotion.Tests.PlayMode
             public LoopType LoopType;
             public DelayType DelayType;
             public bool SkipDelay, SetterB, OnComplete, OnLoop, OnCancel, Immediate;
-            public int Victim;
+            public int Victim, LoopVictim;
+        }
+
+        // A loop callback may cancel another motion of its own world, in the middle of a page.
+        static void Looped(int completed, Cell cell)
+        {
+            cell.LoopCalls += completed + 1;
+            if (cell.LoopVictim < 0) return;
+            var handle = cell.Handles[cell.LoopVictim];
+            cell.LoopVictim = -1;
+            if (handle.IsActive()) handle.Cancel();
         }
 
         static MotionHandle Create(in Plan plan, MotionWorld world, Cell cell, int kind = 0)
@@ -70,7 +80,7 @@ namespace MeatMotion.Tests.PlayMode
                 if (plan.Delay > 0) vector = vector.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
                 if (plan.Loops != 1) vector = vector.WithLoops(plan.Loops, plan.LoopType);
                 if (plan.OnComplete) vector = vector.WithOnComplete(() => cell.Completed++);
-                if (plan.OnLoop) vector = vector.WithOnLoopComplete(n => cell.LoopCalls += n + 1);
+                if (plan.OnLoop) vector = vector.WithOnLoopComplete(n => Looped(n, cell));
                 if (plan.OnCancel) vector = vector.WithOnCancel(() => cell.Cancelled++);
                 return vector.Bind(cell, plan.SetterB ? SetVB : SetVA);
             }
@@ -81,7 +91,7 @@ namespace MeatMotion.Tests.PlayMode
                 if (plan.Delay > 0) color = color.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
                 if (plan.Loops != 1) color = color.WithLoops(plan.Loops, plan.LoopType);
                 if (plan.OnComplete) color = color.WithOnComplete(() => cell.Completed++);
-                if (plan.OnLoop) color = color.WithOnLoopComplete(n => cell.LoopCalls += n + 1);
+                if (plan.OnLoop) color = color.WithOnLoopComplete(n => Looped(n, cell));
                 if (plan.OnCancel) color = color.WithOnCancel(() => cell.Cancelled++);
                 return color.Bind(cell, plan.SetterB ? SetCB : SetCA);
             }
@@ -90,7 +100,7 @@ namespace MeatMotion.Tests.PlayMode
             if (plan.Delay > 0) builder = builder.WithDelay(plan.Delay, plan.DelayType, plan.SkipDelay);
             if (plan.Loops != 1) builder = builder.WithLoops(plan.Loops, plan.LoopType);
             if (plan.OnComplete) builder = builder.WithOnComplete(() => cell.Completed++);
-            if (plan.OnLoop) builder = builder.WithOnLoopComplete(n => cell.LoopCalls += n + 1);
+            if (plan.OnLoop) builder = builder.WithOnLoopComplete(n => Looped(n, cell));
             if (plan.OnCancel) builder = builder.WithOnCancel(() => cell.Cancelled++);
             return builder.Bind(cell, plan.SetterB ? SetB : SetA);
         }
@@ -102,19 +112,22 @@ namespace MeatMotion.Tests.PlayMode
         // 10 same start and endpoints with random durations, so bindings end one by one.
         // 11 as 3 without loop callbacks, driven like UI: many seeks and speed changes every tick,
         //    including pauses (speed 0) and reverse play, so pages keep per-binding speeds.
+        // 12 as 3 with a loop callback on every binding, some of which cancel another motion.
+        // 13 as 1 (shared timeline, endless or three loops) with a loop callback on every binding.
         static Plan[] MakePlans(Random random, int profile)
         {
             var plans = new Plan[Count];
             float sharedDuration = .2f + (float)random.NextDouble();
-            float sharedDelay = profile == 1 || profile == 2 ? .1f : 0f;
-            int sharedLoops = profile == 1 || profile == 2 ? (random.Next(2) == 0 ? -1 : 3) : 1;
+            bool sharedTimeline = profile == 1 || profile == 2 || profile == 13;
+            float sharedDelay = sharedTimeline ? .1f : 0f;
+            int sharedLoops = sharedTimeline ? (random.Next(2) == 0 ? -1 : 3) : 1;
             var sharedLoopType = (LoopType)random.Next(4);
             bool sharedSkip = random.Next(2) == 0;
             for (int i = 0; i < Count; i++)
             {
                 ref var plan = ref plans[i];
-                bool uniform = profile <= 2 || profile == 6 || profile == 7;
-                plan.Start = profile <= 1 || profile == 10 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
+                bool uniform = profile <= 2 || profile == 6 || profile == 7 || profile == 13;
+                plan.Start = profile <= 1 || profile == 10 || profile == 13 ? 0 : profile == 5 ? random.Next(3) * 20 : profile == 6 || profile == 7 ? i * 100 / Count : i * 50 / Count;
                 plan.From = uniform || profile == 10 ? 0f : (float)random.NextDouble() * 10 - 5;
                 plan.To = uniform || profile == 10 ? 10f : (float)random.NextDouble() * 10 + 5;
                 plan.Duration = profile == 6 ? .5f : profile == 7 ? .3f + .2f * (i / 256 * 7 % 3) :
@@ -142,10 +155,11 @@ namespace MeatMotion.Tests.PlayMode
                     plan.Loops = random.Next(4) switch { 0 => 1, 1 => 2, 2 => 3, _ => -1 };
                     plan.LoopType = (LoopType)random.Next(4);
                 }
-                plan.SetterB = profile >= 3 && profile != 10 && random.Next(2) == 0;
+                plan.SetterB = profile >= 3 && profile != 10 && profile != 13 && random.Next(2) == 0;
                 plan.OnComplete = random.Next(4) == 0;
-                // A loop callback keeps its page off the kernels, so profiles 8 and 9 have none.
-                plan.OnLoop = profile >= 3 && profile < 8 && random.Next(25) == 0;
+                // Profiles 8 and 9 have no loop callbacks; 12 and 13 have one on every binding.
+                plan.OnLoop = profile >= 12 || (profile >= 3 && profile < 8 && random.Next(25) == 0);
+                plan.LoopVictim = profile == 12 && random.Next(40) == 0 ? random.Next(Count) : -1;
                 plan.OnCancel = random.Next(10) == 0;
                 plan.Victim = random.Next(60) == 0 ? random.Next(Count) : -1;
             }
@@ -177,8 +191,8 @@ namespace MeatMotion.Tests.PlayMode
                     while (created < Count && plans[created].Start <= tick)
                     {
                         int i = created++;
-                        a[i] = new Cell { Handles = ha, Victim = plans[i].Victim, Threshold = (plans[i].From + plans[i].To) * .5f };
-                        b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, Threshold = a[i].Threshold };
+                        a[i] = new Cell { Handles = ha, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = (plans[i].From + plans[i].To) * .5f };
+                        b[i] = new Cell { Handles = hb, Victim = plans[i].Victim, LoopVictim = plans[i].LoopVictim, Threshold = a[i].Threshold };
                         ha[i] = Create(plans[i], big, a[i], kind);
                         hb[i] = Create(plans[i], small[i / Group], b[i], kind);
                     }
@@ -247,7 +261,7 @@ namespace MeatMotion.Tests.PlayMode
         }
 
         [Test]
-        public void PagesMatchWorldsOfSix([Range(0, 11)] int profile)
+        public void PagesMatchWorldsOfSix([Range(0, 13)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -266,7 +280,7 @@ namespace MeatMotion.Tests.PlayMode
         // The same plans with Vector3 (kind 1) and Color (kind 2) tracks: value pages, including pages
         // whose bindings each sample their own timeline, must agree with worlds of six.
         [Test]
-        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 11)] int profile)
+        public void ValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 13)] int profile)
         {
             bool tracked = MotionDebugger.Enabled;
             MotionDebugger.Enabled = false;
@@ -462,7 +476,7 @@ namespace MeatMotion.Tests.PlayMode
         // The same scenarios with every kernel page sampled ahead on the job workers (PagePrecompute),
         // which a real world does only from PagePrecompute.MinBindings bindings.
         [Test]
-        public void PrecomputedPagesMatchWorldsOfSix([Range(0, 11)] int profile)
+        public void PrecomputedPagesMatchWorldsOfSix([Range(0, 13)] int profile)
         {
             int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
             long taken = PagePrecompute.Taken;
@@ -672,7 +686,7 @@ namespace MeatMotion.Tests.PlayMode
 
         // Value pages sampled ahead on the job workers.
         [Test]
-        public void PrecomputedValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 11)] int profile)
+        public void PrecomputedValuePagesMatchWorldsOfSix([Values(1, 2)] int kind, [Range(0, 13)] int profile)
         {
             int min = PagePrecompute.MinBindings, tuned = PagePrecompute.MaxTuned;
             long taken = PagePrecompute.Taken;

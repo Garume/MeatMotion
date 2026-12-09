@@ -162,7 +162,8 @@ namespace MeatMotion
             int page = index / MotionPage.Size;
             if (page >= Pages.Length) return null;
             ref var block = ref Pages[page];
-            if (!block.Checked || !block.Timeline || block.Float || index < block.Head || index >= block.End ||
+            // A page that failed to build again (Compatible false) keeps the counts of its last build.
+            if (!block.Checked || !block.Compatible || !block.Timeline || block.Float || index < block.Head || index >= block.End ||
                 block.Channels is not ValueChannelsBase values || values.Loops == null || values.Owners == null)
                 return null;
             at = index % MotionPage.Size;

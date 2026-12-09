@@ -200,8 +200,8 @@ namespace MeatMotion
         }
 
         // A page of float-component tracks (Vector2/3/4, Color) where each binding samples its own time,
-        // delay and loops, as a float timeline page does. Not for AnimationCurves, loop callbacks,
-        // special playback or another time kind: those stay with Tick.
+        // delay and loops, as a float timeline page does (loop callbacks run from its write). Not for
+        // AnimationCurves, special playback or another time kind: those stay with Tick.
         // Appends the roots from block.End to end to a timeline page, if each of them may join it.
         static bool Extend<T>(MotionWorld world, ref MotionPage block, int end) where T : class
         {
@@ -235,8 +235,7 @@ namespace MeatMotion
         {
             ref var other = ref world.Data[slot];
             return !(other.SpecialPlayback || other.TimeKind != first.TimeKind || other.Advance != MotionAdvance.Page ||
-                !ReferenceEquals(other.Setter, first.Setter) || other.Curve != null ||
-                (other.Timed && world.Slots[slot].Timing.OnLoop != null));
+                !ReferenceEquals(other.Setter, first.Setter) || other.Curve != null);
         }
 
         // Copies the values and timelines of the roots from begin to end into a timeline page.
@@ -360,12 +359,17 @@ namespace MeatMotion
                             int sample = samples[i - sampleBase];
                             int completed = sample & int.MaxValue;
                             int at = i - origin;
-                            if (completed != published[at])
+                            int previous = published[at];
+                            MotionNode looped = null;
+                            if (completed != previous)
                             {
                                 published[at] = completed;
                                 ahead[at >> 6] |= 1UL << (at & 63);
+                                if (completed > previous && world.Slots[slot].Timing.OnLoop != null) looped = world.Slots[slot];
                             }
+                            int generation = looped?.Version ?? 0;
                             if (sample >= 0) sinks[i - origin].Write(values[i - valueBase]);
+                            if (looped != null) FloatPages.LoopCompleted(looped, generation, completed);
                         }
                     }
                     i++;

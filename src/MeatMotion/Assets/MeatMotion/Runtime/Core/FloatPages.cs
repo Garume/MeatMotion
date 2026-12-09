@@ -361,18 +361,36 @@ namespace MeatMotion
                         {
                             int sample = samples[i - begin];
                             int completed = sample & int.MaxValue;
-                            if (completed != published[i - origin])
+                            int previous = published[i - origin];
+                            MotionNode looped = null;
+                            if (completed != previous)
                             {
                                 published[i - origin] = completed;
-                                world.Slots[slot].LoopsField = completed;
+                                var node = world.Slots[slot];
+                                // The node's count, not the page's: Tick may have advanced the binding
+                                // on its own since the page last published (and called the callback then).
+                                int before = node.LoopsField;
+                                node.LoopsField = completed;
+                                if (completed > before && node.Timing.OnLoop != null) looped = node;
                             }
+                            int generation = looped?.Version ?? 0;
                             if (sample >= 0) setter(values[i - begin], targets[i - origin]);
+                            if (looped != null) LoopCompleted(looped, generation, completed);
                         }
                     }
                     i++;
                 } while (i < end && world.Revision == version);
             }
             finally { index = i; }
+        }
+
+        // A loop callback after the binding's value, as MotionNode.Advance calls it: once per step with the
+        // completed loop count, unless the write released or reused the motion.
+        internal static void LoopCompleted(MotionNode node, int generation, int completed)
+        {
+            if (!node.Active || node.Version != generation) return;
+            try { node.Timing.OnLoop?.Invoke(completed); }
+            catch (Exception ex) { MotionDispatcher.Report(ex); }
         }
 
         static void WriteTimelineEach(MotionWorld world, ref int index, int end, int origin, int begin, double clock, float[] speeds, Delegate[] setters,
@@ -403,16 +421,25 @@ namespace MeatMotion
                         {
                             int sample = samples[i - begin];
                             int completed = sample & int.MaxValue;
-                            if (completed != published[i - origin])
+                            int previous = published[i - origin];
+                            MotionNode looped = null;
+                            if (completed != previous)
                             {
                                 published[i - origin] = completed;
-                                world.Slots[slot].LoopsField = completed;
+                                var node = world.Slots[slot];
+                                // The node's count, not the page's: Tick may have advanced the binding
+                                // on its own since the page last published (and called the callback then).
+                                int before = node.LoopsField;
+                                node.LoopsField = completed;
+                                if (completed > before && node.Timing.OnLoop != null) looped = node;
                             }
+                            int generation = looped?.Version ?? 0;
                             if (sample >= 0)
                             {
                                 var call = setters[i - origin];
                                 UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
                             }
+                            if (looped != null) LoopCompleted(looped, generation, completed);
                         }
                     }
                     i++;
@@ -552,7 +579,6 @@ namespace MeatMotion
             double earliest = first.Duration;
             bool anyTimed = first.Timed, allTimed = first.Timed, sameTimeline = true;
             bool sameCurve = true, curved = first.Curve != null;
-            bool loopCallbacks = first.Timed && firstNode.Timing.OnLoop != null;
             bool scaled = first.Scaled;
             Span<ulong> exceptions = stackalloc ulong[(MotionPage.Size + 63) / 64];
             bool anyException = false;
@@ -578,7 +604,6 @@ namespace MeatMotion
                 {
                     var node = world.Slots[slot];
                     anyTimed = true;
-                    loopCallbacks |= node.Timing.OnLoop != null;
                     sameTimeline &= first.Timed && first.Ease == other.Ease && firstNode.Timing.SameClock(in node.Timing) &&
                         firstNode.CompletedLoops == node.CompletedLoops;
                 }
@@ -603,11 +628,12 @@ namespace MeatMotion
             // A shared timeline does not take holes: once one is cancelled, each binding samples its own.
             bool sharedTimeline = allTimed && sameTimeline && sharedClock && sameCurve && !sparse;
             bool timeline = anyTimed && !sharedTimeline;
-            // Loop callbacks and AnimationCurves are evaluated by the scheduler, not by the kernels.
-            if (timeline && (loopCallbacks || curved)) return false;
+            // AnimationCurves are evaluated by the scheduler, not by the kernels. Loop callbacks run from the
+            // page write, after the value (WriteTimeline).
+            if (timeline && curved) return false;
             if (!anyTimed && (!sameCurve || (curved && !sharedClock))) return false;
             sharedProgress &= sharedClock;
-            bool loopKernel = anyTimed && !loopCallbacks && !curved;
+            bool loopKernel = anyTimed && !curved;
             var channels = block.Channels as FloatChannels ?? new FloatChannels(MotionPage.Size);
             var curves = timeline || (sharedSetter && sharedProgress && sharedEndpoints)
                 ? null : (channels.Curves ??= new FloatCurve[MotionPage.Size]);
@@ -717,7 +743,7 @@ namespace MeatMotion
                 }
                 if (!item.Started) break;
                 if (item.Curve != null || (setters == null && !ReferenceEquals(item.Setter, first.Setter)) || (item.Scaled && !block.Scaled) ||
-                    (timeline ? item.Timed && world.Slots[slot].Timing.OnLoop != null : item.Timed))
+                    (!timeline && item.Timed))
                 {
                     block.Reset();
                     return false;
