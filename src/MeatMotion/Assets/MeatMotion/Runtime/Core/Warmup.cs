@@ -2,6 +2,12 @@ using System;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using MeatMotion.Adapters;
+using Color = UnityEngine.Color;
+using Quaternion = UnityEngine.Quaternion;
+using Vector2 = UnityEngine.Vector2;
+using Vector3 = UnityEngine.Vector3;
+using Vector4 = UnityEngine.Vector4;
 
 namespace MeatMotion
 {
@@ -18,25 +24,35 @@ namespace MeatMotion
         {
 #if !UNITY_EDITOR && !ENABLE_IL2CPP
             if (Interlocked.Exchange(ref started, 1) != 0) return;
-            var thread = new Thread(Run) { IsBackground = true, Name = "MeatMotion warm-up", Priority = ThreadPriority.BelowNormal };
+            var thread = new Thread(Run) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
             thread.Start();
 #endif
         }
 
-        // The types whose code every float or value tween runs, with their nested types; their generic
-        // methods are left to the first call (their instantiations depend on the user's types), except
-        // the array resizes of the world's own arrays.
+        // The types whose code every float or value tween runs, with their nested types. Their generic
+        // methods are compiled for the instantiation every reference type shares and for the library's
+        // own structs (see Arguments).
         static readonly Type[] Types =
         {
             typeof(MotionWorld), typeof(FloatPages), typeof(ValuePages), typeof(PagePrecompute), typeof(PageCarry),
             typeof(MotionNode), typeof(MotionPage), typeof(PageChannels), typeof(ValueChannelsBase), typeof(FloatChannels),
-            typeof(MotionData), typeof(MotionTiming), typeof(FloatMotionBuilder), typeof(MotionHandle), typeof(MotionUpdateDriver),
+            typeof(MotionData), typeof(MotionTiming), typeof(TimelineMath), typeof(FloatMotionBuilder), typeof(MotionHandle), typeof(MotionUpdateDriver),
             typeof(MotionScheduler), typeof(WorldScheduler), typeof(MotionDebugger), typeof(EaseUtility),
         };
 
         static readonly Type[] Resized =
         {
             typeof(MotionData), typeof(SlotState), typeof(MotionTiming), typeof(MotionPage), typeof(double), typeof(int), typeof(ulong),
+        };
+
+        // The value types of the built-in Transform, UI and material bindings, with their adapters: each
+        // is compiled for values bound to an object (SinkObj), which every built-in binding uses. Other
+        // types and sinks compile on their first use, as without the warm-up.
+        static readonly (Type value, Type adapter)[] Values =
+        {
+            (typeof(Vector2), typeof(Vector2MotionAdapter)), (typeof(Vector3), typeof(Vector3MotionAdapter)),
+            (typeof(Vector4), typeof(Vector4MotionAdapter)), (typeof(Quaternion), typeof(QuaternionMotionAdapter)),
+            (typeof(Color), typeof(ColorMotionAdapter)),
         };
 
         // Burst-compiled methods are called through function pointers that each look themselves up, with
@@ -55,7 +71,8 @@ namespace MeatMotion
             }
             catch (Exception) { return 0; } // Reflection itself failed: everything compiles on first use.
             int prepared = 0;
-            foreach (var type in Types) prepared += Prepare(type);
+            var shared = new[] { typeof(object), typeof(MotionData) };
+            foreach (var type in Types) prepared += Prepare(type, shared);
             var resize = typeof(Array).GetMethod(nameof(Array.Resize));
             foreach (var type in Resized)
                 prepared += Prepare(resize.MakeGenericMethod(type));
@@ -71,6 +88,25 @@ namespace MeatMotion
                     }
                     catch (Exception) { } // Looked up on its first call instead.
                 }
+            foreach (var (value, adapter) in Values)
+            {
+                try
+                {
+                    var sink = typeof(SinkObj<>).MakeGenericType(value);
+                    var arguments = new[] { typeof(object), sink, typeof(MotionData) };
+                    var builder = typeof(MotionBuilder<,,>).MakeGenericType(value, typeof(NoOptions), adapter);
+                    var store = typeof(ValueStore<,,,>).MakeGenericType(value, typeof(NoOptions), adapter, sink);
+                    var track = typeof(ValueTrack<,,,>).MakeGenericType(value, typeof(NoOptions), adapter, sink);
+                    foreach (var type in new[] { adapter, sink, builder, track, store }) Initialize(type);
+                    foreach (var type in new[] { adapter, sink, builder, track, store }) prepared += Prepare(type, arguments);
+                    prepared += Prepare(typeof(MotionWorld).GetMethod(nameof(MotionWorld.GetValueSamples), BindingFlags.Instance | BindingFlags.NonPublic).MakeGenericMethod(value));
+                    prepared += Prepare(typeof(ValuePages).GetMethod(nameof(ValuePages.WriteTimeline), BindingFlags.Static | BindingFlags.NonPublic).MakeGenericMethod(value, sink));
+                    // The page writers over the value itself (WriteObjectValues<TValue>), which the pass
+                    // over ValuePages above compiled for object.
+                    prepared += PrepareGeneric(typeof(ValuePages), value);
+                }
+                catch (Exception) { } // Compiled on first use instead.
+            }
             return prepared;
         }
 
@@ -79,19 +115,89 @@ namespace MeatMotion
             if (type.ContainsGenericParameters) return;
             try { RuntimeHelpers.RunClassConstructor(type.TypeHandle); }
             catch (Exception) { } // Runs on first use instead, as without the warm-up.
-            foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)) Initialize(nested);
+            foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)) Initialize(Close(nested, type));
         }
 
-        static int Prepare(Type type)
+        static int PrepareGeneric(Type type, Type argument)
+        {
+            int prepared = 0;
+            foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+            {
+                if (!method.IsGenericMethodDefinition || method.GetGenericArguments().Length != 1) continue;
+                var parameter = method.GetGenericArguments()[0];
+                if (parameter.GetGenericParameterConstraints().Length != 0 || parameter.GenericParameterAttributes != GenericParameterAttributes.None) continue;
+                try { prepared += Prepare(method.MakeGenericMethod(argument)); }
+                catch (ArgumentException) { }
+            }
+            return prepared;
+        }
+
+        static bool Meets(Type parameter, Type argument)
+        {
+            var flags = parameter.GenericParameterAttributes;
+            if ((flags & GenericParameterAttributes.ReferenceTypeConstraint) != 0 && argument.IsValueType) return false;
+            if ((flags & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0 && !argument.IsValueType) return false;
+            foreach (var constraint in parameter.GetGenericParameterConstraints())
+            {
+                if (constraint == typeof(ValueType)) continue;
+                if (constraint.ContainsGenericParameters)
+                {
+                    // An interface over the parameter itself (IPageWriter<TValue, TSink>): the argument
+                    // must implement that generic interface.
+                    if (!constraint.IsGenericType) return false;
+                    var definition = constraint.GetGenericTypeDefinition();
+                    bool found = false;
+                    foreach (var implemented in argument.GetInterfaces())
+                        if (implemented.IsGenericType && implemented.GetGenericTypeDefinition() == definition) { found = true; break; }
+                    if (!found) return false;
+                }
+                else if (!constraint.IsAssignableFrom(argument)) return false;
+            }
+            return true;
+        }
+
+        // A type nested in a generic type is itself generic over its parent's parameters: close it with
+        // the parent's arguments.
+        static Type Close(Type nested, Type parent)
+        {
+            if (!nested.IsGenericTypeDefinition || !parent.IsConstructedGenericType) return nested;
+            var arguments = parent.GetGenericArguments();
+            if (nested.GetGenericArguments().Length != arguments.Length) return nested;
+            try { return nested.MakeGenericType(arguments); }
+            catch (ArgumentException) { return nested; }
+        }
+
+        // A generic method of one type parameter is compiled for the first of arguments that meets its
+        // constraints; other generic methods are left to their first call.
+        static int Prepare(Type type, Type[] arguments)
         {
             const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
             int prepared = 0;
             if (type.ContainsGenericParameters) return 0;
             foreach (var method in type.GetMethods(all))
-                if (!method.IsAbstract && !method.ContainsGenericParameters) prepared += Prepare(method);
+            {
+                if (method.IsAbstract) continue;
+                if (!method.ContainsGenericParameters) prepared += Prepare(method);
+                else if (method.IsGenericMethodDefinition && method.GetGenericArguments().Length == 1)
+                {
+                    var parameter = method.GetGenericArguments()[0];
+                    foreach (var argument in arguments)
+                    {
+                        // Checked first: a failed MakeGenericMethod throws, and the first exceptions of a
+                        // process cost milliseconds.
+                        if (!Meets(parameter, argument)) continue;
+                        MethodInfo closed;
+                        try { closed = method.MakeGenericMethod(argument); }
+                        catch (ArgumentException) { continue; }
+                        prepared += Prepare(closed);
+                        break;
+                    }
+                }
+            }
             foreach (var constructor in type.GetConstructors(all))
                 if (!constructor.IsStatic) prepared += Prepare(constructor);
-            foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)) prepared += Prepare(nested);
+            foreach (var nested in type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
+                prepared += Prepare(Close(nested, type), arguments);
             return prepared;
         }
 
@@ -110,6 +216,11 @@ namespace MeatMotion
             catch (Exception) { return 0; } // A method the runtime cannot compile now is compiled on its first call.
         }
 
-        static void Run(object _) => Run();
+        static void Run(object _)
+        {
+            // Nothing here may end the player: whatever is not compiled now is compiled on first use.
+            try { Run(); }
+            catch (Exception) { }
+        }
     }
 }
