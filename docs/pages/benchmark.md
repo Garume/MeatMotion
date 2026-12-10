@@ -1,6 +1,6 @@
 # Tweenの生成・更新ベンチマーク
 
-この比較では、更新31項目すべてと生成2項目で、MeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、更新の項目は描画込み、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
+この比較では、更新31項目と生成2項目のすべてで、その項目を測ったライブラリの中でMeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、描画込みなのは最初の表の4項目だけ（ほかの項目は更新処理やバッチだけを計時し、MeatMotionとLitMotionだけを測った項目もあります）、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。この用意をせず両方を同じAPIで動かすと、UnityのPlayerLoopで、floatとTransformのTweenの生成はLitMotionより速く、Vector3・ColorのTween 64,000個の一部の項目では遅くなります（最大2.1倍）。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
 
 計測にはUnity 6000.6.5f1のWindows x64 Mono Release Player（Developmentではないビルド）を使い、3回起動しました。
 
@@ -77,11 +77,13 @@ MyMotionの固定テキストの文字アニメーションは、アップロー
 
 上の比較は、各ライブラリの説明どおりの書き方と、MeatMotion専用のTransformバッチを使っています。これとは別に、MeatMotionとLitMotion 2.0.2を同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査を行いました。Mono・IL2CPP・CoreCLR、マシン1台（Unity 6000.7）で、GCは自動のまま、両方に同じフレームを回し、書き込んだ値をすべて照合しています。
 
-多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.22〜0.35倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.73〜0.75倍でした。次の項目では遅くなりました。
+UnityのPlayerLoopで動かすと、多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.20〜0.32倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.77〜0.88倍、2〜48個のTweenではすべての項目で短くなりました。次の項目では遅くなりました。
 
-- 完了コールバックやawaitの付いたTween 64,000個が終わっていく項目：1.15〜1.30倍。
-- IL2CPPとCoreCLRでの、遅延付きのUI風ヨーヨーTween 64,000個：最大1.19倍。LitMotionはジョブのワーカーをすべて使います。両方のワーカーを2本にすると、MeatMotionは0.58〜0.67倍でした。
-- CoreCLRで、起動直後のMeatMotionのC#の更新処理が最適化されるまでの約1秒。
-- MonoとCoreCLRでの、値とTransformのTweenの生成：最大2.6倍。値のTweenはマネージドメモリも約2.5〜3倍使います。
+- 終わるたびに作り直すVector3 Tween、遅延付きでループするVector3 Tween 64,000個：1.03〜1.34倍（CoreCLRで手動のディスパッチャーを使うと最大1.33倍）。終わったTweenの代わりを作る処理がLitMotionより遅く、最悪のフレームは1.59〜1.68倍です。
+- CoreCLRでの、ループコールバックやクロージャのBindの付いたTween 64,000個：1.15〜1.16倍。
+- 最大7%遅い項目：IL2CPPで完了コールバックやawaitの付いたTweenが終わっていく項目、IL2CPPで終わるたびに作り直すfloatのTween 64,000個、CoreCLRでのUI風のヨーヨーTween 64,000個。
+- 値のTween 64,000個を作った直後の最初の更新（MeatMotionはここでページを組み立てます）：3.7〜17倍、生成と合わせて1.4〜3.5倍。値のTweenはマネージドメモリも2.5〜3.8倍使います。
+
+両方のジョブのワーカーを2本にすると、64,000個の項目はすべてMeatMotionのフレーム時間が短くなりました。
 
 [方法・全項目・再実行の手順](https://github.com/Garume/MeatMotion/blob/main/benchmarks/Audit/README.md)

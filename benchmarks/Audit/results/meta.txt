@@ -1,21 +1,17 @@
-# v72 (main, validation, player loop, two workers)
-commit eb68b07aa1fedd4ee6992db66b3afb67de252ef2
-4fe70eb1fa2cd2ffa16d463b4c062c5280161195f9f89817101b67d2e5b38f4d *Assets/Audit/AuditProbe.cs
+# v75 (every mode and set; run.sh at f0cf241)
+source f0cf2418df0d4b2113c7f07e184c7a923d55775b
+# sha256 of each file's bytes as built (line endings as checked out)
+1b0fa91b57b3b43a97b483e580f56789a61f13315e4b36c08fefb539d3a46aaa *Assets/Audit/AuditProbe.cs
 5e3b7548e9452c408e447bcb1ea3ec4689d44f89d9424da081600c8fb0461c28 *Assets/Audit/BaseLib.cs
-f18b1ba0ca99ef1785f0a34fd771e2580bf291ce5573baa2ec56d6cece18e727 *Assets/Audit/Libs.cs
-d65ae2372cb5c4593650cc045bf1299cecf35b8a4ee7fbe376c20e7979d94f91 *Assets/Audit/LitLib.cs
-ed1d9bfdbf3e68315047a46db88ff79ff97a74fb0f1ecbb968268423c361dd9a *Assets/Audit/MeatLib.cs
+e88b21cbb104ff0f9716632c9ce3db358e9d7a4c3d73bc06d6bbb886fd4eaa41 *Assets/Audit/Libs.cs
+677c84b4a36f3e1b1ad7cba36e0fdfc08d3c3100a6def92d0a563314d05c43be *Assets/Audit/LitLib.cs
+956e665a84dd4b565a0e8c807a792104179388ee4575b4496dc8cec0c1ec12c6 *Assets/Audit/MeatLib.cs
 209debc3677fc3c22d6c3d79f035b4304a6b83d887db9970d8311614c2fcfe18 *Assets/Audit/TransformJobLib.cs
+2c418240eec8870aaa33612c26d45833dd64477144360d8cc36ba0fddcd94d03 *Assets/Editor/AuditBuild.cs
+meatmotion-runtime 88f5aa3f2242a2a3ea512082d2516979d0ca5c2971fcbd5b3dc60b9e6f1a552a (Packages/com.garume.meat-motion)
+litmotion-runtime 3bd778048f92769f0e5a9ccd20bfe8d1db5835085731ab84dcbf49c05e6c375f (lit-motion": "https://github.com/annulusgames/LitMotion.git?path=src/LitMotion/Assets/LitMotion#a0bc456d33f6c8324c461bbc5599cb392a504d6d)
+# tree hash: sha256 of the sorted list of sha256sum lines of Runtime/**/*.cs
 AMD Ryzen AI 9 HX 370 w/ Radeon 890M           
 Microsoft Windows 11 Pro 26300
 RAM 63 GB
 m_EditorVersion: 6000.7.0b11
-
-# v72-odd (odd counts; the harness differs from v72 only by the AUDIT_SET=odd list)
-commit eb68b07aa1fedd4ee6992db66b3afb67de252ef2
-1736ec6b826e2de04a3d94fc01795588064ed8f6584460d9118d7208ce94c8b3 *Assets/Audit/AuditProbe.cs
-5e3b7548e9452c408e447bcb1ea3ec4689d44f89d9424da081600c8fb0461c28 *Assets/Audit/BaseLib.cs
-f18b1ba0ca99ef1785f0a34fd771e2580bf291ce5573baa2ec56d6cece18e727 *Assets/Audit/Libs.cs
-d65ae2372cb5c4593650cc045bf1299cecf35b8a4ee7fbe376c20e7979d94f91 *Assets/Audit/LitLib.cs
-ed1d9bfdbf3e68315047a46db88ff79ff97a74fb0f1ecbb968268423c361dd9a *Assets/Audit/MeatLib.cs
-209debc3677fc3c22d6c3d79f035b4304a6b83d887db9970d8311614c2fcfe18 *Assets/Audit/TransformJobLib.cs

@@ -4,9 +4,9 @@ Find the measured performance difference, the minimum Unity version, and the cal
 
 ## When is MeatMotion faster than LitMotion?
 
-With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively. Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float and Transform tweens faster than LitMotion and some workloads of 64,000 Vector3 and Color tweens more slowly (up to 2.1×). Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
 
-It is not faster everywhere. In an audit with the same API on both sides, MeatMotion was slower for many tweens that end with completion callbacks or awaiters, for 64,000 UI-like yoyo tweens on IL2CPP and CoreCLR on a 24-thread machine, and in creating value and Transform tweens on Mono and CoreCLR; it also uses more managed memory per value tween. [Audit results](benchmark.md)
+It is not faster everywhere. In an audit with the same API on both sides, MeatMotion was slower for 64,000 Vector3 tweens that end and are recreated or loop with delays, for 64,000 tweens with loop callbacks or closure binds on CoreCLR, and in the first update after creating many value tweens, where it builds its pages; it also uses more managed memory per value tween. [Audit results](benchmark.md)
 
 ## Does it run on Unity 6.3?
 
