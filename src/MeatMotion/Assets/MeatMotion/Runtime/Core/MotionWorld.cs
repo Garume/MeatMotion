@@ -38,8 +38,18 @@ namespace MeatMotion
             }
         }
 
+        // Grows with the slots in use, not to the world's capacity: a world that once held 64,000 tweens
+        // made a 512 KB array for the first loop callback of 256 tweens (0.3 ms on Mono and CoreCLR),
+        // and kept it. Eight times the slots in use: tweens with callbacks created one by one grow the
+        // array a few times (16, 136, 1,096, 8,776 entries, then the capacity) rather than doubling it
+        // a dozen times, whose old arrays held as much again as the last until a collection.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        void GrowCallbacks<T>(ref T[] array, int slot) => Array.Resize(ref array, Math.Max(slot + 1, Math.Max(Data.Length, 16)));
+        void GrowCallbacks<T>(ref T[] array, int slot)
+        {
+            int used = slotCount - freeCount; // Not Data.Length: the capacity past slotCount was never handed out.
+            int length = Math.Min(Data.Length, Math.Max(Math.Max(16, used * 8), array == null ? 0 : array.Length * 2));
+            Array.Resize(ref array, Math.Max(slot + 1, length));
+        }
 
         void ClearCallbacks(int slot)
         {

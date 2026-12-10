@@ -40,8 +40,15 @@ namespace MeatMotion
         // One more worker for each PagesPerWorker pages past the first (Workers).
         internal static int PagesPerWorker = 48;
         const int StateStride = 16;
-        // Set once when the runtime refuses UnsafeUtility's pinning (Buffers.PinArray).
+        // Whether arrays are pinned with GCHandles (Buffers.PinArray): the CoreCLR player refuses
+        // UnsafeUtility's pinning by throwing, and the first exception of a process cost about 0.2 ms in
+        // the first tick with workers, so it is decided up front there: of the players that reach the
+        // check, only CoreCLR has no Mono.Runtime type. Also set when the runtime refuses it anyway.
+#if ENABLE_IL2CPP
         static bool pinByHandle;
+#else
+        static bool pinByHandle = Type.GetType("Mono.Runtime") == null;
+#endif
         // How many page runs took samples from the workers (read by tests).
         internal static long Taken;
 
@@ -68,7 +75,7 @@ namespace MeatMotion
         }
 
         [BurstCompile(FloatMode = FloatMode.Strict, CompileSynchronously = true)]
-        struct SampleJob : IJobParallelFor
+        internal struct SampleJob : IJobParallelFor
         {
             [NativeDisableUnsafePtrRestriction] public Task* Tasks;
             [NativeDisableUnsafePtrRestriction] public int* States;

@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using MeatMotion.Adapters;
+using Unity.Jobs;
 using Color = UnityEngine.Color;
 using Quaternion = UnityEngine.Quaternion;
 using Vector2 = UnityEngine.Vector2;
@@ -57,7 +58,37 @@ namespace MeatMotion
 
         // Burst-compiled methods are called through function pointers that each look themselves up, with
         // reflection, on their first call.
-        static readonly Type[] Kernels = { typeof(FloatCurveKernel) };
+        static readonly Type[] Kernels = { typeof(FloatCurveKernel), typeof(PagePrecompute) };
+
+        // The jobs of the page workers: the job system's generic code that schedules them.
+        static readonly Type[] Jobs = { typeof(PagePrecompute.SampleJob) };
+
+        // Methods of Unity and the runtime that the first page run with workers called and compiled on
+        // the main thread (33 methods, about 0.8 ms on CoreCLR; found by comparing the methods compiled
+        // for 1,000 and 5,000 tweens). A name that is not there is skipped.
+        static readonly (Type type, string[] names)[] Callees =
+        {
+            (typeof(JobHandle), new[] { "Complete", "Complete_Injected", "ScheduleBatchedJobs", "ScheduleBatchedJobs_Injected",
+                "ScheduleBatchedJobsAndComplete", "ScheduleBatchedJobsAndComplete_Injected" }),
+            (typeof(Unity.Jobs.LowLevel.Unsafe.JobsUtility), new[] { "ScheduleParallelFor", "ScheduleParallelFor_Injected",
+                "get_IsExecutingJob", "get_IsExecutingJob_Injected", "get_JobWorkerCount", "get_JobWorkerCount_Injected" }),
+            (typeof(Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobScheduleParameters), new[] { ".ctor" }),
+            (typeof(Unity.Collections.LowLevel.Unsafe.UnsafeUtility), new[] { "PinGCArrayAndGetDataAddress", "PinGCArrayAndGetDataAddress_Injected",
+                "ReleaseGCObject", "ReleaseGCObject_Injected" }),
+            (typeof(System.Runtime.InteropServices.GCHandle), new[] { ".ctor", "Alloc", "Free", "AddrOfPinnedObject", "get_IsAllocated" }),
+            (typeof(System.Runtime.InteropServices.Marshal), new[] { "IsPinnable" }),
+        };
+
+        // Generic methods of the runtime those page runs call, with their arguments.
+        static readonly (Type type, string name, Type argument)[] GenericCallees =
+        {
+            (typeof(Array), nameof(Array.Resize), typeof(long)), (typeof(Array), nameof(Array.Resize), typeof(IntPtr)),
+            (typeof(Array), nameof(Array.Empty), typeof(PagePrecompute.Task)), (typeof(Array), nameof(Array.Empty), typeof(System.Runtime.InteropServices.GCHandle)),
+            (typeof(Array), nameof(Array.Empty), typeof(float)), (typeof(Array), nameof(Array.Empty), typeof(IntPtr)),
+            (typeof(Unity.Collections.LowLevel.Unsafe.UnsafeUtility), nameof(Unity.Collections.LowLevel.Unsafe.UnsafeUtility.AddressOf), typeof(PagePrecompute.SampleJob)),
+            // Internal: null where Unity has no such type, then skipped.
+            (typeof(Unity.Collections.LowLevel.Unsafe.UnsafeUtility).Assembly.GetType("Unity.Collections.LowLevel.Unsafe.UnsafeUtilityInternal"), "AddressOf", typeof(PagePrecompute.SampleJob)),
+        };
 
         internal static int Run()
         {
@@ -88,6 +119,47 @@ namespace MeatMotion
                     }
                     catch (Exception) { } // Looked up on its first call instead.
                 }
+            foreach (var job in Jobs)
+            {
+                try
+                {
+                    prepared += PrepareGeneric(typeof(IJobParallelForExtensions), job);
+                    var jobStruct = typeof(IJobParallelForExtensions).GetNestedType("ParallelForJobStruct`1", BindingFlags.NonPublic);
+                    if (jobStruct != null) prepared += Prepare(jobStruct.MakeGenericType(job), new[] { job });
+                }
+                catch (Exception) { } // Compiled at the first schedule instead.
+            }
+            const BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            foreach (var (type, names) in Callees)
+            {
+                try
+                {
+                    foreach (var name in names)
+                    {
+                        if (name == ".ctor")
+                        {
+                            foreach (var constructor in type.GetConstructors(any))
+                                if (!constructor.IsStatic) prepared += Prepare(constructor);
+                            continue;
+                        }
+                        foreach (var method in type.GetMethods(any))
+                            if (method.Name == name && !method.IsAbstract && !method.ContainsGenericParameters) prepared += Prepare(method);
+                    }
+                }
+                catch (Exception) { } // Compiled on first use instead.
+            }
+            foreach (var (type, name, argument) in GenericCallees)
+            {
+                if (type == null) continue;
+                try
+                {
+                    foreach (var method in type.GetMethods(any))
+                        if (method.Name == name && method.IsGenericMethodDefinition && method.GetGenericArguments().Length == 1 &&
+                            Meets(method.GetGenericArguments()[0], argument))
+                            prepared += Prepare(method.MakeGenericMethod(argument));
+                }
+                catch (Exception) { }
+            }
             foreach (var (value, adapter) in Values)
             {
                 try
@@ -124,8 +196,7 @@ namespace MeatMotion
             foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
                 if (!method.IsGenericMethodDefinition || method.GetGenericArguments().Length != 1) continue;
-                var parameter = method.GetGenericArguments()[0];
-                if (parameter.GetGenericParameterConstraints().Length != 0 || parameter.GenericParameterAttributes != GenericParameterAttributes.None) continue;
+                if (!Meets(method.GetGenericArguments()[0], argument)) continue;
                 try { prepared += Prepare(method.MakeGenericMethod(argument)); }
                 catch (ArgumentException) { }
             }
