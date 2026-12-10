@@ -72,6 +72,18 @@ namespace Audit
         static long CpuNow() { GetProcessTimes(GetCurrentProcess(), out _, out _, out long kernel, out long user); return kernel + user; }
         static long Managed() => GC.GetTotalMemory(true);
 
+        // JIT compilation time and count of the main thread (System.Runtime.JitInfo, CoreCLR only; -1 elsewhere).
+        // Delegates, not MethodInfo.Invoke, so that reading them allocates nothing.
+        static readonly Func<bool, TimeSpan> jitTime = JitDelegate<Func<bool, TimeSpan>>("GetCompilationTime");
+        static readonly Func<bool, long> jitCount = JitDelegate<Func<bool, long>>("GetCompiledMethodCount");
+        static T JitDelegate<T>(string name) where T : Delegate
+        {
+            var method = Type.GetType("System.Runtime.JitInfo")?.GetMethod(name, new[] { typeof(bool) });
+            return method == null ? null : (T)Delegate.CreateDelegate(typeof(T), method, false);
+        }
+        static long JitTicks() => jitTime == null ? -1 : jitTime(true).Ticks;
+        static long JitCount() => jitCount == null ? -1 : jitCount(true);
+
         // The process's private bytes (committed memory of its own), after Managed() has collected: unlike
         // Managed(), it includes native allocations (LitMotion keeps its motion data in native arrays,
         // and Native() is 0 in a Release player). It also includes memory an allocator keeps after freeing
@@ -805,9 +817,11 @@ namespace Audit
             if (Environment.GetEnvironmentVariable("AUDIT_RESERVE") != null && w is ValueWork vw && !(w is TypeNatural)) lib.Reserve(vw.Kind, Math.Max(w.Slots, 1));
             // AUDIT_NOGC: creation inside a no-GC region (diagnostic only: shows how much of create_us is a collection).
             bool noGc = Environment.GetEnvironmentVariable("AUDIT_NOGC") != null && GC.TryStartNoGCRegion(200L << 20);
+            long j0 = JitTicks(), jc0 = JitCount();
             long t0 = Stopwatch.GetTimestamp();
             w.Create(lib);
             long t1 = Stopwatch.GetTimestamp();
+            long j1 = JitTicks(), jc1 = JitCount();
             if (noGc && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion) GC.EndNoGCRegion();
             if (Environment.GetEnvironmentVariable("AUDIT_NOGC") != null) Row(w.Name, w.N, "nogc_region", noGc ? 1 : 0);
             int g1 = GC.CollectionCount(0), h1 = GC.CollectionCount(2);
@@ -820,17 +834,27 @@ namespace Audit
                 }
             long a1 = AllocNow();
             // The first update after creation: what a game pays in the frame it creates them.
-            long u0 = Stopwatch.GetTimestamp();
             int fg0 = GC.CollectionCount(0), fg2 = GC.CollectionCount(2);
             long fa0 = GC.GetAllocatedBytesForCurrentThread();
+            long j2 = JitTicks(), jc2 = JitCount();
+            long u0 = Stopwatch.GetTimestamp();
             long first;
             if (Lib.Loop) { long c = loopCalls; yield return null; first = loopCalls > c ? loopLast : 0; }
             else { lib.Update(0); first = Stopwatch.GetTimestamp() - u0; }
             // Collections during the first update (loop mode: during the frame that contains it).
+            long j3 = JitTicks(), jc3 = JitCount();
             Row(w.Name, w.N, "first_gc0", GC.CollectionCount(0) - fg0);
             Row(w.Name, w.N, "first_gc2", GC.CollectionCount(2) - fg2);
             // Bytes the main thread allocated in it (0 where the runtime does not count them).
             Row(w.Name, w.N, "first_alloc_B", GC.GetAllocatedBytesForCurrentThread() - fa0);
+            // Time the main thread spent compiling methods during creation and the first update (CoreCLR).
+            if (j0 >= 0)
+            {
+                Row(w.Name, w.N, "create_jit_us", (j1 - j0) / 10.0);
+                Row(w.Name, w.N, "first_jit_us", (j3 - j2) / 10.0);
+                Row(w.Name, w.N, "create_jit_n", jc1 - jc0);
+                Row(w.Name, w.N, "first_jit_n", jc3 - jc2);
+            }
             Row(w.Name, w.N, "create_us", Us(t1 - t0));
             Row(w.Name, w.N, "first_update_us", Us(first));
             Row(w.Name, w.N, "create_first_us", Us(t1 - t0 + first));

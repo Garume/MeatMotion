@@ -639,7 +639,10 @@ namespace MeatMotion
             bool fresh = !first.Started;
             bool sameCurve = true, curved = first.Curve != null;
             bool scaled = first.Scaled;
-            Span<ulong> exceptions = stackalloc ulong[(MotionPage.Size + 63) / 64];
+            // Not stackalloc: a method with a localloc cannot be jitted at tier 0 with on-stack replacement,
+            // so CoreCLR compiled this one fully optimized, about a millisecond in the first update.
+            var exceptions = world.PageExceptions;
+            Array.Clear(exceptions, 0, exceptions.Length);
             bool anyException = false;
             for (int i = begin + 1; i < end; i++)
             {
@@ -695,7 +698,7 @@ namespace MeatMotion
             var loops = loopKernel ? (channels.Loops ??= new int[MotionPage.Size]) : null;
             var targets = channels.Targets;
             var speeds = scaled ? (channels.Speeds ??= new float[MotionPage.Size]) : null;
-            exceptions.CopyTo(channels.Exceptions);
+            Array.Copy(exceptions, channels.Exceptions, exceptions.Length);
             for (int i = begin; i < end; i++)
             {
                 int slot = world.Roots[i];

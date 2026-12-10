@@ -151,6 +151,8 @@ namespace MeatMotion
         // Each slot's ValueTrack, kept for the next motion in the slot. Creation reads it instead of
         // the slot's node.
         internal ValueTrack[] Tracks = Array.Empty<ValueTrack>();
+        // FloatPages.Build's bits of the roots a page skips, one per root of a page.
+        internal readonly ulong[] PageExceptions = new ulong[(MotionPage.Size + 63) / 64];
         // The world's ValueStore of each value type, by the type's id (NextStoreId).
         internal object[] Stores = Array.Empty<object>();
         static int storeIds;

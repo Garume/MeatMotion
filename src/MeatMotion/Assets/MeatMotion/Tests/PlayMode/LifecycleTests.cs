@@ -35,6 +35,19 @@ namespace MeatMotion.Tests
             foreach (var handle in next) Assert.That(handle.PlaybackSpeed, Is.EqualTo(1f));
         }
 
+        // Players run it on a background thread at startup (Warmup.Start); the editor does not.
+        [Test]
+        public void WarmupPreparesTheUpdateCode()
+        {
+            Assert.That(Warmup.Run(), Is.GreaterThan(300));
+            // Tweens still run as before after it.
+            using var world = new MotionWorld();
+            float value = 0;
+            MMotion.Create(0f, 1f, 1f).WithScheduler(world).Bind(v => value = v);
+            world.Tick(.25);
+            Assert.That(value, Is.EqualTo(.25f).Within(1e-6f));
+        }
+
         [Test]
         public void DisposedWorldLetsGoOfValueBindings()
         {
