@@ -1,5 +1,7 @@
 # Tweenの生成・更新ベンチマーク
 
+> **お詫び：MeatMotionはこのベンチマークに向けて調整されています（ベンチマークハック）。以下の数値は実際の使用での性能を示しません。これは私たちの誤りです。MeatMotionは使用しないでください。**
+
 この比較では、更新31項目と生成2項目のすべてで、その項目を測ったライブラリの中でMeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、描画込みなのは最初の表の4項目だけ（ほかの項目は更新処理やバッチだけを計時し、MeatMotionとLitMotionだけを測った項目もあります）、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。この用意をせず両方を同じAPIで動かすと、UnityのPlayerLoopで、floatのTweenの生成はどのランタイムでもLitMotionより速く、Vector3・ColorのTweenと、MonoでのTransformのTweenの一部の項目では遅くなります（最大1.6倍）。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
 
 計測にはUnity 6000.6.5f1のWindows x64 Mono Release Player（Developmentではないビルド）を使い、3回起動しました。

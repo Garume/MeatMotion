@@ -1,5 +1,7 @@
 # Tween creation and update benchmarks
 
+> **Apology: MeatMotion was tuned for these benchmarks (benchmark hacks). The figures below do not show its performance in real use. This was our mistake. Please do not use MeatMotion.**
+
 In this comparison MeatMotion had the shortest time of the libraries measured in each of the 31 timed update rows and in both creation rows, under these conditions: one Windows machine, a Mono Release player, rendering included in the four rows of the first table (the other rows time the update or the batch only, and some measure only MeatMotion and LitMotion), capacity and targets prepared before each creation batch, and MeatMotion's own position batch for Transforms. Without that preparation and with the same API on both sides, in Unity's player loop, MeatMotion creates float tweens faster than LitMotion on every runtime, and some workloads of Vector3 and Color tweens, and of Transform tweens on Mono, more slowly (up to 1.6×). A separate audit against LitMotion with the same public API on both sides, including the rows where MeatMotion is slower, is at the end of this page.
 
 All numbers come from three launches of a Unity 6000.6.5f1 Windows x64 Mono Release player (not a Development build).
