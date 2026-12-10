@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using MeatMotion.Adapters;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
@@ -32,9 +33,22 @@ namespace MeatMotion
         [ThreadStatic] static Buffer pool;
         Buffer buffer;
         readonly ulong generation;
-        Buffer Active => buffer != null && buffer.Generation == generation ? buffer :
-            throw new InvalidOperationException("Motion builder is uninitialized, disposed or already bound.");
-        ref FloatMotionBuilder Clock => ref Active.Settings.Clock;
+        // Mono inlines neither a method that throws nor, by default, one over 20 bytes of IL, so the
+        // configuration methods each made three calls (Clock, Active and the clock's setter) before the
+        // throw moved out and they were marked for inlining.
+        Buffer Active
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var active = buffer;
+                if (active == null || active.Generation != generation) ThrowInvalid();
+                return active;
+            }
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowInvalid() => throw new InvalidOperationException("Motion builder is uninitialized, disposed or already bound.");
+        ref FloatMotionBuilder Clock { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Active.Settings.Clock; }
         internal TOptions Options => Active.Settings.Options;
         internal void ImportEase(Ease ease, AnimationCurve curve) => Clock.ImportEase(ease, curve);
         public MotionSettings<TValue, TOptions> ToMotionSettings()
@@ -120,87 +134,101 @@ namespace MeatMotion
             return ref clock;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(MotionWorld world)
         {
             Active.Settings.Scheduler = world;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(IMotionScheduler scheduler)
         {
             Active.Settings.Scheduler = scheduler;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Easing easing)
         {
-            Clock.WithEase(easing);
+            Clock.SetEase(easing);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Ease ease)
         {
-            Clock.WithEase(ease);
+            Clock.SetEase(ease);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(AnimationCurve animationCurve)
         {
-            Clock.WithEase(animationCurve);
+            Clock.SetEase(animationCurve);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithLoops(int loops, LoopType loopType = LoopType.Restart)
         {
-            Clock.WithLoops(loops, loopType);
+            Clock.SetLoops(loops, loopType);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithDelay(float delay, DelayType delayType = DelayType.FirstLoop, bool skipValuesDuringDelay = true)
         {
-            Clock.WithDelay(delay, delayType, skipValuesDuringDelay);
+            Clock.SetDelay(delay, delayType, skipValuesDuringDelay);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithImmediateBind(bool immediateBind = true)
         {
-            Clock.WithImmediateBind(immediateBind);
+            Clock.SetImmediateBind(immediateBind);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnCancel(Action callback)
         {
-            Clock.WithOnCancel(callback);
+            Clock.AddOnCancel(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithDebugName(string debugName)
         {
-            Clock.WithDebugName(debugName);
+            Clock.SetDebugName(debugName);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnComplete(Action callback)
         {
-            Clock.WithOnComplete(callback);
+            Clock.AddOnComplete(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnLoopComplete(Action<int> callback)
         {
-            Clock.WithOnLoopComplete(callback);
+            Clock.AddOnLoopComplete(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOptions(TOptions options)
         {
             Active.Settings.Options = options;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithCancelOnError(bool cancelOnError = true)
         {
-            Clock.WithCancelOnError(cancelOnError);
+            Clock.SetCancelOnError(cancelOnError);
             return this;
         }
 

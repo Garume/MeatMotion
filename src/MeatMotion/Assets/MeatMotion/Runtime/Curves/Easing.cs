@@ -17,11 +17,14 @@ namespace MeatMotion
 
     public static partial class EaseUtility
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void CheckBuiltin(Easing ease)
         {
-            if ((uint)ease >= (uint)Easing.CustomAnimationCurve)
-                throw new ArgumentOutOfRangeException(nameof(ease));
+            if ((uint)ease >= (uint)Easing.CustomAnimationCurve) ThrowBuiltin();
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowBuiltin() => throw new ArgumentOutOfRangeException("ease");
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float Evaluate(float t, Easing ease)

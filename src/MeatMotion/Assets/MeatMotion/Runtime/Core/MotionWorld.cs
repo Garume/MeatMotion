@@ -868,10 +868,15 @@ namespace MeatMotion
                     if (Roots[i] < 0) { firstHole = i; break; }
         }
 
+        // The throw is in its own method so that Mono can inline the check (MotionBuilder.Active).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static void CheckTime(double value, string name)
         {
-            if (!(value >= 0 && value <= double.MaxValue)) throw new ArgumentOutOfRangeException(name);
+            if (!(value >= 0 && value <= double.MaxValue)) ThrowTime(name);
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowTime(string name) => throw new ArgumentOutOfRangeException(name);
 
         // Reference path for one binding at a time. It stops at the first root that needs Tick:
         // another kind of motion, special playback, or a binding that reaches its end.

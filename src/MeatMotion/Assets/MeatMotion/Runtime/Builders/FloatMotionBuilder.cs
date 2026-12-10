@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using MeatMotion.Collections;
 using MeatMotion.Adapters;
 using UnityEngine;
@@ -23,7 +24,7 @@ namespace MeatMotion
         string debugName;
         internal MotionTimeKind TimeKind;
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal FloatMotionBuilder(float from, float to, float duration) : this()
         {
             MotionWorld.CheckTime(duration, nameof(duration));
@@ -35,6 +36,7 @@ namespace MeatMotion
         }
 
         // Initializes a builder whose fields are all zero.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Start(float duration)
         {
             to = 1f;
@@ -64,46 +66,72 @@ namespace MeatMotion
             return this;
         }
 
-        public FloatMotionBuilder WithEase(Easing easing)
-        {
-            EaseUtility.CheckBuiltin(easing);
-            ease = easing;
-            return this;
-        }
-
-        public FloatMotionBuilder WithEase(Ease ease)
-        {
-            if (ease == Ease.CustomAnimationCurve) throw new ArgumentException("Specify the AnimationCurve instance.", nameof(ease));
-            return WithEase(EaseUtility.Builtin(ease));
-        }
-
-        public FloatMotionBuilder WithEase(AnimationCurve animationCurve)
-        {
-            curve = animationCurve ?? throw new ArgumentNullException(nameof(animationCurve));
-            ease = Easing.CustomAnimationCurve;
-            return this;
-        }
-
+        public FloatMotionBuilder WithEase(Easing easing) { SetEase(easing); return this; }
+        public FloatMotionBuilder WithEase(Ease ease) { SetEase(ease); return this; }
+        public FloatMotionBuilder WithEase(AnimationCurve animationCurve) { SetEase(animationCurve); return this; }
         public FloatMotionBuilder WithImmediateBind(bool enabled = true) { immediate = enabled; return this; }
         public FloatMotionBuilder WithCancelOnError(bool enabled = true) { cancelOnError = enabled; return this; }
         public FloatMotionBuilder WithDelay(float delay, DelayType delayType = DelayType.FirstLoop, bool skipValuesDuringDelay = true)
+        {
+            SetDelay(delay, delayType, skipValuesDuringDelay);
+            return this;
+        }
+        public FloatMotionBuilder WithLoops(int loops, LoopType loopType = LoopType.Restart) { SetLoops(loops, loopType); return this; }
+        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { onLoop += callback; return this; }
+        public FloatMotionBuilder WithOnComplete(Action action) { complete += action; return this; }
+        public FloatMotionBuilder WithDebugName(string debugName) { this.debugName = debugName; return this; }
+        public FloatMotionBuilder WithOnCancel(Action action) { cancel += action; return this; }
+
+        // What the With methods set, for MotionBuilder, which keeps this builder in its pooled buffer and
+        // changes it there: calling the With methods instead returned a copy of it (about a hundred
+        // bytes with references) that was thrown away, once per call, and twice for WithEase(Ease).
+        // On Mono those copies made configuring a Vector3 motion (Create, WithEase, WithScheduler,
+        // WithDelay, WithLoops) take 156 ns, against 70 ns in LitMotion.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetEase(Easing easing)
+        {
+            EaseUtility.CheckBuiltin(easing);
+            ease = easing;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetEase(Ease value)
+        {
+            if (value == Ease.CustomAnimationCurve) ThrowCustomEase();
+            SetEase(EaseUtility.Builtin(value));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowCustomEase() => throw new ArgumentException("Specify the AnimationCurve instance.", "ease");
+
+        internal void SetEase(AnimationCurve animationCurve)
+        {
+            curve = animationCurve ?? throw new ArgumentNullException(nameof(animationCurve));
+            ease = Easing.CustomAnimationCurve;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetDelay(float delay, DelayType delayType, bool skipValuesDuringDelay)
         {
             MotionWorld.CheckTime(delay, nameof(delay));
             timing.Delay = delay;
             timing.DelayType = delayType;
             timing.SkipDelay = skipValuesDuringDelay;
-            return this;
         }
-        public FloatMotionBuilder WithLoops(int loops, LoopType loopType = LoopType.Restart)
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetLoops(int loops, LoopType loopType)
         {
             timing.Loops = loops;
             timing.LoopType = loopType;
-            return this;
         }
-        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { onLoop += callback; return this; }
-        public FloatMotionBuilder WithOnComplete(Action action) { complete += action; return this; }
-        public FloatMotionBuilder WithDebugName(string debugName) { this.debugName = debugName; return this; }
-        public FloatMotionBuilder WithOnCancel(Action action) { cancel += action; return this; }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetImmediateBind(bool enabled) => immediate = enabled;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetCancelOnError(bool enabled) => cancelOnError = enabled;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnLoopComplete(Action<int> callback) => onLoop += callback;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnComplete(Action action) => complete += action;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnCancel(Action action) => cancel += action;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetDebugName(string name) => debugName = name;
 
         public MotionHandle RunWithoutBinding()
         {
