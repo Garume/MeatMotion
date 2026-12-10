@@ -4,9 +4,9 @@ Find the measured performance difference, the minimum Unity version, and the cal
 
 ## When is MeatMotion faster than LitMotion?
 
-With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float and Transform tweens faster than LitMotion and some workloads of 64,000 Vector3 and Color tweens more slowly (up to 2.1×). Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2 on a Release player. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float tweens faster than LitMotion on every runtime, and some workloads of Vector3 and Color tweens, and of Transform tweens on Mono, more slowly (up to 1.6×). Frame-time P95 was 3.146 ms and 3.398 ms respectively. [Seven-library comparison](benchmark.md)
 
-It is not faster everywhere. In an audit with the same API on both sides, MeatMotion was slower for 64,000 Vector3 tweens that end and are recreated or loop with delays, for 64,000 tweens with loop callbacks or closure binds on CoreCLR, and in the first update after creating many value tweens, where it builds its pages; it also uses more managed memory per value tween. [Audit results](benchmark.md)
+It is not faster everywhere. In an audit with the same API on both sides, MeatMotion was slower for 64,000 Vector3 tweens that end and are recreated on IL2CPP or loop with delays on CoreCLR (up to 7%), in creation plus the first update for 64,000 Vector3 and Color tweens (up to 1.6×), where it builds its pages, and the first time a process uses a code path (0.1–0.7 ms once); it also uses more managed memory per value tween. [Audit results](benchmark.md)
 
 ## Does it run on Unity 6.3?
 

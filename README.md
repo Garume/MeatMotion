@@ -83,7 +83,7 @@ handle.Time = 1.25; // every child moves to that moment
 
 ## Performance
 
-With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float and Transform tweens faster than LitMotion and some workloads of 64,000 Vector3 and Color tweens more slowly (up to 2.1×) (audit below).
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float tweens faster than LitMotion on every runtime, and some workloads of Vector3 and Color tweens, and of Transform tweens on Mono, more slowly (up to 1.6×) (audit below).
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/tween-benchmarks-mobile.png">
@@ -96,7 +96,7 @@ At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A
 
 ### Against LitMotion with the same API
 
-A separate audit runs both libraries with the same public API and setters in the same Release player, on Mono, IL2CPP and CoreCLR (one machine, Unity 6000.7). In Unity's player loop MeatMotion's frame was shorter in most rows: for example 0.20–0.32× LitMotion's for 32,000 looping sequences and 0.77–0.88× for 64,000 Color tweens with delays, loops and cancels. It was slower for 64,000 Vector3 tweens that end and are recreated or loop with delays (1.03–1.34×), for 64,000 tweens with loop callbacks or closure binds on CoreCLR (1.15–1.16×), and by at most 7% in a few rows with callbacks, awaiters or ending tweens on IL2CPP and CoreCLR. The first update after creating 64,000 value tweens, where MeatMotion builds its pages, takes 3.7–17× LitMotion's (1.4–3.5× with creation), and value tweens hold 2.5–3.8× the managed memory. [Method, every row and how to rerun it](benchmarks/Audit/README.md)
+A separate audit runs both libraries with the same public API and setters in the same Release player, on Mono, IL2CPP and CoreCLR (one machine, Unity 6000.7). In Unity's player loop MeatMotion's frame was shorter in all but two rows: for example 0.30–0.48× LitMotion's for 32,000 looping sequences and 0.61–0.80× for 64,000 Color tweens with delays, loops and cancels. It was slower for 64,000 Vector3 tweens that end and are recreated on IL2CPP (1.07×) and that loop with delays on CoreCLR (1.03×). MeatMotion builds its pages in the first update after creation, which takes 1.1–5.2× LitMotion's at 64,000 tweens; creation and the first update together are shorter in most rows but 1.05–1.58× for 64,000 Vector3 and Color tweens. Value tweens hold 1.3–2.0× the managed memory. [Method, every row and how to rerun it](benchmarks/Audit/README.md)
 
 ### How it compares
 

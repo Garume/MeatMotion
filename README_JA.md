@@ -83,7 +83,7 @@ handle.Time = 1.25; // 全子Tweenがその時刻へ移る
 
 ## 性能
 
-64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした。容量とターゲットを事前に用意した条件で、同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。何も用意せず両方を同じAPIで動かした場合は、UnityのPlayerLoopで、floatとTransformのTweenの生成はLitMotionより速く、Vector3・ColorのTween 64,000個の一部の項目では遅くなりました（最大2.1倍）（下の監査）。
+64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした。容量とターゲットを事前に用意した条件で、同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。何も用意せず両方を同じAPIで動かした場合は、UnityのPlayerLoopで、floatのTweenの生成はどのランタイムでもLitMotionより速く、Vector3・ColorのTweenと、MonoでのTransformのTweenの一部の項目では遅くなりました（最大1.6倍）（下の監査）。
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/tween-benchmarks-mobile.png">
@@ -96,7 +96,7 @@ Unity 6.3の別試験で独立したTransformを16個動かしたところ、手
 
 ### 同じAPIで動かしたLitMotionとの比較
 
-両方のライブラリを同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査も行いました（Mono・IL2CPP・CoreCLR、マシン1台、Unity 6000.7）。UnityのPlayerLoopで動かすと、多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.20〜0.32倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.77〜0.88倍でした。一方、終わるたびに作り直すVector3 Tweenや遅延付きでループするVector3 Tween（64,000個、1.03〜1.34倍）、CoreCLRでのループコールバックやクロージャのBindの付いたTween 64,000個（1.15〜1.16倍）では遅く、IL2CPPとCoreCLRでコールバックやawaitの付いたTween、終わっていくTweenのいくつかの項目でも、最大7%遅くなりました。値のTween 64,000個を作った直後の最初の更新（MeatMotionはここでページを組み立てます）はLitMotionの3.7〜17倍（生成と合わせて1.4〜3.5倍）、値のTweenのマネージドメモリは2.5〜3.8倍です。[方法・全項目・再実行の手順](benchmarks/Audit/README.md)
+両方のライブラリを同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査も行いました（Mono・IL2CPP・CoreCLR、マシン1台、Unity 6000.7）。UnityのPlayerLoopで動かすと、2項目を除くすべての項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.30〜0.48倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.61〜0.80倍でした。遅かったのは、IL2CPPで終わるたびに作り直すVector3 Tween 64,000個（1.07倍）と、CoreCLRで遅延付きでループするVector3 Tween 64,000個（1.03倍）です。MeatMotionは生成後の最初の更新でページを組み立てるので、64,000個ではその更新がLitMotionの1.1〜5.2倍かかります。生成と合わせると多くの項目で短くなりますが、Vector3・ColorのTween 64,000個では1.05〜1.58倍です。値のTweenのマネージドメモリは1.3〜2.0倍です。[方法・全項目・再実行の手順](benchmarks/Audit/README.md)
 
 ### 他のライブラリとの比較
 

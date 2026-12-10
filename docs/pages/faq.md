@@ -4,9 +4,9 @@ Unityへの導入、LitMotionとの性能差、シーケンスの挙動を、測
 
 ## LitMotionより速いのはどのケースですか？
 
-64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした（Releaseビルド）。容量とターゲットを事前に用意した条件で、同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。何も用意せず両方を同じAPIで動かした場合は、UnityのPlayerLoopで、floatとTransformのTweenの生成はLitMotionより速く、Vector3・ColorのTween 64,000個の一部の項目では遅くなりました（最大2.1倍）。フレーム時間のP95は3.146 msと3.398 msでした。[7ライブラリの比較と条件](benchmark.md)
+64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした（Releaseビルド）。容量とターゲットを事前に用意した条件で、同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。何も用意せず両方を同じAPIで動かした場合は、UnityのPlayerLoopで、floatのTweenの生成はどのランタイムでもLitMotionより速く、Vector3・ColorのTweenと、MonoでのTransformのTweenの一部の項目では遅くなりました（最大1.6倍）。フレーム時間のP95は3.146 msと3.398 msでした。[7ライブラリの比較と条件](benchmark.md)
 
-どの場合でも速いわけではありません。同じAPIで動かした監査では、終わるたびに作り直すVector3 Tweenや遅延付きでループするVector3 Tweenが64,000個ある場合、CoreCLRでループコールバックやクロージャのBindの付いたTweenが64,000個ある場合、値のTweenを多数作った直後の最初の更新（ここでページを組み立てます）で、MeatMotionのほうが遅くなりました。値のTween 1個あたりのマネージドメモリも多く使います。[監査の結果](benchmark.md)
+どの場合でも速いわけではありません。同じAPIで動かした監査では、IL2CPPで終わるたびに作り直すVector3 TweenやCoreCLRで遅延付きでループするVector3 Tweenが64,000個ある場合（最大7%）、Vector3・ColorのTween 64,000個の生成と最初の更新（ここでページを組み立てます、最大1.6倍）、プロセスで初めてその処理を通るとき（1回だけ0.1〜0.7 ms）に、MeatMotionのほうが遅くなりました。値のTween 1個あたりのマネージドメモリも多く使います。[監査の結果](benchmark.md)
 
 ## Unity 6.3で使えますか？
 

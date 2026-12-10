@@ -42,7 +42,7 @@
 <figcaption>1フレームあたりのミリ秒、短いほど高速</figcaption>
 </figure>
 <table class="side">
-<caption>tweenの生成時間（ms）。容量とターゲットを事前に用意した条件（座標はMeatMotion専用の座標バッチ）。何も用意せず同じAPIで動かすと、UnityのPlayerLoopで、floatとTransformの生成はLitMotionより速く、Vector3・Color 64,000個の一部の項目では遅くなります（最大2.1倍）。</caption>
+<caption>tweenの生成時間（ms）。容量とターゲットを事前に用意した条件（座標はMeatMotion専用の座標バッチ）。何も用意せず同じAPIで動かすと、UnityのPlayerLoopで、floatの生成はどのランタイムでもLitMotionより速く、Vector3・Colorと、MonoでのTransformの一部の項目では遅くなります（最大1.6倍）。</caption>
 <thead><tr><th></th><th>float 64,000個</th><th>座標 50,000個</th></tr></thead>
 <tbody>
 <tr class="own"><td>MeatMotion</td><td>4.946</td><td>3.724</td></tr>

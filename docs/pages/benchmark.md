@@ -1,6 +1,6 @@
 # Tweenの生成・更新ベンチマーク
 
-この比較では、更新31項目と生成2項目のすべてで、その項目を測ったライブラリの中でMeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、描画込みなのは最初の表の4項目だけ（ほかの項目は更新処理やバッチだけを計時し、MeatMotionとLitMotionだけを測った項目もあります）、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。この用意をせず両方を同じAPIで動かすと、UnityのPlayerLoopで、floatとTransformのTweenの生成はLitMotionより速く、Vector3・ColorのTween 64,000個の一部の項目では遅くなります（最大2.1倍）。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
+この比較では、更新31項目と生成2項目のすべてで、その項目を測ったライブラリの中でMeatMotionの時間が最短でした。条件は、Windowsマシン1台、Mono Release Player、描画込みなのは最初の表の4項目だけ（ほかの項目は更新処理やバッチだけを計時し、MeatMotionとLitMotionだけを測った項目もあります）、生成は容量と対象を用意したあとの1バッチ、TransformはMeatMotion専用の座標バッチです。この用意をせず両方を同じAPIで動かすと、UnityのPlayerLoopで、floatのTweenの生成はどのランタイムでもLitMotionより速く、Vector3・ColorのTweenと、MonoでのTransformのTweenの一部の項目では遅くなります（最大1.6倍）。両方のライブラリを同じ公開APIで動かした LitMotion との監査（MeatMotion が遅い項目を含む）は、このページの最後にあります。
 
 計測にはUnity 6000.6.5f1のWindows x64 Mono Release Player（Developmentではないビルド）を使い、3回起動しました。
 
@@ -77,13 +77,13 @@ MyMotionの固定テキストの文字アニメーションは、アップロー
 
 上の比較は、各ライブラリの説明どおりの書き方と、MeatMotion専用のTransformバッチを使っています。これとは別に、MeatMotionとLitMotion 2.0.2を同じ公開APIと同じsetterで、同じRelease Playerの中で動かす監査を行いました。Mono・IL2CPP・CoreCLR、マシン1台（Unity 6000.7）で、GCは自動のまま、両方に同じフレームを回し、書き込んだ値をすべて照合しています。
 
-UnityのPlayerLoopで動かすと、多くの項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.20〜0.32倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.77〜0.88倍、2〜48個のTweenではすべての項目で短くなりました。次の項目では遅くなりました。
+UnityのPlayerLoopで動かすと、2項目を除くすべての項目でMeatMotionのフレーム時間が短く、たとえばループするシーケンス32,000本ではLitMotionの0.30〜0.48倍、遅延・ループ・キャンセルのあるColor Tween 64,000個では0.61〜0.80倍、2〜48個のTweenではすべての項目で短くなりました。次の項目では遅くなりました。
 
-- 終わるたびに作り直すVector3 Tween、遅延付きでループするVector3 Tween 64,000個：1.03〜1.34倍（CoreCLRで手動のディスパッチャーを使うと最大1.33倍）。終わったTweenの代わりを作る処理がLitMotionより遅く、最悪のフレームは1.59〜1.68倍です。
-- CoreCLRでの、ループコールバックやクロージャのBindの付いたTween 64,000個：1.15〜1.16倍。
-- 最大7%遅い項目：IL2CPPで完了コールバックやawaitの付いたTweenが終わっていく項目、IL2CPPで終わるたびに作り直すfloatのTween 64,000個、CoreCLRでのUI風のヨーヨーTween 64,000個。
-- 値のTween 64,000個を作った直後の最初の更新（MeatMotionはここでページを組み立てます）：3.7〜17倍、生成と合わせて1.4〜3.5倍。値のTweenはマネージドメモリも2.5〜3.8倍使います。
+- 終わるたびに作り直すVector3 Tween 64,000個：IL2CPPで1.07倍、手動のディスパッチャーを使うとIL2CPPとCoreCLRで1.00〜1.02倍。終わったTweenの代わりを作る処理がLitMotionより遅く、最悪のフレームは1.54〜1.65倍です。
+- CoreCLRでの、遅延付きでループするVector3 Tween 64,000個：1.03倍（手動のディスパッチャーで1,000個のとき1.11倍）。
+- MeatMotionは生成後の最初の更新でページを組み立てるので、64,000個の項目ではその更新がLitMotionの1.1〜5.2倍かかります。生成と合わせると多くの項目で短くなりますが、Vector3・ColorのTween 64,000個では1.05〜1.58倍、MonoでのいろいろなTransformのTween では1.15〜1.20倍、ループコールバックやクロージャの付いたTween 256個では2〜6倍です。数個のTweenの項目でも、その処理をプロセスで初めて通る項目では、1回だけ0.1〜0.7 msかかるため、LitMotionの数倍になることがあります。
+- 値のTweenはマネージドメモリを、動いている間は1.3〜1.6倍、キャンセルしたあとは1.6〜2.0倍使います。
 
-両方のジョブのワーカーを2本にすると、64,000個の項目はすべてMeatMotionのフレーム時間が短くなりました。
+両方のジョブのワーカーを2本にすると、64,000個の項目はすべてMeatMotionのフレーム時間が短くなりました。いろいろなTransformのTween 256個と、CoreCLRでのUI風のVector3 Tween 256個では1.10〜1.11倍でした。
 
 [方法・全項目・再実行の手順](https://github.com/Garume/MeatMotion/blob/main/benchmarks/Audit/README.md)

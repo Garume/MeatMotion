@@ -45,7 +45,7 @@ Maker comment, post immediately after submitting:
 >
 > The update path runs in Burst jobs. Median whole-frame time with 64,000 float tweens is 1.727 ms against 2.292 ms for LitMotion 2.0.2 (one machine, Mono Release player, three launches, rendering included). The harness and every result are in `benchmarks/TweenComparison`; a same-API audit against LitMotion on Mono, IL2CPP and CoreCLR is in `benchmarks/Audit`.
 >
-> Some rows are slower than LitMotion: 64,000 Vector3 tweens that are recreated or loop with delays, loop callbacks on CoreCLR, and the first update after creating many value tweens. MeatMotion also keeps more managed memory per value tween; the benchmark page lists those rows too.
+> Some rows are slower than LitMotion: 64,000 Vector3 tweens that are recreated or loop with delays (up to 7%), and creation plus the first update for 64,000 Vector3 and Color tweens (up to 1.6×). MeatMotion also keeps more managed memory per value tween; the benchmark page lists those rows too.
 >
 > Unity 6.3+ only, MIT. Happy to answer anything about the scheduler, the page layout or the benchmark setup.
 
@@ -137,6 +137,6 @@ Zenn は「自分のプロダクト紹介」枠として問題ありません。
 
 - No star-for-star asks in the first comment. Say what it does, and only mention stars if asked.
 - Do not claim DOTween or PrimeTween are slow in general; quote the workload (64k tweens, Release player) and link the harness.
-- Do not say MeatMotion is faster than LitMotion in general. Name the workload, the runtime and the conditions, and say where it is slower (64,000 recreated or looping Vector3 tweens, loop callbacks on CoreCLR, the first update after creating many value tweens, managed memory).
+- Do not say MeatMotion is faster than LitMotion in general. Name the workload, the runtime and the conditions, and say where it is slower (64,000 recreated or looping Vector3 tweens, creation plus the first update for many Vector3 and Color tweens, the first use of a code path, managed memory).
 - Do not cross-post the same text verbatim to two subreddits in one hour; Reddit flags it.
 - Do not compare against a Development-player measurement; the current numbers are Release.
