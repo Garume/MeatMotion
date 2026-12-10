@@ -423,7 +423,7 @@ namespace MeatMotion
             var flags = world.States[slot].Flags;
             if ((flags & SlotFlags.Active) == 0 || world.States[slot].Version != generation) return;
             int loops = world.Revision == version ? completed : world.NodeAt(slot).CompletedLoops;
-            try { MotionWorld.CallbackOf(world.LoopCallbacks, slot)?.Invoke(loops); }
+            try { world.LoopCallbackOf(slot)?.Invoke(loops); }
             catch (Exception ex) { MotionDispatcher.Report(ex); }
         }
 

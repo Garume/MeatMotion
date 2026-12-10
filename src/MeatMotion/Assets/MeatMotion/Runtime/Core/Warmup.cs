@@ -38,12 +38,22 @@ namespace MeatMotion
             typeof(MotionWorld), typeof(FloatPages), typeof(ValuePages), typeof(PagePrecompute), typeof(PageCarry),
             typeof(MotionNode), typeof(MotionPage), typeof(PageChannels), typeof(ValueChannelsBase), typeof(FloatChannels),
             typeof(MotionData), typeof(MotionTiming), typeof(TimelineMath), typeof(FloatMotionBuilder), typeof(MotionHandle), typeof(MotionUpdateDriver),
-            typeof(MotionScheduler), typeof(WorldScheduler), typeof(MotionDebugger), typeof(EaseUtility),
+            typeof(MotionScheduler), typeof(WorldScheduler), typeof(MotionDebugger), typeof(EaseUtility), typeof(BitScan),
         };
 
         static readonly Type[] Resized =
         {
             typeof(MotionData), typeof(SlotState), typeof(MotionTiming), typeof(MotionPage), typeof(double), typeof(int), typeof(ulong),
+            typeof(MotionWorld.LoopCallback), typeof(IntPtr),
+        };
+
+        // What Array.Resize and the arrays' first values call, compiled for each type above on first use
+        // (PrepareMethod compiles a method, not what it calls): the first tweens of a process compiled
+        // these on the main thread. Names a runtime does not have are skipped.
+        static readonly (Type type, string name)[] ResizeCallees =
+        {
+            (typeof(Buffer), "Memmove"), (typeof(System.Runtime.InteropServices.MemoryMarshal), "GetArrayDataReference"),
+            (typeof(Array), nameof(Array.Empty)),
         };
 
         // The value types of the built-in Transform, UI and material bindings, with their adapters: each
@@ -77,11 +87,19 @@ namespace MeatMotion
                 "ReleaseGCObject", "ReleaseGCObject_Injected" }),
             (typeof(System.Runtime.InteropServices.GCHandle), new[] { ".ctor", "Alloc", "Free", "AddrOfPinnedObject", "get_IsAllocated" }),
             (typeof(System.Runtime.InteropServices.Marshal), new[] { "IsPinnable" }),
+            // Called by the first tweens of a process (creation, the first tick).
+            (typeof(MMotion), new[] { nameof(MMotion.Create) }),
+            (typeof(Delegate), new[] { nameof(Delegate.Combine), "CombineImpl" }),
+            (typeof(Array), new[] { nameof(Array.Clear) }),
+            (typeof(UnityEngine.Time), new[] { "get_realtimeSinceStartupAsDouble", "get_realtimeSinceStartupAsDouble_Injected" }),
+            (typeof(Unity.Burst.BurstCompiler), new[] { "get_IsEnabled", "CheckPendingException" }),
         };
 
         // Generic methods of the runtime those page runs call, with their arguments.
         static readonly (Type type, string name, Type argument)[] GenericCallees =
         {
+            // The loop callbacks' array: a struct, so this is not the shared code of reference types.
+            (typeof(MotionWorld), "GrowCallbacks", typeof(MotionWorld.LoopCallback)),
             (typeof(Array), nameof(Array.Resize), typeof(long)), (typeof(Array), nameof(Array.Resize), typeof(IntPtr)),
             (typeof(Array), nameof(Array.Empty), typeof(PagePrecompute.Task)), (typeof(Array), nameof(Array.Empty), typeof(System.Runtime.InteropServices.GCHandle)),
             (typeof(Array), nameof(Array.Empty), typeof(float)), (typeof(Array), nameof(Array.Empty), typeof(IntPtr)),
@@ -104,9 +122,8 @@ namespace MeatMotion
             int prepared = 0;
             var shared = new[] { typeof(object), typeof(MotionData) };
             foreach (var type in Types) prepared += Prepare(type, shared);
-            var resize = typeof(Array).GetMethod(nameof(Array.Resize));
             foreach (var type in Resized)
-                prepared += Prepare(resize.MakeGenericMethod(type));
+                prepared += PrepareNamed(typeof(Array), nameof(Array.Resize), type);
             foreach (var type in Kernels)
                 foreach (var nested in type.GetNestedTypes(BindingFlags.NonPublic | BindingFlags.Public))
                 {
@@ -149,15 +166,15 @@ namespace MeatMotion
                 catch (Exception) { } // Compiled on first use instead.
             }
             foreach (var (type, name, argument) in GenericCallees)
+                prepared += PrepareNamed(type, name, argument);
+            var empty = typeof(Array).GetMethod(nameof(Array.Empty), Type.EmptyTypes);
+            foreach (var argument in Resized)
             {
-                if (type == null) continue;
-                try
-                {
-                    foreach (var method in type.GetMethods(any))
-                        if (method.Name == name && method.IsGenericMethodDefinition && method.GetGenericArguments().Length == 1 &&
-                            Meets(method.GetGenericArguments()[0], argument))
-                            prepared += Prepare(method.MakeGenericMethod(argument));
-                }
+                foreach (var (type, name) in ResizeCallees)
+                    prepared += PrepareNamed(type, name, argument);
+                // Runs the static constructor of the runtime's cached empty array of the type, which the
+                // world's arrays start as.
+                try { empty?.MakeGenericMethod(argument).Invoke(null, null); }
                 catch (Exception) { }
             }
             foreach (var (value, adapter) in Values)
@@ -200,6 +217,23 @@ namespace MeatMotion
                 try { prepared += Prepare(method.MakeGenericMethod(argument)); }
                 catch (ArgumentException) { }
             }
+            return prepared;
+        }
+
+        // The generic methods of one type parameter named name, for argument.
+        static int PrepareNamed(Type type, string name, Type argument)
+        {
+            if (type == null) return 0;
+            int prepared = 0;
+            const BindingFlags any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+            try
+            {
+                foreach (var method in type.GetMethods(any))
+                    if (method.Name == name && method.IsGenericMethodDefinition && method.GetGenericArguments().Length == 1 &&
+                        Meets(method.GetGenericArguments()[0], argument))
+                        prepared += Prepare(method.MakeGenericMethod(argument));
+            }
+            catch (Exception) { } // Compiled on first use instead.
             return prepared;
         }
 

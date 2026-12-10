@@ -231,7 +231,7 @@ namespace MeatMotion
                 world.Timings[slot] = timing;
                 if (onLoop != null)
                 {
-                    world.SetCallback(ref world.LoopCallbacks, slot, onLoop);
+                    world.SetLoopCallback(slot, onLoop);
                     world.States[slot].Flags |= SlotFlags.LoopCallback;
                 }
             }

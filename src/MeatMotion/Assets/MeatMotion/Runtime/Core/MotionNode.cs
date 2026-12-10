@@ -66,8 +66,8 @@ namespace MeatMotion
         // than in its timing (MotionWorld.Timings). SlotFlags.LoopCallback says the motion has one.
         internal Action<int> OnLoop
         {
-            get => MotionWorld.CallbackOf(World.LoopCallbacks, Slot);
-            set => World.SetCallback(ref World.LoopCallbacks, Slot, value);
+            get => World.LoopCallbackOf(Slot);
+            set => World.SetLoopCallback(Slot, value);
         }
         internal ref MotionTiming Timing => ref World.Timings[Slot];
         // Read and written through CompletedLoops: while a value timeline page holds the root, the

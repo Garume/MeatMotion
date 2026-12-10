@@ -23,7 +23,30 @@ namespace MeatMotion
         // node (64,000 tweens with OnComplete or an await made 64,000 nodes, which the first collection
         // after creating them had to trace and move), and a world pays only for the kinds it uses.
         internal Action[] Completions, Cancellations, Awaits;
-        internal Action<int>[] LoopCallbacks;
+        // In a struct, set by methods of its own, rather than an Action<int>[] set through the shared generic
+        // SetCallback: that store took about 1 us on Mono (0.27 ms of the 0.35 ms that 256 tweens with a loop
+        // callback took to create; LitMotion 0.07 ms), and the creation took 1.3x as long on IL2CPP and 1.5x
+        // on CoreCLR. The generic code goes through the runtime's shared code for reference types (IL2CPP's
+        // generated C++, CoreCLR's __Canon code with its array-store helper); a field of a struct is stored
+        // directly. Why Mono's store of an Action<int> cost so much more than of an Action is not known.
+        internal struct LoopCallback
+        {
+            public Action<int> Action;
+        }
+        internal LoopCallback[] LoopCallbacks;
+
+        internal Action<int> LoopCallbackOf(int slot) =>
+            LoopCallbacks != null && slot < LoopCallbacks.Length ? LoopCallbacks[slot].Action : null;
+
+        internal void SetLoopCallback(int slot, Action<int> value)
+        {
+            if (LoopCallbacks != null && slot < LoopCallbacks.Length) LoopCallbacks[slot].Action = value;
+            else if (value != null)
+            {
+                GrowCallbacks(ref LoopCallbacks, slot);
+                LoopCallbacks[slot].Action = value;
+            }
+        }
 
         internal static T CallbackOf<T>(T[] array, int slot) where T : class =>
             array != null && slot < array.Length ? array[slot] : null;
@@ -56,7 +79,7 @@ namespace MeatMotion
             if (Completions != null && slot < Completions.Length) Completions[slot] = null;
             if (Cancellations != null && slot < Cancellations.Length) Cancellations[slot] = null;
             if (Awaits != null && slot < Awaits.Length) Awaits[slot] = null;
-            if (LoopCallbacks != null && slot < LoopCallbacks.Length) LoopCallbacks[slot] = null;
+            if (LoopCallbacks != null && slot < LoopCallbacks.Length) LoopCallbacks[slot].Action = null;
         }
 
         // Calls the callbacks of a motion that a float page ended (FloatPages.EndPlain), as
