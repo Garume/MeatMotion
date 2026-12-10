@@ -18,13 +18,21 @@ namespace MeatMotion
         public void UnsafeOnCompleted(Action continuation)
         {
             if (continuation == null) return;
-            if (handle.Node is not { Active: true } node) continuation();
-            else if (node.Observers == null && node.Awaiting == null)
+            var world = MotionWorld.ActiveWorld(handle);
+            if (world == null)
             {
-                node.World.HookCallbacks(node.Slot);
-                node.Awaiting = continuation;
+                continuation();
+                return;
             }
-            else Continuation.Attach(node, continuation);
+            // The first await goes to the world (MotionWorld.Awaits) without making a node.
+            int slot = handle.Index;
+            var node = world.NodeOrNull(slot);
+            if ((node == null || node.Observers == null) && MotionWorld.CallbackOf(world.Awaits, slot) == null)
+            {
+                world.HookCallbacks(slot);
+                world.SetCallback(ref world.Awaits, slot, continuation);
+            }
+            else Continuation.Attach(world.NodeAt(slot), continuation);
         }
 
         // One per await, taken from a pool: a game that awaits many short tweens would otherwise

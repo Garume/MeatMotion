@@ -116,11 +116,13 @@ namespace MeatMotion
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static void EvaluateTimelineComponents([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
             [NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values, [NoAlias] int* loops, [NoAlias] byte* stop,
-            int count, int components, double dt)
+            int count, int components, double dt, int gather)
         {
+            // gather: from and to hold every slot's values (ValueStore) and are read by slot, not by i.
             for (int i = 0; i < count; i++)
             {
                 int slot = order[i];
+                int src = gather != 0 ? slot : i;
                 stop[i] = 0;
                 if (slot < 0)
                 {
@@ -136,7 +138,7 @@ namespace MeatMotion
                     if (curve.Timed == 0 && time >= curve.Duration)
                     {
                         stop[i] = 2;
-                        Lerp(from, to, values, i, components, EaseUtility.Evaluate(1f, curve.Ease));
+                        Lerp(from, to, values, i, src, components, EaseUtility.Evaluate(1f, curve.Ease));
                     }
                     else stop[i] = 1;
                     continue;
@@ -162,19 +164,20 @@ namespace MeatMotion
                 }
                 loops[i] = withheld ? completed | int.MinValue : completed;
                 if (withheld || completed != 0) stop[i] = 3;
-                Lerp(from, to, values, i, components, t);
+                Lerp(from, to, values, i, src, components, t);
             }
         }
 
         // The adapters' LerpUnclamped, component by component.
-        static void Lerp(float* from, float* to, float* values, int i, int components, float t)
+        // Writes value i from the start and end values at src.
+        static void Lerp(float* from, float* to, float* values, int i, int src, int components, float t)
         {
             switch (components)
             {
-                case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[i], ((float4*)to)[i], t); break;
-                case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[i], ((float3*)to)[i], t); break;
-                case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[i], ((float2*)to)[i], t); break;
-                default: values[i] = math.lerp(from[i], to[i], t); break;
+                case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[src], ((float4*)to)[src], t); break;
+                case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[src], ((float3*)to)[src], t); break;
+                case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[src], ((float2*)to)[src], t); break;
+                default: values[i] = math.lerp(from[src], to[src], t); break;
             }
         }
 
@@ -212,7 +215,7 @@ namespace MeatMotion
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static int InterpolateComponentsStaggered([NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values,
             [NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps, [NoAlias] double* clock,
-            double dt, int count, int components)
+            double dt, int count, int components, int gather)
         {
             for (int i = 0; i < count; i++)
             {
@@ -226,14 +229,7 @@ namespace MeatMotion
                 var curve = curves[i];
                 if (!(time >= 0 && time < curve.Duration)) return i;
                 clock[i] = time;
-                float t = curve.Progress(time);
-                switch (components)
-                {
-                    case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[i], ((float4*)to)[i], t); break;
-                    case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[i], ((float3*)to)[i], t); break;
-                    case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[i], ((float2*)to)[i], t); break;
-                    default: values[i] = math.lerp(from[i], to[i], t); break;
-                }
+                Lerp(from, to, values, i, gather != 0 ? slot : i, components, curve.Progress(time));
             }
             return count;
         }
@@ -247,10 +243,31 @@ namespace MeatMotion
             for (int i = 0; i < length; i++) values[i] = from[i] + (to[i] - from[i]) * progress;
         }
 
+        // InterpolateComponents for start and end values read by slot (ValueStore); removed roots are skipped.
+        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
+        internal static void InterpolateComponentsGathered([NoAlias] float* from, [NoAlias] float* to,
+            [NoAlias] float* values, [NoAlias] int* order, int count, int components, float progress)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int slot = order[i];
+                if (slot < 0) continue;
+                float* a = from + slot * components, b = to + slot * components, v = values + i * components;
+                for (int c = 0; c < components; c++) v[c] = a[c] + (b[c] - a[c]) * progress;
+            }
+        }
+
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static void InterpolateComponentsVaried([NoAlias] float* from, [NoAlias] float* to,
-            [NoAlias] float* values, [NoAlias] FloatCurve* curves, double time, int count, int components)
+            [NoAlias] float* values, [NoAlias] FloatCurve* curves, double time, int count, int components, [NoAlias] int* order)
         {
+            // order: start and end values read by slot (ValueStore); removed roots are skipped.
+            if (order != null)
+            {
+                for (int i = 0; i < count; i++)
+                    if (order[i] >= 0) Lerp(from, to, values, i, order[i], components, curves[i].Progress(time));
+                return;
+            }
             // Keep each property's components together. Each lane uses the same clock.
             switch (components)
             {

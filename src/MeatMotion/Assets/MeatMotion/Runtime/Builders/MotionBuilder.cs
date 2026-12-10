@@ -44,7 +44,9 @@ namespace MeatMotion
         }
         static readonly bool NativeFloat = typeof(TAdapter) == typeof(FloatMotionAdapter);
         // Bindings with a class target share this track type; reserved storage makes one per slot.
-        internal static Func<ValueTrack> ReservedTrack => NativeFloat ? null : ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Create;
+        internal static Func<ValueTrack> ReservedTrack => NativeFloat ? null :
+            ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Appends ? reserveStore : ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Create;
+        static readonly Func<ValueTrack> reserveStore = () => ValueStore<TValue, TOptions, TAdapter, SinkObj<TValue>>.Prototype;
 #if !UNITY_EDITOR
         // A scheduler keeps the world of this motion type until that world is disposed.
         static WorldScheduler resolvedScheduler;
@@ -343,18 +345,32 @@ namespace MeatMotion
             }
             // Reaches the slot's data and track through the world's arrays: the node of a reused slot
             // and its track are rarely in the cache, and this only writes them.
-            var node = clock.CreateNode(world, snapshot, out int slot);
+            int slot = clock.CreateSlot(world, snapshot);
             // A float page must not end it on its own (FloatPages.EndPlain): its track holds the target.
             world.HookTrack(slot);
+            if (ValueTrack<TValue, TOptions, TAdapter, TSink>.Appends)
+            {
+                // The world's store of this type keeps the binding; a timeline page takes it now.
+                var store = ValueStore<TValue, TOptions, TAdapter, TSink>.For(world);
+                store.Set(slot, settings.From, settings.To, settings.Options, sink);
+                ref var stored = ref world.Data[slot];
+                stored.State = store;
+                stored.Setter = ValueStore<TValue, TOptions, TAdapter, TSink>.Marker;
+                stored.Stored = true;
+                if (!stored.Timed || ValueTrack<TValue, TOptions, TAdapter, TSink>.Pure) stored.Advance = MotionAdvance.Page;
+                ValuePages.Append<ValueStore<TValue, TOptions, TAdapter, TSink>>(world, slot);
+                return MotionDebugger.Scheduled(world, slot, settings.Scheduler);
+            }
             // A type check on the slot's track (one comparison with the sealed type): comparing a
             // number per track type cost about 70 ns per motion on CoreCLR, more than the check itself.
-            var tracks = world.Tracks;
+            var tracks = world.TrackArray();
             ValueTrack<TValue, TOptions, TAdapter, TSink> track;
             if (tracks[slot] is ValueTrack<TValue, TOptions, TAdapter, TSink> same)
                 track = same;
             else
                 tracks[slot] = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
-            track.Node = node;
+            track.World = world;
+            track.Slot = slot;
             track.From = settings.From;
             track.To = settings.To;
             track.Options = settings.Options;

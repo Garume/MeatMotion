@@ -5,6 +5,8 @@ namespace MeatMotion
 {
     // Advances a page of typed value tracks: vectors, colors, strings and vibration. The track's
     // ValuePage samples the values; the loops here commit each time and call the sinks in root order.
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal static class ValuePages
     {
         // Value tracks with a page record this typed entry point. Consecutive tracks of one
@@ -44,11 +46,12 @@ namespace MeatMotion
                         bool usable = true, skip = false;
                         if (first.Timed)
                         {
-                            var node = world.Slots[order[index]];
-                            t = node.Timing.Sample(time, false, ref first, out int loops, out bool delayed, out bool ended);
+                            int head = order[index];
+                            ref var timing = ref world.Timings[head];
+                            t = timing.Sample(time, false, ref first, out int loops, out bool delayed, out bool ended);
                             // Crossing a boundary publishes the loop count and fires user code in order.
-                            usable = !ended && loops == node.CompletedLoops;
-                            skip = delayed && node.Timing.SkipDelay;
+                            usable = !ended && loops == world.CompletedLoops(head);
+                            skip = delayed && timing.SkipDelay;
                         }
                         else if (block.SharedProgress)
                             t = first.EaseAt((float)(time / first.Duration));
@@ -92,13 +95,21 @@ namespace MeatMotion
                 ref var cached = ref world.Pages[page];
                 // Only pages that accept holes can resume after their head.
                 if (cached.Checked && cached.End == end)
-                    return cached.Compatible && !cached.Float && (index == cached.Head || (cached.AcceptsHoles && index > cached.Head));
+                {
+                    if (!(cached.Compatible && !cached.Float && (index == cached.Head || (cached.AcceptsHoles && index > cached.Head))))
+                        return false;
+                    if (cached.Fresh) StartFresh(world, ref cached);
+                    return true;
+                }
                 // Tweens created since the last tick were appended after a timeline page: it takes them
                 // as they are instead of being built again (each frame of a workload that keeps creating
                 // tweens appends to the last page).
                 if (cached.Checked && cached.Compatible && !cached.Float && cached.Timeline && cached.End < end &&
                     index >= cached.Head && Extend<T>(world, ref cached, end))
+                {
+                    if (cached.Fresh) StartFresh(world, ref cached);
                     return true;
+                }
             }
             // A page of tweens created since the last tick is built as a timeline page (BuildTimeline).
             return world.IsPageHead(index) && Build<T>(world, index, end);
@@ -126,7 +137,7 @@ namespace MeatMotion
             // Timelines publish loop state per track; strings and vibration sample one clock per page.
             bool flexible = firstTrack.Flexible && !first.Timed;
             bool sparse = begin != origin, sharedProgress = true, sharedClock = true, compatible = true;
-            var firstNode = first.Timed ? world.Slots[world.Roots[begin]] : null;
+            int firstSlot = world.Roots[begin];
             double start = world.Times[world.Roots[begin]];
             double earliest = first.Duration;
             for (int i = begin + 1; i < end; i++)
@@ -138,8 +149,8 @@ namespace MeatMotion
                 if (other.SpecialPlayback || other.Timed != first.Timed || other.TimeKind != first.TimeKind ||
                     other.Advance != MotionAdvance.Page || !ReferenceEquals(other.Setter, first.Setter) || !ReferenceEquals(first.Curve, other.Curve) ||
                     (first.Curve != null && first.Duration != other.Duration) ||
-                    (first.Timed && (first.Ease != other.Ease || !firstNode.Timing.SameClock(in world.Slots[slot].Timing) ||
-                        firstNode.CompletedLoops != world.Slots[slot].CompletedLoops)))
+                    (first.Timed && (first.Ease != other.Ease || !world.Timings[firstSlot].SameClock(in world.Timings[slot]) ||
+                        world.CompletedLoops(firstSlot) != world.CompletedLoops(slot))))
                 {
                     compatible = false;
                     break;
@@ -183,7 +194,7 @@ namespace MeatMotion
                 int slot = world.Roots[i];
                 if (slot < 0) continue;
                 ref var item = ref world.Data[slot];
-                valuePage.Copy(i - origin, (ValueTrack)item.State);
+                valuePage.Copy(i - origin, (ValueTrack)item.State, slot);
                 if (curves != null)
                     curves[i - origin] = new FloatCurve { From = item.From, To = item.To,
                         Duration = item.Duration, Ease = item.Ease };
@@ -233,6 +244,86 @@ namespace MeatMotion
             return true;
         }
 
+        // Appends the root just created in slot to the timeline page at the end of the roots, or starts
+        // that page with it, while its data and track are still in the cache: the first update after
+        // creating many value tweens would otherwise copy each one there (Extend, BuildTimeline), after
+        // creating them has left the cache. The root does not start here: the next tick that finds the
+        // page starts it (StartFresh), as Copy would have. Otherwise the tick builds the page as before.
+        internal static void Append<T>(MotionWorld world, int slot) where T : class
+        {
+            if (world.Updating || world.IsDisposed) return;
+            int index = world.RootCount - 1;
+            if (index < 0 || world.Roots[index] != slot) return;
+            ref var item = ref world.Data[slot];
+            if (item.Advance != MotionAdvance.Page || item.SpecialPlayback || item.Curve != null || item.Setter == null) return;
+            int page = index / MotionPage.Size;
+            int origin = page * MotionPage.Size;
+            if (page >= world.Pages.Length)
+            {
+                if (index != origin) return;
+                Array.Resize(ref world.Pages, Math.Max(page + 1, world.Pages.Length * 2));
+            }
+            ref var block = ref world.Pages[page];
+            ValueChannels<T> channels;
+            if (block.Checked)
+            {
+                if (!block.Compatible || block.Float || !block.Timeline || block.End != index ||
+                    (channels = block.Channels as ValueChannels<T>) == null || channels.ValuePage == null ||
+                    channels.Timelines == null || channels.Loops == null)
+                    return;
+                int reference = -1;
+                for (int i = block.Head; i < block.End; i++)
+                    if (world.Roots[i] >= 0) { reference = world.Roots[i]; break; }
+                if (reference < 0 || !Joins(world, ref world.Data[reference], slot)) return;
+                // A worker may be reading this page's timelines and values (none runs between ticks).
+                PagePrecompute.Leave(world, ref block);
+                block.Epoch++;
+            }
+            else
+            {
+                if (index != origin) return;
+                var track = (ValueTrack)item.State;
+                if (!track.Flexible) return;
+                PagePrecompute.Leave(world, ref block);
+                block.Reset();
+                channels = block.Channels as ValueChannels<T> ?? new ValueChannels<T>();
+                if ((channels.ValuePage ??= track.CreatePage(MotionPage.Size)) == null) return;
+                channels.Timelines ??= new TimelineCurve[MotionPage.Size];
+                channels.Loops ??= new int[MotionPage.Size];
+                block.Channels = channels;
+                block.Checked = true;
+                block.Float = false;
+                block.Head = index;
+                block.Sparse = false;
+                block.AcceptsHoles = true;
+                block.SharedProgress = false;
+                block.SharedEndpoints = false;
+                block.SharedClock = false;
+                block.SharedSetter = true;
+                block.Timeline = true;
+                block.EarliestEnd = double.PositiveInfinity;
+                block.Compatible = true;
+            }
+            Copy(world, channels, origin, index, index + 1, false);
+            block.End = index + 1;
+            block.Fresh = true;
+        }
+
+        // Starts the roots of the page that were appended when they were created (Append), as Copy
+        // starts the roots it copies during a tick.
+        static void StartFresh(MotionWorld world, ref MotionPage block)
+        {
+            block.Fresh = false;
+            var order = world.Roots;
+            for (int i = block.Head; i < block.End; i++)
+            {
+                int slot = order[i];
+                if (slot < 0) continue;
+                ref var item = ref world.Data[slot];
+                if (!item.Started) world.StartEarly(ref item, i);
+            }
+        }
+
         static bool Joins(MotionWorld world, ref MotionData first, int slot)
         {
             ref var other = ref world.Data[slot];
@@ -241,7 +332,7 @@ namespace MeatMotion
         }
 
         // Copies the values and timelines of the roots from begin to end into a timeline page.
-        static void Copy(MotionWorld world, ValueChannelsBase channels, int origin, int begin, int end)
+        static void Copy(MotionWorld world, ValueChannelsBase channels, int origin, int begin, int end, bool start = true)
         {
             var valuePage = channels.ValuePage;
             var timelines = channels.Timelines;
@@ -256,25 +347,25 @@ namespace MeatMotion
                 int at = i - origin;
                 // A tween created since the last tick advances with the page from this tick on, as
                 // Tick would advance it (MotionWorld.AdvanceIndividually).
-                if (!item.Started) world.StartEarly(ref item, i);
-                valuePage.Copy(at, (ValueTrack)item.State);
+                if (start && !item.Started) world.StartEarly(ref item, i);
+                valuePage.Copy(at, (ValueTrack)item.State, slot);
                 var curve = new TimelineCurve { Duration = item.Duration, From = 0f, To = 1f, Ease = item.Ease };
                 loops[at] = 0;
-                owners[at] = ValueChannelsBase.Owner(slot, world.Versions[slot]);
+                owners[at] = ValueChannelsBase.Owner(slot, world.States[slot].Version);
                 ahead[at >> 6] &= ~(1UL << (at & 63));
                 if (item.Timed)
                 {
-                    var node = world.Slots[slot];
-                    curve.Timed = node.Timing.Loops == 1 && node.Timing.DelayType == DelayType.FirstLoop &&
-                        node.Timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
-                    curve.Length = node.Timing.Length;
-                    curve.Delay = node.Timing.Delay;
-                    curve.Loops = node.Timing.Loops;
-                    curve.DelayType = node.Timing.DelayType;
-                    curve.LoopType = node.Timing.LoopType;
-                    curve.SkipDelay = node.Timing.SkipDelay ? (byte)1 : (byte)0;
+                    ref var timing = ref world.Timings[slot];
+                    curve.Timed = timing.Loops == 1 && timing.DelayType == DelayType.FirstLoop &&
+                        timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
+                    curve.Length = timing.Length;
+                    curve.Delay = timing.Delay;
+                    curve.Loops = timing.Loops;
+                    curve.DelayType = timing.DelayType;
+                    curve.LoopType = timing.LoopType;
+                    curve.SkipDelay = timing.SkipDelay ? (byte)1 : (byte)0;
                     // Not held by a page here: a page that held it was reset (FlushLoops).
-                    loops[at] = node.LoopsField;
+                    loops[at] = world.States[slot].Loops;
                 }
                 timelines[at] = curve;
             }
@@ -362,26 +453,26 @@ namespace MeatMotion
                             int completed = sample & int.MaxValue;
                             int at = i - origin;
                             int previous = published[at];
-                            MotionNode looped = null;
+                            bool looped = false;
                             if (completed != previous)
                             {
                                 published[at] = completed;
                                 ahead[at >> 6] |= 1UL << (at & 63);
-                                if (completed > previous && world.Slots[slot].Timing.OnLoop != null) looped = world.Slots[slot];
+                                if (completed > previous && (world.States[slot].Flags & SlotFlags.LoopCallback) != 0) looped = true;
                             }
-                            if (looped == null)
+                            if (!looped)
                             {
                                 if (sample >= 0) sinks[i - origin].Write(values[i - valueBase]);
                             }
                             else
                             {
-                                int generation = looped.Version;
+                                int generation = world.States[slot].Version;
                                 if (sample >= 0)
                                 {
                                     try { sinks[i - origin].Write(values[i - valueBase]); }
-                                    catch (Exception ex) { FloatPages.LoopWriteFailed(looped, generation, ex); }
+                                    catch (Exception ex) { FloatPages.LoopWriteFailed(world, slot, generation, ex); }
                                 }
-                                FloatPages.LoopCompleted(looped, generation);
+                                FloatPages.LoopCompleted(world, slot, generation, version, completed);
                             }
                         }
                     }
@@ -399,13 +490,12 @@ namespace MeatMotion
             where TSink : struct, IValueSink<TValue>
         {
             PageStats.CountSeek();
-            var node = world.Slots[slot];
-            // The page's count is the node's while the page holds it (BeginPlainEnd sets the node's).
+            // The page's count is the slot's while the page holds it (BeginPlainEnd sets the slot's).
             published[at] = 1;
             // A seek or a speed change from the setter moves the time base.
             double start = world.Times[slot];
-            int generation = node.Version;
-            node.BeginPlainEnd();
+            int generation = world.States[slot].Version;
+            world.BeginPlainEnd(slot);
             bool failed = false;
             try { sink.Write(value); }
             catch (Exception ex)
@@ -417,10 +507,10 @@ namespace MeatMotion
             // then Release, which notifies them, ends it.
             if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlainValue(slot))
             {
-                node.FinishPlainEnd(failed, generation);
+                world.NodeAt(slot).FinishPlainEnd(failed, generation);
                 return FloatPages.Settled(world, slot, ref version);
             }
-            world.EndPlainTrack(node, slot, index, time);
+            world.EndPlainTrack(slot, index, time);
             version = world.Revision;
             return true;
         }
@@ -560,13 +650,14 @@ namespace MeatMotion
         }
 
         // Samples count roots from index at their own times. Returns how many precede the first one that ends.
+        // gather: from and to are read by slot (ValueStore), not from index.
         internal static unsafe int SampleStaggered(MotionWorld world, float* from, float* to, float* values, FloatCurve* curves, double* clock,
-            int index, int count, int components, double dt)
+            int index, int count, int components, double dt, bool gather = false)
         {
             fixed (int* order = world.Roots)
             fixed (double* stamps = world.Times)
                 return FloatCurveKernel.InterpolateComponentsStaggered(from, to, values, curves, order + index, stamps, clock,
-                    dt, count, components);
+                    dt, count, components, gather ? 1 : 0);
         }
     }
 }

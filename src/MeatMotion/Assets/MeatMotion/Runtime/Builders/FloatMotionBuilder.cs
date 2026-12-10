@@ -15,6 +15,7 @@ namespace MeatMotion
         Easing ease;
         AnimationCurve curve;
         MotionTiming timing;
+        Action<int> onLoop;
         bool immediate, cancelOnError;
         Action complete, cancel;
         MotionWorld scheduler;
@@ -99,7 +100,7 @@ namespace MeatMotion
             timing.LoopType = loopType;
             return this;
         }
-        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { timing.OnLoop += callback; return this; }
+        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { onLoop += callback; return this; }
         public FloatMotionBuilder WithOnComplete(Action action) { complete += action; return this; }
         public FloatMotionBuilder WithDebugName(string debugName) { this.debugName = debugName; return this; }
         public FloatMotionBuilder WithOnCancel(Action action) { cancel += action; return this; }
@@ -213,18 +214,27 @@ namespace MeatMotion
         internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot)
             => CreateNode(world, snapshot, TimeKind);
 
-        internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, out int slot)
-            => CreateNode(world, snapshot, TimeKind, out slot);
+        internal int CreateSlot(MotionWorld world, CurveSnapshot snapshot) => CreateSlot(world, snapshot, TimeKind);
 
         MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind) =>
-            CreateNode(world, snapshot, kind, out _);
+            world.NodeAt(CreateSlot(world, snapshot, kind));
 
-        // Reaches the new motion's data through its slot and only writes its node (MotionWorld.Rent).
-        MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind, out int slot)
+        // Reaches the new motion through its slot (MotionWorld.Rent): it has a node only if the slot
+        // had one, or once it has callbacks or a debug name.
+        int CreateSlot(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind)
         {
-            bool timed = timing.NeedsTimeline || duration == 0;
-            var node = world.Rent(timed ? timing.Total : duration, out slot);
-            if (timed) node.Timing = timing;
+            bool timed = timing.NeedsTimeline || onLoop != null || duration == 0;
+            world.Rent(timed ? timing.Total : duration, out int slot);
+            if (timed)
+            {
+                // The loop callback goes to the world (MotionWorld.LoopCallbacks), not a node.
+                world.Timings[slot] = timing;
+                if (onLoop != null)
+                {
+                    world.SetCallback(ref world.LoopCallbacks, slot, onLoop);
+                    world.States[slot].Flags |= SlotFlags.LoopCallback;
+                }
+            }
             ref var data = ref world.Data[slot];
             data.TimeKind = kind;
             if (kind != MotionTimeKind.Time) world.SetTime(slot, 0);
@@ -235,16 +245,20 @@ namespace MeatMotion
             data.Ease = ease;
             if (snapshot != null) data.Curve = snapshot;
             // New and reclaimed slots have no callbacks or debugger name.
-            if (debugName != null) node.DebugName = debugName;
-            if (complete != null) node.OnComplete = complete;
-            if (cancel != null) node.OnCancel = cancel;
-            if (complete != null || cancel != null) world.HookCallbacks(slot);
-            return node;
+            if (debugName != null) world.NodeAt(slot).DebugName = debugName;
+            if (complete != null || cancel != null)
+            {
+                // In the world's arrays, not a node (MotionWorld.Completions, Cancellations).
+                if (complete != null) world.SetCallback(ref world.Completions, slot, complete);
+                if (cancel != null) world.SetCallback(ref world.Cancellations, slot, cancel);
+                world.HookCallbacks(slot);
+            }
+            return slot;
         }
 
         MotionHandle Register(MotionWorld world, MotionTimeKind kind, CurveSnapshot snapshot, object state, Delegate setter)
         {
-            CreateNode(world, snapshot, kind, out int slot);
+            int slot = CreateSlot(world, snapshot, kind);
             ref var data = ref world.Data[slot];
             data.State = state;
             data.Setter = setter;

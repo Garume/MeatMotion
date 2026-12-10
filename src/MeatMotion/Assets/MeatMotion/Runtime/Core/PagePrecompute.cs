@@ -23,6 +23,8 @@ namespace MeatMotion
     // only turns roots into holes, writes start times of pages it has taken, and rebuilds pages after
     // waiting for their workers; compaction, which moves roots, runs after Finish.
     [BurstCompile]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal static unsafe class PagePrecompute
     {
         // Below this many sampled bindings, the main thread samples everything itself
@@ -61,6 +63,8 @@ namespace MeatMotion
             public int Origin, Count, Components;
             public double Dt;
             public byte Kind;
+            // ValueTimeline: From and To hold every slot's values (ValueStore), read by slot.
+            public byte Gather;
         }
 
         [BurstCompile(FloatMode = FloatMode.Strict, CompileSynchronously = true)]
@@ -108,7 +112,7 @@ namespace MeatMotion
             {
                 // Four floats per root, whatever the page's value type, so pages never overlap.
                 FloatCurveKernel.EvaluateTimelineComponents((TimelineCurve*)task.Curves, roots + o, stamps, task.From, task.To,
-                    components + o * 4, loops + o, stop + o, task.Count, task.Components, task.Dt);
+                    components + o * 4, loops + o, stop + o, task.Count, task.Components, task.Dt, task.Gather);
                 return 0;
             }
             if (task.Kind == Timeline)
@@ -173,14 +177,16 @@ namespace MeatMotion
             public double* StampsPtr;
             public float* ValuesPtr, ComponentsPtr;
 
+            // Per root index, up to the end of the last page sampled (not the capacity of the world's
+            // roots, which is often twice that), with an eighth more so that a few new pages do not make
+            // them again. Values and Ends serve only float pages (EnsureFloats), Components only value pages.
             public void Ensure(int roots, int pages)
             {
-                if (Values.Length < roots)
+                if (Loops.Length < roots)
                 {
-                    Values = new float[roots];
-                    Loops = new int[roots];
-                    Stop = new byte[roots];
-                    Ends = new int[roots];
+                    int length = roots + roots / 8;
+                    Loops = new int[length];
+                    Stop = new byte[length];
                 }
                 if (Tasks.Length < pages)
                 {
@@ -195,6 +201,21 @@ namespace MeatMotion
                     Array.Resize(ref Pins, places);
                     Array.Resize(ref Handles, places);
                 }
+            }
+
+            public void EnsureFloats(int roots)
+            {
+                if (Values.Length < roots)
+                {
+                    int length = roots + roots / 8;
+                    Values = new float[length];
+                    Ends = new int[length];
+                }
+            }
+
+            public void EnsureComponents(int roots)
+            {
+                if (Components.Length < roots * 4) Components = new float[(roots + roots / 8) * 4];
             }
 
             internal static int PagePlace(int page, int k = 0) => 16 + 3 * page + k;
@@ -262,7 +283,7 @@ namespace MeatMotion
             if (!block.Checked || !block.Compatible) return 0;
             if (!block.Float)
                 return block.Timeline && block.Channels is ValueChannelsBase values && values.Timelines != null &&
-                    values.ValuePage != null && values.ValuePage.ComponentArrays(out _, out _) > 0 ? ValueTimeline : (byte)0;
+                    values.ValuePage != null && values.ValuePage.ComponentArrays(out _, out _, out _) > 0 ? ValueTimeline : (byte)0;
             if (block.Channels is not FloatChannels channels) return 0;
             if (block.Timeline) return channels.Timelines != null ? Timeline : (byte)0;
             // A page with one clock samples each binding too once it has holes; one with a shared
@@ -286,14 +307,15 @@ namespace MeatMotion
             if (bindings < MaxTuned && !(world.PrecomputeTuner ??= new Tuner()).Begin(bindings)) return LetGo(world);
 
             var buffers = world.Precomputed ??= new Buffers();
-            buffers.Ensure(world.Roots.Length, pageCount);
+            int sampled = pageCount * MotionPage.Size;
+            buffers.Ensure(sampled, pageCount);
             long tick = ++buffers.Tick;
             var tasks = buffers.Tasks;
             var states = buffers.States;
             var data = world.Data;
             var roots = world.Roots;
             int used = 0;
-            bool values = false;
+            bool values = false, floats = false;
             for (int p = 0; p < pageCount; p++)
             {
                 ref var block = ref pages[p];
@@ -315,7 +337,8 @@ namespace MeatMotion
                 if (kind == ValueTimeline)
                 {
                     var channels = (ValueChannelsBase)block.Channels;
-                    task.Components = channels.ValuePage.ComponentArrays(out var from, out var to);
+                    task.Components = channels.ValuePage.ComponentArrays(out var from, out var to, out bool gather);
+                    task.Gather = gather ? (byte)1 : (byte)0;
                     task.Curves = buffers.PinArray(Buffers.PagePlace(p), channels.Timelines);
                     task.From = (float*)buffers.PinArray(Buffers.PagePlace(p, 1), from);
                     task.To = (float*)buffers.PinArray(Buffers.PagePlace(p, 2), to);
@@ -326,6 +349,7 @@ namespace MeatMotion
                     var channels = (FloatChannels)block.Channels;
                     task.Curves = buffers.PinArray(Buffers.PagePlace(p), kind == Timeline ? channels.Timelines : channels.Curves);
                     task.Speeds = block.Scaled ? (float*)buffers.PinArray(Buffers.PagePlace(p, 1), channels.Speeds) : null;
+                    floats = true;
                 }
                 tasks[used] = task;
                 states[used * StateStride] = Free;
@@ -341,7 +365,8 @@ namespace MeatMotion
                 Release(buffers);
                 return false;
             }
-            if (values && buffers.Components.Length < world.Roots.Length * 4) buffers.Components = new float[world.Roots.Length * 4];
+            if (values) buffers.EnsureComponents(sampled);
+            if (floats) buffers.EnsureFloats(sampled);
             buffers.TaskCount = used;
             buffers.Next[0] = 0;
             buffers.Next[1] = used;

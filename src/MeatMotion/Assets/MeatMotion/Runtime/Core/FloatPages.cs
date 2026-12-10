@@ -7,6 +7,8 @@ namespace MeatMotion
     // Advances a page of float bindings in one pass: a kernel samples every root, then one loop
     // calls the setters in root order. Anything a page cannot express goes back to the world,
     // which advances one binding at a time.
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal static class FloatPages
     {
         // Every float binding stores its target as an object and its setter as Action<float, T>.
@@ -60,16 +62,18 @@ namespace MeatMotion
                 }
                 if (first.Timed)
                 {
-                    var node = world.Slots[order[index]];
-                    t = node.Timing.Sample(time, false, ref first, out int loops, out bool delayed, out bool ended);
+                    int head = order[index];
+                    ref var timing = ref world.Timings[head];
+                    int completed = world.CompletedLoops(head);
+                    t = timing.Sample(time, false, ref first, out int loops, out bool delayed, out bool ended);
                     // Ending fires user code in order. A new loop count is published per binding.
-                    if (ended || (loops != node.CompletedLoops && !block.LoopKernel))
+                    if (ended || (loops != completed && !block.LoopKernel))
                     {
                         MotionWorld.AdvanceIndividually(world, ref index, boundary, dt);
                         return;
                     }
-                    if (loops != node.CompletedLoops) timeline = true;
-                    else if (delayed && node.Timing.SkipDelay)
+                    if (loops != completed) timeline = true;
+                    else if (delayed && timing.SkipDelay)
                     {
                         index = boundary;
                         return;
@@ -87,7 +91,13 @@ namespace MeatMotion
             }
             var values = world.FloatSamples;
             int begin = index;
-            if (!timeline && block.SharedClock && sharedSetter && !sparse && !ending)
+            // Tweens created together share a clock. When each has its own duration or easing, the
+            // workers sampled the page from each binding's time like a staggered page (the same values):
+            // their samples serve it, which the first update after creating many would otherwise
+            // compute on the main thread. A shared progress (a shared timeline) is not sampled there.
+            bool taken = false;
+            if (!timeline && block.SharedClock && sharedSetter && !sparse && !ending &&
+                !(float.IsNaN(t) && (taken = PagePrecompute.TryTake(world, ref block, PagePrecompute.Staggered, dt))))
             {
                 fixed (FloatCurve* curves = channels.Curves)
                 fixed (float* output = values)
@@ -143,7 +153,7 @@ namespace MeatMotion
                         FloatCurveKernel.EvaluateShared(curves + (begin - origin), cursor, output, boundary - begin, time, t);
                         stops = MotionWorld.NoStops;
                     }
-                    else if (PagePrecompute.TryTake(world, ref block, PagePrecompute.Staggered, dt))
+                    else if (taken || PagePrecompute.TryTake(world, ref block, PagePrecompute.Staggered, dt))
                     {
                         values = world.Precomputed.Values;
                         stops = world.Precomputed.Stop;
@@ -164,21 +174,21 @@ namespace MeatMotion
             else WriteTimedEach(world, ref index, boundary, origin, sampleBase, clock, speeds, setters, targets, values, stops, channels.Curves);
         }
 
-        // Reads the node of every binding that ends in this page before the page writes any value.
-        // The nodes are rarely in the cache; read one after another in this short loop, the
-        // processor fetches them at the same time instead of waiting for each one in the write loop.
+        // Reads the slot state of every binding that ends in this page before the page writes any value.
+        // It is rarely in the cache; read one after another in this short loop, the processor fetches
+        // the states at the same time instead of waiting for each one in the write loop (EndPlain).
         static int touched;
         static void TouchEnding(MotionWorld world, int index, int[] ends, int at, int rootBase, int count)
         {
             var order = world.Roots;
-            var slots = world.Slots;
+            var states = world.States;
             int sum = 0;
             for (int k = 0; k < count; k++)
             {
                 int i = rootBase + ends[at + k];
                 if (i < index) continue;
                 int slot = order[i];
-                if (slot >= 0) sum += slots[slot].LoopsField;
+                if (slot >= 0) sum += states[slot].Loops;
             }
             touched += sum;
         }
@@ -248,7 +258,7 @@ namespace MeatMotion
         internal static bool End(MotionWorld world, int slot, double time, ref long version)
         {
             PageStats.CountSeek();
-            world.Slots[slot].Seek(time, ticking: true);
+            world.NodeAt(slot).Seek(time, ticking: true);
             return Settled(world, slot, ref version);
         }
 
@@ -262,11 +272,10 @@ namespace MeatMotion
             Action<float, object> setter, object target, ref long version)
         {
             PageStats.CountSeek();
-            var node = world.Slots[slot];
             // A seek or a speed change from the setter moves the time base.
             double start = world.Times[slot];
-            int generation = node.Version;
-            node.BeginPlainEnd();
+            int generation = world.States[slot].Version;
+            world.BeginPlainEnd(slot);
             float progress = EaseUtility.Evaluate(1f, curve.Ease);
             bool failed = false;
             try { setter(progress == 1f ? curve.To : UnityEngine.Mathf.LerpUnclamped(curve.From, curve.To, progress), target); }
@@ -279,14 +288,14 @@ namespace MeatMotion
             // then Release, which notifies them, ends it.
             if (failed || world.Revision != version || world.Times[slot] != start || !world.EndsPlain(slot))
             {
-                node.FinishPlainEnd(failed, generation);
+                world.NodeAt(slot).FinishPlainEnd(failed, generation);
                 return Settled(world, slot, ref version);
             }
-            world.EndPlain(node, slot, index, time);
+            world.EndPlain(slot, index, time);
             version = world.Revision;
             if (!world.EndsWithCallbacks(slot)) return true;
             // The callbacks may change the world: the caller goes on only if they did not.
-            node.NotifyPlainEnd();
+            world.NotifyPlainEnd(slot);
             return world.Revision == version;
         }
 
@@ -369,30 +378,30 @@ namespace MeatMotion
                             int sample = samples[i - begin];
                             int completed = sample & int.MaxValue;
                             int previous = published[i - origin];
-                            MotionNode looped = null;
+                            bool looped = false;
                             if (completed != previous)
                             {
                                 published[i - origin] = completed;
-                                var node = world.Slots[slot];
-                                // The node's count, not the page's: Tick may have advanced the binding
+                                // The slot's count, not the page's: Tick may have advanced the binding
                                 // on its own since the page last published (and called the callback then).
-                                int before = node.LoopsField;
-                                node.LoopsField = completed;
-                                if (completed > before && node.Timing.OnLoop != null) looped = node;
+                                ref int loops = ref world.States[slot].Loops;
+                                int before = loops;
+                                loops = completed;
+                                if (completed > before && (world.States[slot].Flags & SlotFlags.LoopCallback) != 0) looped = true;
                             }
-                            if (looped == null)
+                            if (!looped)
                             {
                                 if (sample >= 0) setter(values[i - begin], targets[i - origin]);
                             }
                             else
                             {
-                                int generation = looped.Version;
+                                int generation = world.States[slot].Version;
                                 if (sample >= 0)
                                 {
                                     try { setter(values[i - begin], targets[i - origin]); }
-                                    catch (Exception ex) { LoopWriteFailed(looped, generation, ex); }
+                                    catch (Exception ex) { LoopWriteFailed(world, slot, generation, ex); }
                                 }
-                                LoopCompleted(looped, generation);
+                                LoopCompleted(world, slot, generation, version, completed);
                             }
                         }
                     }
@@ -405,18 +414,25 @@ namespace MeatMotion
         // A loop callback after the binding's value, as MotionNode.Seek calls it: once per step with the
         // loop count the node has after the write (the setter may seek its own motion), unless the write
         // released or reused the motion.
-        internal static void LoopCompleted(MotionNode node, int generation)
+        // version is the world's revision before the write: unless the write ran user code that changed
+        // the world (a seek, a cancel), the count is the one the page published, completed.
+        // The callback is read from the world (MotionWorld.LoopCallbacks): the node is reached only when
+        // user code changed the world and the count must be read again.
+        internal static void LoopCompleted(MotionWorld world, int slot, int generation, long version, int completed)
         {
-            if (!node.Active || node.Version != generation) return;
-            try { node.Timing.OnLoop?.Invoke(node.CompletedLoops); }
+            var flags = world.States[slot].Flags;
+            if ((flags & SlotFlags.Active) == 0 || world.States[slot].Version != generation) return;
+            int loops = world.Revision == version ? completed : world.NodeAt(slot).CompletedLoops;
+            try { MotionWorld.CallbackOf(world.LoopCallbacks, slot)?.Invoke(loops); }
             catch (Exception ex) { MotionDispatcher.Report(ex); }
         }
 
         // A write at a loop boundary that threw, handled as MotionNode.ApplySample does, so that the loop
         // callback still runs unless the error cancelled the motion.
-        internal static void LoopWriteFailed(MotionNode node, int generation, Exception ex)
+        internal static void LoopWriteFailed(MotionWorld world, int slot, int generation, Exception ex)
         {
             MotionDispatcher.Report(ex);
+            var node = world.NodeAt(slot);
             if (node.Active && node.Version == generation && node.Data.CancelOnError) node.Release(false);
         }
 
@@ -449,29 +465,29 @@ namespace MeatMotion
                             int sample = samples[i - begin];
                             int completed = sample & int.MaxValue;
                             int previous = published[i - origin];
-                            MotionNode looped = null;
+                            bool looped = false;
                             if (completed != previous)
                             {
                                 published[i - origin] = completed;
-                                var node = world.Slots[slot];
-                                // The node's count, not the page's: Tick may have advanced the binding
+                                // The slot's count, not the page's: Tick may have advanced the binding
                                 // on its own since the page last published (and called the callback then).
-                                int before = node.LoopsField;
-                                node.LoopsField = completed;
-                                if (completed > before && node.Timing.OnLoop != null) looped = node;
+                                ref int loops = ref world.States[slot].Loops;
+                                int before = loops;
+                                loops = completed;
+                                if (completed > before && (world.States[slot].Flags & SlotFlags.LoopCallback) != 0) looped = true;
                             }
-                            int generation = looped?.Version ?? 0;
+                            int generation = looped ? world.States[slot].Version : 0;
                             if (sample >= 0)
                             {
                                 var call = setters[i - origin];
-                                if (looped == null) UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
+                                if (!looped) UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]);
                                 else
                                 {
                                     try { UnsafeUtility.As<Delegate, Action<float, object>>(ref call)(values[i - begin], targets[i - origin]); }
-                                    catch (Exception ex) { LoopWriteFailed(looped, generation, ex); }
+                                    catch (Exception ex) { LoopWriteFailed(world, slot, generation, ex); }
                                 }
                             }
-                            if (looped != null) LoopCompleted(looped, generation);
+                            if (looped) LoopCompleted(world, slot, generation, version, completed);
                         }
                     }
                     i++;
@@ -545,7 +561,7 @@ namespace MeatMotion
                 if (!block.Scaled || (item.SpecialPlayback && !item.Scaled)) return false;
                 // A worker may be reading this page's speeds.
                 PagePrecompute.Leave(world, ref block);
-                channels.Speeds[index % MotionPage.Size] = world.Slots[slot].Speed;
+                channels.Speeds[index % MotionPage.Size] = world.NodeAt(slot).Speed;
             }
             block.Epoch++;
             world.Revision++;
@@ -561,6 +577,15 @@ namespace MeatMotion
             if (loops != null) loops[index % MotionPage.Size] = node.CompletedLoops;
         }
 
+        // Builds or extends the page that Advance would find for floats created since the last tick, at
+        // the start of the tick (MotionWorld.PrepareCreated), as ValuePages.Prepare does for values.
+        internal static void Prepare(MotionWorld world, int index, int end)
+        {
+            int page = index / MotionPage.Size;
+            int from = page < world.Pages.Length && world.Pages[page].Checked ? world.Pages[page].Head : index;
+            if (MotionPage.Runs(from, end, world.RootCount)) Find(world, from, end);
+        }
+
         static bool Find(MotionWorld world, int index, int end)
         {
             int page = index / MotionPage.Size;
@@ -571,13 +596,12 @@ namespace MeatMotion
                 if (cached.Checked && cached.End == end)
                     return cached.Compatible && cached.Float && index >= cached.Head &&
                            !(cached.HasExceptions && ((FloatChannels)cached.Channels).IsException(index % MotionPage.Size));
-                // Roots appended since the page was built join it once they have started.
+                // Roots appended since the page was built join it (Extend).
                 if (cached.Checked && cached.End < end && cached.Compatible && cached.Float && Extend(world, ref cached, end))
                     return index >= cached.Head && index < cached.End &&
                            !(cached.HasExceptions && ((FloatChannels)cached.Channels).IsException(index % MotionPage.Size));
             }
-            return world.Data[world.Roots[index]].Started && (world.IsPageHead(index) || OnlyOthersBefore(world, index)) &&
-                   Build(world, index, end);
+            return (world.IsPageHead(index) || OnlyOthersBefore(world, index)) && Build(world, index, end);
         }
 
         // Whether every live root before index in its page is one that this page would leave to Tick.
@@ -606,10 +630,13 @@ namespace MeatMotion
             int origin = begin - begin % MotionPage.Size;
             bool sparse = begin != origin, sharedProgress = true, sharedEndpoints = true, sharedClock = true, sharedSetter = true;
             ref var first = ref world.Data[world.Roots[begin]];
-            var firstNode = first.Timed ? world.Slots[world.Roots[begin]] : null;
+            int firstSlot = world.Roots[begin];
             double start = world.Times[world.Roots[begin]];
             double earliest = first.Duration;
             bool anyTimed = first.Timed, allTimed = first.Timed, sameTimeline = true;
+            // Tweens created since the last tick join the page and start with it (StartEarly), as in
+            // ValuePages.Build; otherwise the first update after creating many advanced each one on its own.
+            bool fresh = !first.Started;
             bool sameCurve = true, curved = first.Curve != null;
             bool scaled = first.Scaled;
             Span<ulong> exceptions = stackalloc ulong[(MotionPage.Size + 63) / 64];
@@ -626,18 +653,12 @@ namespace MeatMotion
                     anyException = true;
                     continue;
                 }
-                // Roots created since the last tick end the page; it takes them once they have started (Extend).
-                if (!other.Started)
-                {
-                    end = i;
-                    break;
-                }
+                fresh |= !other.Started;
                 if (other.Timed)
                 {
-                    var node = world.Slots[slot];
                     anyTimed = true;
-                    sameTimeline &= first.Timed && first.Ease == other.Ease && firstNode.Timing.SameClock(in node.Timing) &&
-                        firstNode.CompletedLoops == node.CompletedLoops;
+                    sameTimeline &= first.Timed && first.Ease == other.Ease && world.Timings[firstSlot].SameClock(in world.Timings[slot]) &&
+                        world.CompletedLoops(firstSlot) == world.CompletedLoops(slot);
                 }
                 else allTimed = false;
                 sameCurve &= ReferenceEquals(first.Curve, other.Curve) && (first.Curve == null || first.Duration == other.Duration);
@@ -681,6 +702,7 @@ namespace MeatMotion
                 if (slot < 0 || (anyException && channels.IsException(i - origin))) continue;
                 Store(world, slot, i - origin, targets, setters, curves, timelines, loops, speeds);
             }
+            if (fresh) StartFresh(world, channels, begin, end, origin, anyException);
             block.Channels = channels;
             block.Scaled = scaled;
             block.Sparse = sparse;
@@ -697,13 +719,25 @@ namespace MeatMotion
             return true;
         }
 
+        // Starts the roots from begin to end that the page took before their first update (StartEarly).
+        static void StartFresh(MotionWorld world, FloatChannels channels, int begin, int end, int origin, bool exceptions)
+        {
+            for (int i = begin; i < end; i++)
+            {
+                int slot = world.Roots[i];
+                if (slot < 0 || (exceptions && channels.IsException(i - origin))) continue;
+                ref var item = ref world.Data[slot];
+                if (!item.Started) world.StartEarly(ref item, i);
+            }
+        }
+
         // Copies what a page run reads about the binding in slot into position at of the page.
         static void Store(MotionWorld world, int slot, int at, object[] targets, Delegate[] setters, FloatCurve[] curves,
             TimelineCurve[] timelines, int[] loops, float[] speeds)
         {
             ref var item = ref world.Data[slot];
             targets[at] = item.State;
-            if (speeds != null) speeds[at] = item.Scaled ? world.Slots[slot].Speed : 1f;
+            if (speeds != null) speeds[at] = item.Scaled ? world.NodeAt(slot).Speed : 1f;
             if (setters != null) setters[at] = item.Setter;
             if (curves != null)
                 curves[at] = new FloatCurve { From = item.From, To = item.To, Duration = item.Duration, Ease = item.Ease };
@@ -713,23 +747,23 @@ namespace MeatMotion
                 loops[at] = 0;
                 if (item.Timed)
                 {
-                    var node = world.Slots[slot];
-                    curve.Timed = node.Timing.Loops == 1 && node.Timing.DelayType == DelayType.FirstLoop &&
-                        node.Timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
-                    curve.Length = node.Timing.Length;
-                    curve.Delay = node.Timing.Delay;
-                    curve.Loops = node.Timing.Loops;
-                    curve.DelayType = node.Timing.DelayType;
-                    curve.LoopType = node.Timing.LoopType;
-                    curve.SkipDelay = node.Timing.SkipDelay ? (byte)1 : (byte)0;
-                    loops[at] = node.CompletedLoops;
+                    ref var timing = ref world.Timings[slot];
+                    curve.Timed = timing.Loops == 1 && timing.DelayType == DelayType.FirstLoop &&
+                        timing.LoopType == LoopType.Restart ? (byte)2 : (byte)1;
+                    curve.Length = timing.Length;
+                    curve.Delay = timing.Delay;
+                    curve.Loops = timing.Loops;
+                    curve.DelayType = timing.DelayType;
+                    curve.LoopType = timing.LoopType;
+                    curve.SkipDelay = timing.SkipDelay ? (byte)1 : (byte)0;
+                    loops[at] = world.CompletedLoops(slot);
                 }
                 timelines[at] = curve;
             }
         }
 
-        // Adds the roots appended after a page was built, up to end or the first one that has not
-        // started, without building the page again. A page whose bindings each sample their own time
+        // Adds the roots appended after a page was built, up to end, without building the page again;
+        // the ones that have not started yet start with it (StartFresh). A page whose bindings each sample their own time
         // (a timeline page or a staggered page) takes any binding that Build would have accepted with
         // its others. Anything that would change how the page runs, such as a shared clock, a new
         // setter in a page that shares one, a curve or a loop callback, builds the page again instead.
@@ -753,6 +787,7 @@ namespace MeatMotion
             var timelines = timeline ? channels.Timelines : null;
             var loops = timeline ? channels.Loops : null;
             int i = block.End;
+            bool fresh = false;
             for (; i < end; i++)
             {
                 int at = i - origin;
@@ -773,7 +808,7 @@ namespace MeatMotion
                     block.HasExceptions = true;
                     continue;
                 }
-                if (!item.Started) break;
+                fresh |= !item.Started;
                 if (item.Curve != null || (setters == null && !ReferenceEquals(item.Setter, first.Setter)) || (item.Scaled && !block.Scaled) ||
                     (!timeline && item.Timed))
                 {
@@ -782,6 +817,7 @@ namespace MeatMotion
                 }
                 Store(world, slot, at, channels.Targets, setters, curves, timelines, loops, block.Scaled ? channels.Speeds : null);
             }
+            if (fresh) StartFresh(world, channels, block.End, i, origin, true);
             block.End = i;
             block.Epoch++;
             return true;

@@ -10,11 +10,117 @@ namespace MeatMotion
 #if UNITY_6000_7_OR_NEWER
     [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // The worlds that hold motions. MotionUpdateDriver.EndSession resets them.
 #endif
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     public sealed class MotionWorld : IDisposable, IMotionScheduler
     {
-        // A motion lives in a slot: a node, its MotionData and its time. Ended slots are reused.
+        // A motion lives in a slot: its state, MotionData and time, and a node once something needs one
+        // (NodeAt): a handle, a callback, a sequence. Ended slots are reused, with their nodes.
         // FloatPages and ValuePages read the internal arrays of this class directly.
+        // Made when the first node is (NodeAt): a world whose motions never need one holds no array.
         internal MotionNode[] Slots = Array.Empty<MotionNode>();
+        // Each slot's callbacks (MotionNode.OnComplete, OnCancel, Awaiting, OnLoop), one array per kind,
+        // each made when the world first has a callback of that kind: a tween with only these has no
+        // node (64,000 tweens with OnComplete or an await made 64,000 nodes, which the first collection
+        // after creating them had to trace and move), and a world pays only for the kinds it uses.
+        internal Action[] Completions, Cancellations, Awaits;
+        internal Action<int>[] LoopCallbacks;
+
+        internal static T CallbackOf<T>(T[] array, int slot) where T : class =>
+            array != null && slot < array.Length ? array[slot] : null;
+
+        internal void SetCallback<T>(ref T[] array, int slot, T value) where T : class
+        {
+            if (array != null && slot < array.Length) array[slot] = value;
+            else if (value != null)
+            {
+                GrowCallbacks(ref array, slot);
+                array[slot] = value;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void GrowCallbacks<T>(ref T[] array, int slot) => Array.Resize(ref array, Math.Max(slot + 1, Math.Max(Data.Length, 16)));
+
+        void ClearCallbacks(int slot)
+        {
+            if (Completions != null && slot < Completions.Length) Completions[slot] = null;
+            if (Cancellations != null && slot < Cancellations.Length) Cancellations[slot] = null;
+            if (Awaits != null && slot < Awaits.Length) Awaits[slot] = null;
+            if (LoopCallbacks != null && slot < LoopCallbacks.Length) LoopCallbacks[slot] = null;
+        }
+
+        // Calls the callbacks of a motion that a float page ended (FloatPages.EndPlain), as
+        // MotionNode.NotifyPlainEnd does; without a node there are no observers.
+        internal void NotifyPlainEnd(int slot)
+        {
+            var node = NodeOrNull(slot);
+            if (node != null)
+            {
+                node.NotifyPlainEnd();
+                return;
+            }
+            var complete = CallbackOf(Completions, slot);
+            var awaiting = CallbackOf(Awaits, slot);
+            ClearCallbacks(slot);
+            if (complete != null) ManagedMotionData.Invoke(complete);
+            if (awaiting != null) ManagedMotionData.Invoke(awaiting);
+        }
+
+        // MotionNode.Release(false) for an active motion without a node, which a cancellation would
+        // otherwise make (64,000 cancelled tweens made 64,000 nodes, which the world then kept). A
+        // motion without a node has no children, observers, debugger tracking or name; its
+        // callbacks are in the world's arrays. Returns false, having done nothing, for a motion
+        // that has a node or belongs to a sequence.
+        internal bool CancelWithoutNode(int slot)
+        {
+            if (NodeOrNull(slot) != null) return false;
+            ref var state = ref States[slot];
+            if ((state.Flags & SlotFlags.Owned) != 0) return false;
+            state.Flags &= ~SlotFlags.Active;
+            if (state.RootOf >= 0) Detach(slot, state.RootOf, Elapsed(slot));
+            var cancel = CallbackOf(Cancellations, slot);
+            var awaiting = CallbackOf(Awaits, slot);
+            ref var data = ref Data[slot];
+            if (data.Stored) UnsafeUtility.As<object, ValueTrack>(ref data.State).Clear(slot);
+            else TrackOrNull(slot)?.Clear(slot);
+            data.Retire();
+            ClearCallbacks(slot);
+            if (cancel == null && awaiting == null)
+            {
+                RetireSlot(slot);
+                return true;
+            }
+            try
+            {
+                // As MotionNode.NotifyTerminal: the callback, then the await's continuation.
+                if (cancel != null) ManagedMotionData.Invoke(cancel);
+                if (awaiting != null) ManagedMotionData.Invoke(awaiting);
+            }
+            finally { RetireSlot(slot); }
+            return true;
+        }
+
+        void RetireSlot(int slot)
+        {
+            if (disposed || (States[slot].Flags & SlotFlags.Valid) == 0) { Free(slot); return; }
+            if (retiredCount == retired.Length) Array.Resize(ref retired, retiredCount * 2);
+            retired[retiredCount++] = slot;
+        }
+
+        // The world and slot of an active motion, without making its node.
+        internal static MotionWorld ActiveWorld(MotionHandle handle)
+        {
+            var world = lastResolved;
+            if (world == null || world.StorageId != handle.StorageId)
+            {
+                if (!liveWorlds.TryGetValue(handle.StorageId, out world)) return null;
+                lastResolved = world;
+            }
+            if ((uint)handle.Index >= (uint)world.slotCount) return null;
+            ref var state = ref world.States[handle.Index];
+            const SlotFlags live = SlotFlags.Valid | SlotFlags.Active;
+            return state.Version == handle.Version && (state.Flags & live) == live ? world : null;
+        }
         internal MotionData[] Data = Array.Empty<MotionData>();
         // Each slot's time base. A root's elapsed time is its base plus its time kind's clock times its
         // speed (Elapsed): a tick advances every root by adding the step to three clocks, and a page
@@ -36,20 +142,24 @@ namespace MeatMotion
         // would if Tick advanced them one at a time.
         int[] earlyStarts = Array.Empty<int>();
         int earlyStartCount;
-        // What has been hooked to a slot's motion since it was created. 0: nothing; a page ends the
-        // motion itself without reading its node (FloatPages.EndPlain). 4: only completion or cancel
-        // callbacks and observers (await, waits); a float page also ends it itself, then calls them.
-        // 2: a value track; a value page ends it itself (ValuePages.EndPlain), 3 once it has.
-        // 1: anything else (a debugger record, a sequence, children, or callbacks on a value track);
-        // the motion ends through Seek.
-        internal byte[] Hooked = Array.Empty<byte>();
-        // Each slot's version: MotionNode.Version while a motion holds the slot, one more once Free
-        // has given the slot back, so that handles to the motion stop resolving without a write to
-        // its node.
-        internal int[] Versions = Array.Empty<int>();
+        // What creation, a page's end and Free read and write of each slot, in one array (SlotState):
+        // a slot freed a tick or more ago rarely has its node in the cache, and these used to be the
+        // node's fields and four arrays, each a cache line of its own.
+        internal SlotState[] States = Array.Empty<SlotState>();
+        // Each slot's loop settings, for motions with a timeline (MotionData.Timed).
+        internal MotionTiming[] Timings = Array.Empty<MotionTiming>();
         // Each slot's ValueTrack, kept for the next motion in the slot. Creation reads it instead of
         // the slot's node.
         internal ValueTrack[] Tracks = Array.Empty<ValueTrack>();
+        // The world's ValueStore of each value type, by the type's id (NextStoreId).
+        internal object[] Stores = Array.Empty<object>();
+        static int storeIds;
+        internal static int NextStoreId() => System.Threading.Interlocked.Increment(ref storeIds) - 1;
+        internal void AddStore(int id, object store)
+        {
+            if (id >= Stores.Length) Array.Resize(ref Stores, Math.Max(id + 1, Stores.Length * 2));
+            Stores[id] = store;
+        }
         int slotCount, liveSlots;
         // RootCount at the end of the last tick: later roots were created since (PrepareCreated).
         int settledRoots;
@@ -67,8 +177,6 @@ namespace MeatMotion
         // Root order is observable when bindings mutate other motions during a tick.
         internal int[] Roots = Array.Empty<int>();
         internal int RootCount;
-        // Position of each slot in Roots, or -1. Kept beside the nodes so that moving roots stays in one array.
-        int[] rootOf = Array.Empty<int>();
         int holes, firstHole = int.MaxValue;
         // Live roots per page, and how many pages hold only ended roots.
         int[] pageLive = Array.Empty<int>();
@@ -92,6 +200,7 @@ namespace MeatMotion
         internal readonly int StorageId = checked(++lastStorageId);
 
         bool updating, disposed;
+        internal bool Updating => updating;
         // Counts ticks; a page records the tick it last scanned for ends in (FirstEnding).
         internal long TickNumber;
         PageCarry pageCarry;
@@ -113,8 +222,57 @@ namespace MeatMotion
                 lastResolved = world;
             }
             if ((uint)handle.Index >= (uint)world.slotCount) return null;
-            var node = world.Slots[handle.Index];
-            return world.Versions[handle.Index] == handle.Version && node.Valid ? node : null;
+            ref var state = ref world.States[handle.Index];
+            return state.Version == handle.Version && (state.Flags & SlotFlags.Valid) != 0 ? world.NodeAt(handle.Index) : null;
+        }
+
+        // The flags of the motion the handle refers to, or none if it no longer exists.
+        internal static SlotFlags FlagsOf(MotionHandle handle)
+        {
+            var world = lastResolved;
+            if (world == null || world.StorageId != handle.StorageId)
+            {
+                if (!liveWorlds.TryGetValue(handle.StorageId, out world)) return 0;
+                lastResolved = world;
+            }
+            if ((uint)handle.Index >= (uint)world.slotCount) return 0;
+            ref var state = ref world.States[handle.Index];
+            return state.Version == handle.Version && (state.Flags & SlotFlags.Valid) != 0 ? state.Flags : 0;
+        }
+
+        // The slot's node, made the first time something needs it: most motions are created, played and
+        // ended by pages without one (64,000 nodes are about 7 MB).
+        internal MotionNode NodeAt(int slot)
+        {
+            var slots = Slots;
+            return slot < slots.Length ? slots[slot] ?? MakeNode(slot) : MakeNode(slot);
+        }
+
+        // The slot's node if it has one.
+        internal MotionNode NodeOrNull(int slot)
+        {
+            var slots = Slots;
+            return slot < slots.Length ? slots[slot] : null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        MotionNode MakeNode(int slot)
+        {
+            if (slot >= Slots.Length) Array.Resize(ref Slots, Math.Max(slot + 1, Data.Length));
+            return Slots[slot] = new MotionNode(this, slot);
+        }
+
+        // The tracks of the slots (Tracks), made the first time a motion needs one.
+        internal ValueTrack[] TrackArray()
+        {
+            if (Tracks.Length < Data.Length) Array.Resize(ref Tracks, Data.Length);
+            return Tracks;
+        }
+
+        internal ValueTrack TrackOrNull(int slot)
+        {
+            var tracks = Tracks;
+            return slot < tracks.Length ? tracks[slot] : null;
         }
 
         // Ends every motion of every world without callbacks.
@@ -127,7 +285,7 @@ namespace MeatMotion
             foreach (var world in worlds) world.ResetWithoutCallbacks();
         }
 
-        internal ref int RootOf(int slot) => ref rootOf[slot];
+        internal ref int RootOf(int slot) => ref States[slot].RootOf;
 
         // Marks the root at index Started for a page (see earlyStarts).
         internal void StartEarly(ref MotionData data, int index)
@@ -149,7 +307,7 @@ namespace MeatMotion
         internal void ConfirmStart(int slot)
         {
             if (earlyStartCount == 0) return;
-            int root = rootOf[slot];
+            int root = States[slot].RootOf;
             if (root < AdvancedTo || root >= tickEnd) return;
             for (int i = 0; i < earlyStartCount; i += 2)
             {
@@ -171,7 +329,7 @@ namespace MeatMotion
         {
             if (!Data[slot].Started) return false;
             if (earlyStartCount == 0) return true;
-            int root = rootOf[slot];
+            int root = States[slot].RootOf;
             if (root < AdvancedTo || root >= tickEnd) return true;
             for (int i = 0; i < earlyStartCount; i += 2)
                 if (root >= earlyStarts[i] && root < earlyStarts[i + 1]) return false;
@@ -183,7 +341,7 @@ namespace MeatMotion
         internal int[] PageLoops(int slot, out int at)
         {
             at = 0;
-            int index = rootOf[slot];
+            int index = States[slot].RootOf;
             if (index < 0) return null;
             int page = index / MotionPage.Size;
             if (page >= Pages.Length) return null;
@@ -193,10 +351,17 @@ namespace MeatMotion
                 block.Channels is not ValueChannelsBase values || values.Loops == null || values.Owners == null)
                 return null;
             at = index % MotionPage.Size;
-            return values.Owners[at] == ValueChannelsBase.Owner(slot, Versions[slot]) ? values.Loops : null;
+            return values.Owners[at] == ValueChannelsBase.Owner(slot, States[slot].Version) ? values.Loops : null;
         }
 
-        // Before roots move to other indices, the pages hand their loop counts back to the nodes.
+        // MotionNode.CompletedLoops without reaching the node.
+        internal int CompletedLoops(int slot)
+        {
+            var loops = PageLoops(slot, out int at);
+            return loops != null ? loops[at] : States[slot].Loops;
+        }
+
+        // Before roots move to other indices, the pages hand their loop counts back to the slots.
         void FlushLoops(int firstPage, int lastPage)
         {
             for (int page = firstPage; page <= lastPage && page < Pages.Length; page++)
@@ -205,12 +370,12 @@ namespace MeatMotion
         internal ref MotionData GetData(int slot) => ref Data[slot];
         internal double Elapsed(int slot)
         {
-            int root = rootOf[slot];
+            int root = States[slot].RootOf;
             return root >= 0 ? Times[slot] + ClockFor(slot, root) * Rate(slot) : Times[slot];
         }
         internal void SetTime(int slot, double time)
         {
-            int root = rootOf[slot];
+            int root = States[slot].RootOf;
             Times[slot] = root >= 0 ? time - ClockFor(slot, root) * Rate(slot) : time;
         }
         double ClockFor(int slot, int root)
@@ -219,7 +384,7 @@ namespace MeatMotion
             return root >= AdvancedTo && root < tickEnd ? previous[kind] : Clocks[kind];
         }
         // A root plays at 1 unless its playback is special (MotionHandle.PlaybackSpeed).
-        double Rate(int slot) => Data[slot].SpecialPlayback ? Slots[slot].Speed : 1.0;
+        double Rate(int slot) => Data[slot].SpecialPlayback ? NodeAt(slot).Speed : 1.0;
         internal float[] FloatSamples => floatSamples ??= new float[MotionPage.Size];
         internal double[] ClockSamples => clockSamples ??= new double[MotionPage.Size];
         internal int[] LoopSamples => loopSamples ??= new int[MotionPage.Size];
@@ -298,30 +463,40 @@ namespace MeatMotion
             if (Data.Length < capacity || Roots.Length < capacity) Revision++;
             if (Roots.Length < capacity) ResizeRoots(capacity);
             if (Data.Length < capacity) ResizeSlots(capacity);
-            while (slotCount < capacity) ReturnToPool(NewNode());
+            while (slotCount < capacity) ReturnToPool(NewSlot());
         }
 
         // Reserved storage of one value type also makes its tracks, so scheduling into a fresh slot
         // allocates nothing. Slots added later, as the world grows, get one too.
         Func<ValueTrack> trackFactory;
 
+        // A store of the reserved type (ValueStore) grows with the world instead.
+        ValueTrack reservedStore;
+
         internal void PrepareTracks(Func<ValueTrack> create)
         {
             if (create == null) return;
+            var first = create();
+            if (first != null && first.Reserve(this, slotCount))
+            {
+                reservedStore = first;
+                return;
+            }
+            var tracks = TrackArray();
+            if (first != null && slotCount > 0 && tracks[0] == null) tracks[0] = first;
             trackFactory = create;
             for (int i = 0; i < slotCount; i++)
-                if (Tracks[i] == null) Tracks[i] = create();
+                if (tracks[i] == null) tracks[i] = create();
         }
 
-        MotionNode NewNode()
+        int NewSlot()
         {
             if (slotCount == Data.Length)
                 ResizeSlots(Math.Max(16, checked(Data.Length * 2)));
-            var node = new MotionNode(this, slotCount);
-            if (trackFactory != null) Tracks[slotCount] = trackFactory();
-            rootOf[slotCount] = -1;
-            Slots[slotCount++] = node;
-            return node;
+            if (trackFactory != null) TrackArray()[slotCount] = trackFactory();
+            else reservedStore?.Reserve(this, slotCount + 1);
+            States[slotCount].RootOf = -1;
+            return slotCount++;
         }
 
         void ResizeSlots(int capacity)
@@ -329,11 +504,11 @@ namespace MeatMotion
             Array.Resize(ref Data, capacity);
             Array.Resize(ref Times, capacity);
             Array.Resize(ref freeBits, (capacity + 63) >> 6);
-            Array.Resize(ref Slots, capacity);
-            Array.Resize(ref rootOf, capacity);
-            Array.Resize(ref Hooked, capacity);
-            Array.Resize(ref Versions, capacity);
-            Array.Resize(ref Tracks, capacity);
+            // Nodes and tracks grow when a slot needs one (MakeNode, TrackArray).
+            if (Slots.Length > 0) Array.Resize(ref Slots, capacity);
+            Array.Resize(ref States, capacity);
+            Array.Resize(ref Timings, capacity);
+            if (Tracks.Length > 0) Array.Resize(ref Tracks, capacity);
         }
 
         void ResizeRoots(int capacity)
@@ -342,11 +517,16 @@ namespace MeatMotion
             Array.Resize(ref pageLive, (capacity + MotionPage.Size - 1) / MotionPage.Size);
         }
 
-        internal MotionNode Rent(double duration) => Rent(duration, out _);
+        internal MotionNode Rent(double duration)
+        {
+            Rent(duration, out int slot);
+            return NodeAt(slot);
+        }
 
-        // Writes the node but reads nothing from it: a slot freed a tick or more ago rarely has its
-        // node in the cache, and a world that keeps creating motions would wait for it on every one.
-        // The caller reaches the slot's data and version through slot (Versions).
+        // Neither reads nor writes the node: a slot freed a tick or more ago rarely has its node in the
+        // cache, and a world that keeps creating motions would wait for it on every one. The caller
+        // reaches the slot's state, data and track through slot.
+        // Returns the slot's node if it has one; callers that need one use NodeAt.
         internal MotionNode Rent(double duration, out int slot)
         {
             if (disposed) throw new ObjectDisposedException(nameof(MotionWorld));
@@ -358,8 +538,8 @@ namespace MeatMotion
             MotionNode node;
             if (freeCount == 0)
             {
-                node = NewNode();
-                slot = slotCount - 1;
+                slot = NewSlot();
+                node = null;
             }
             else
             {
@@ -372,40 +552,35 @@ namespace MeatMotion
                 slot = (freeWord << 6) + BitScan.TrailingZeros(bits);
                 freeBits[freeWord] = bits & (bits - 1);
                 freeCount--;
-                node = Slots[slot];
+                node = NodeOrNull(slot);
             }
             // The new root lies after the end of any page built so far: the page takes it later
             // (FloatPages.Extend) or is built again.
             Revision++;
             if (liveSlots++ == 0) liveWorlds.Add(StorageId, this);
-            int version = checked(Versions[slot] + 1);
-            Versions[slot] = version;
-            node.Version = version;
-            node.Valid = true;
-            node.Owned = node.Ended = node.Preserved = false;
-            node.Speed = 1f;
+            ref var state = ref States[slot];
+            state.Version = checked(state.Version + 1);
+            // Not owned, ended or preserved; the speed is 1 while the data's SpecialPlayback is clear.
+            state.Flags = SlotFlags.Valid | SlotFlags.Active;
             // A new root lies after every page (PageLoops does not apply).
-            node.LoopsField = 0;
-            node.Active = true;
-            Hooked[slot] = 0;
+            state.Loops = 0;
+            state.Hooked = 0;
+            state.RootOf = RootCount;
             Data[slot].Duration = duration;
             // Elapsed 0 in scaled time; a builder that picks another time kind sets it again (SetTime).
             Times[slot] = -Clocks[0];
             // A page of ended roots becomes live again when the last page is appended to.
             if (pageLive[RootCount / MotionPage.Size]++ == 0 && RootCount % MotionPage.Size != 0) emptyPages--;
-            rootOf[slot] = RootCount;
             Roots[RootCount++] = slot;
             return node;
         }
 
         internal void Retire(MotionNode node)
         {
-            if (disposed || !node.Valid) { Free(node, node.Slot); return; }
+            if (disposed || !node.Valid) { Free(node.Slot); return; }
             if (retiredCount == retired.Length) Array.Resize(ref retired, retiredCount * 2);
             retired[retiredCount++] = node.Slot;
         }
-
-        void ReturnToPool(MotionNode node) => ReturnToPool(node.Slot);
 
         void ReturnToPool(int slot)
         {
@@ -415,18 +590,25 @@ namespace MeatMotion
             if (word < freeWord) freeWord = word;
         }
 
-        internal void Free(MotionNode node) => Free(node, node.Slot);
+        internal void Free(MotionNode node) => Free(node.Slot);
 
-        // Takes the slot from the caller: a node that ended in a page run is only written here.
-        // Versions makes the motion's handles stale. Writing the node here is not needed for that,
-        // but it brings the node into the cache in a short loop (ReclaimRetired), where the
-        // processor fetches several nodes at once; Rent, which reuses the slot later in the frame,
-        // would otherwise wait for each node on its own.
-        void Free(MotionNode node, int slot)
+        // A new version makes the motion's handles stale. The node is not read: a motion that ended
+        // in a page run never reaches it, unless it had a debug name to drop.
+        void Free(int slot)
         {
-            node.Valid = false;
-            node.DebugName = null;
-            Versions[slot] = checked(Versions[slot] + 1);
+            ref var state = ref States[slot];
+            var node = NodeOrNull(slot);
+            if (node != null)
+            {
+                node.Speed = 1f;
+                if ((state.Flags & SlotFlags.Named) != 0) node.DebugName = null;
+            }
+            byte hooked = state.Hooked;
+            // A motion with callbacks that a page ended (FloatPages.EndPlain) already took them; one
+            // reset or disposed may have left them.
+            if (hooked != 0 || (state.Flags & SlotFlags.LoopCallback) != 0) ClearCallbacks(slot);
+            state.Flags = 0;
+            state.Version = checked(state.Version + 1);
             if (--liveSlots == 0)
             {
                 liveWorlds.Remove(StorageId);
@@ -436,11 +618,14 @@ namespace MeatMotion
             {
                 // A node released by Release cleared its bindings when it ended; one that a page
                 // ended (EndPlain) clears them here.
-                Data[slot].Clear();
-                // So does its value track, which holds the target. Clearing it here, in the short loop
-                // of ReclaimRetired, also brings it into the cache for Rent, which reuses the slot
-                // later in the frame and writes the track again (MotionBuilder.ScheduleIn).
-                if (Hooked[slot] == 3) Tracks[slot]?.Clear();
+                // So does its value binding, which holds the target.
+                ref var data = ref Data[slot];
+                if (hooked == 3)
+                {
+                    if (data.Stored) UnsafeUtility.As<object, ValueTrack>(ref data.State).Clear(slot);
+                    else TrackOrNull(slot)?.Clear(slot);
+                }
+                data.Clear();
                 ReturnToPool(slot);
             }
         }
@@ -452,57 +637,67 @@ namespace MeatMotion
             for (int i = 0; i < retiredCount; i++)
             {
                 int slot = retired[i];
-                Free(Slots[slot], slot);
+                Free(slot);
             }
             retiredCount = 0;
         }
 
         // 1: user code observes the motion's end. 2: a value track that its end must clear (HookTrack).
         // 3: a value track that a page ended (EndPlainTrack), which Free clears.
-        internal void Hook(MotionNode node) => Hooked[node.Slot] = 1;
-        internal void Hook(int slot) => Hooked[slot] = 1;
+        internal void Hook(MotionNode node) => States[node.Slot].Hooked = 1;
+        internal void Hook(int slot) => States[slot].Hooked = 1;
         // A completion or cancel callback, or an observer (MotionObserver).
         internal void HookCallbacks(int slot)
         {
-            byte hooked = Hooked[slot];
-            if (hooked == 0) Hooked[slot] = 4;
-            else if (hooked == 2) Hooked[slot] = 1;
+            byte hooked = States[slot].Hooked;
+            if (hooked == 0) States[slot].Hooked = 4;
+            else if (hooked == 2) States[slot].Hooked = 1;
         }
         internal void HookTrack(int slot)
         {
-            if (Hooked[slot] == 0) Hooked[slot] = 2;
+            if (States[slot].Hooked == 0) States[slot].Hooked = 2;
         }
 
         // Whether a float page may end the motion in slot itself (FloatPages.EndPlain), and whether it
         // then calls its callbacks and observers.
-        internal bool EndsPlain(int slot) => (Hooked[slot] & 3) == 0 && trackFactory == null;
-        internal bool EndsWithCallbacks(int slot) => Hooked[slot] == 4;
+        internal bool EndsPlain(int slot) => (States[slot].Hooked & 3) == 0 && trackFactory == null;
+        internal bool EndsWithCallbacks(int slot) => States[slot].Hooked == 4;
         // The same for a value track's motion on a value page (ValuePages.EndPlain), which clears the
         // track as Release does.
-        internal bool EndsPlainValue(int slot) => Hooked[slot] == 2;
+        internal bool EndsPlainValue(int slot) => States[slot].Hooked == 2;
 
         // Ends the root at index, which a page run found in progress with nothing hooked to it, as
         // MotionNode.Release does after Seek: only writes reach the node. Its bindings are cleared
         // when the next tick frees the slot (Free), which writes the same data then anyway.
         // time is the elapsed time the binding ended at, which the slot keeps from here on.
         // EndPlain for a motion with a value track (ValuePages.EndPlain): Free clears the track.
-        internal void EndPlainTrack(MotionNode node, int slot, int index, double time)
+        internal void EndPlainTrack(int slot, int index, double time)
         {
-            Hooked[slot] = 3;
-            EndPlain(node, slot, index, time);
+            States[slot].Hooked = 3;
+            EndPlain(slot, index, time);
         }
 
-        internal void EndPlain(MotionNode node, int slot, int index, double time)
+        internal void EndPlain(int slot, int index, double time)
         {
-            node.Active = false;
+            States[slot].Flags &= ~SlotFlags.Active;
             Detach(slot, index, time);
             if (retiredCount == retired.Length) Array.Resize(ref retired, retiredCount * 2);
             retired[retiredCount++] = slot;
         }
 
+        // What MotionNode.Seek sets for a motion that reaches its end, for a page that ends it itself
+        // (FloatPages.EndPlain, ValuePages.EndPlain) without reaching its node.
+        internal void BeginPlainEnd(int slot)
+        {
+            ref var state = ref States[slot];
+            state.Flags = (state.Flags | SlotFlags.Ended | SlotFlags.StatusChanged | SlotFlags.AdvancedLoop) & ~SlotFlags.LastSeekDelayed;
+            // A value page also sets its own count (ValuePages.EndPlain); a float page holds none.
+            state.Loops = 1;
+        }
+
         internal void DetachRoot(MotionNode node)
         {
-            int index = rootOf[node.Slot];
+            int index = States[node.Slot].RootOf;
             if (index < 0) return;
             Detach(node.Slot, index, Elapsed(node.Slot));
         }
@@ -511,11 +706,13 @@ namespace MeatMotion
         void Detach(int slot, int index, double time)
         {
             int page = index / MotionPage.Size;
+            // The workers read Roots and Times of the pages they sample.
+            if (page < Pages.Length) PagePrecompute.Leave(this, ref Pages[page]);
             if (--pageLive[page] == 0) emptyPages++;
             Revision++;
             firstHole = Math.Min(firstHole, index);
             if (page < Pages.Length && Pages[page].Channels is ValueChannelsBase held)
-                held.FlushLoop(index % MotionPage.Size, Slots[slot]);
+                held.FlushLoop(index % MotionPage.Size, slot);
             Roots[index] = -1;
             if (page < Pages.Length)
             {
@@ -532,7 +729,7 @@ namespace MeatMotion
                 else block.Reset();
             }
             Times[slot] = time;
-            rootOf[slot] = -1;
+            States[slot].RootOf = -1;
             holes++;
         }
 
@@ -548,7 +745,7 @@ namespace MeatMotion
             int write = firstPage * MotionPage.Size;
             // Locals: Mono reads a field again at every use.
             var roots = Roots;
-            var places = rootOf;
+            var places = States;
             int count = RootCount;
             for (int read = write; read < count;)
             {
@@ -566,7 +763,7 @@ namespace MeatMotion
                 {
                     int slot = roots[i];
                     int to = write + (i - read);
-                    places[slot] = to;
+                    places[slot].RootOf = to;
                     roots[to] = slot;
                 }
                 carry.Move(this, read, write, end - read);
@@ -609,7 +806,7 @@ namespace MeatMotion
                     for (int i = to; i < to + length; i++)
                     {
                         int slot = Roots[i];
-                        if (slot >= 0) rootOf[slot] = i;
+                        if (slot >= 0) States[slot].RootOf = i;
                     }
                     pageLive[write] = pageLive[page];
                     pageLive[page] = 0;
@@ -660,15 +857,20 @@ namespace MeatMotion
                 ref var item = ref all[slot];
                 if (item.Advance < MotionAdvance.Float || item.Advance == MotionAdvance.Clock || item.TimeKind != kind ||
                     (item.SpecialPlayback && !(item.Scaled && item.Advance == MotionAdvance.Float))) return;
-                double time = stamps[slot] + (item.Scaled ? clock * world.Slots[slot].Speed : clock);
+                double time = stamps[slot] + (item.Scaled ? clock * world.NodeAt(slot).Speed : clock);
                 if (time >= item.Duration || time < 0) return;
-                if (item.Timed) world.Slots[slot].Seek(time, ticking: true);
+                if (item.Timed) world.NodeAt(slot).Seek(time, ticking: true);
                 else
                 {
                     item.Started = true;
                     float t = item.EaseAt((float)(time / item.Duration));
-                    float value = t == 1f ? item.To : item.From + (item.To - item.From) * t;
-                    UnsafeUtility.As<Delegate, Action<float, object>>(ref item.Setter)(value, item.State);
+                    // A binding in a ValueStore writes through its slot (MotionData.ApplyProgress).
+                    if (item.Stored) UnsafeUtility.As<object, ValueTrack>(ref item.State).WriteAt(slot, t);
+                    else
+                    {
+                        float value = t == 1f ? item.To : item.From + (item.To - item.From) * t;
+                        UnsafeUtility.As<Delegate, Action<float, object>>(ref item.Setter)(value, item.State);
+                    }
                 }
                 index++;
                 PageStats.CountIndividual();
@@ -773,7 +975,7 @@ namespace MeatMotion
                         double dt = current.TimeKind == MotionTimeKind.Time ? scaled :
                             current.TimeKind == MotionTimeKind.UnscaledTime ? unscaled : realtime;
                         double clock = Clocks[(int)current.TimeKind];
-                        double time = Times[slot] + (current.SpecialPlayback ? clock * Slots[slot].Speed : clock);
+                        double time = Times[slot] + (current.SpecialPlayback ? clock * NodeAt(slot).Speed : clock);
                         // A float binding at its own non-negative speed still advances with its page.
                         if ((!current.SpecialPlayback || (current.Scaled && current.Advance == MotionAdvance.Float)) &&
                             (current.Setter != null || current.ClockOnly) && time >= 0 && time < current.Duration &&
@@ -791,19 +993,19 @@ namespace MeatMotion
                             }
                             current.Started = true;
                             AdvancedTo = i + 1;
-                            if (!current.ClockOnly) current.Apply((float)(time / current.Duration));
+                            if (!current.ClockOnly) current.Apply((float)(time / current.Duration), slot);
                         }
                         else
                         {
                             PageStats.CountSeek();
                             AdvancedTo = i + 1;
-                            Slots[slot].Seek(time, ticking: true);
+                            NodeAt(slot).Seek(time, ticking: true);
                         }
                     }
                     catch (Exception ex)
                     {
                         MotionDispatcher.Report(ex);
-                        if (!disposed && Roots[i] >= 0 && Data[Roots[i]].CancelOnError) Slots[Roots[i]].Release(false);
+                        if (!disposed && Roots[i] >= 0 && Data[Roots[i]].CancelOnError) NodeAt(Roots[i]).Release(false);
                     }
                     i++;
                 }
@@ -830,7 +1032,10 @@ namespace MeatMotion
             }
         }
 
-        // Value pages for the roots created since the last tick, before the update loop (ValuePages.Prepare).
+        // Value and float pages for the roots created since the last tick, before the update loop
+        // (ValuePages.Prepare, FloatPages.Prepare): PagePrecompute.Start, which runs next, then has the
+        // workers sample them as it does every other page. Otherwise the first update after creating
+        // many tweens sampled all of them on the main thread while it built their pages.
         void PrepareCreated(double scaled, double unscaled, double realtime)
         {
             int count = RootCount;
@@ -845,6 +1050,8 @@ namespace MeatMotion
                         item.TimeKind == MotionTimeKind.UnscaledTime ? unscaled : realtime;
                     if (item.Advance == MotionAdvance.Page && !item.SpecialPlayback && item.Setter != null && dt >= 0)
                         ((ValueTrack)item.State).Prepare(this, i, boundary);
+                    else if (item.Advance == MotionAdvance.Float && !item.SpecialPlayback && item.Setter != null && dt >= 0)
+                        FloatPages.Prepare(this, i, boundary);
                 }
                 i = boundary;
             }
@@ -860,10 +1067,11 @@ namespace MeatMotion
             if (ScheduledWorlds != null)
                 foreach (var world in ScheduledWorlds) world.Dispose();
             for (int i = 0; i < slotCount; i++)
-                if (Slots[i].Active && !Slots[i].Owned) Slots[i].Release(false);
+                if ((States[i].Flags & (SlotFlags.Active | SlotFlags.Owned)) == SlotFlags.Active && !CancelWithoutNode(i))
+                    NodeAt(i).Release(false);
             // Includes children of sequence builders which have never been run.
             for (int i = 0; i < slotCount; i++)
-                if (Slots[i].Active) Slots[i].Release(false);
+                if ((States[i].Flags & SlotFlags.Active) != 0) NodeAt(i).Release(false);
             RootCount = 0;
             Roots = Array.Empty<int>();
             Data = Array.Empty<MotionData>();
@@ -871,6 +1079,11 @@ namespace MeatMotion
             Pages = Array.Empty<MotionPage>();
             valueSamples = null;
             Slots = Array.Empty<MotionNode>();
+            // Slots that a page ended and were reclaimed above (disposed) kept their value bindings.
+            Tracks = Array.Empty<ValueTrack>();
+            Stores = Array.Empty<object>();
+            Completions = Cancellations = Awaits = null;
+            LoopCallbacks = null;
             slotCount = 0;
             freeBits = Array.Empty<ulong>();
             freeCount = freeWord = 0;
@@ -891,7 +1104,7 @@ namespace MeatMotion
         void CollectRoots(List<MotionHandle> snapshot)
         {
             for (int i = 0; i < RootCount; i++)
-                if (Roots[i] >= 0) snapshot.Add(new MotionHandle(Slots[Roots[i]]));
+                if (Roots[i] >= 0) snapshot.Add(new MotionHandle(this, Roots[i]));
         }
 
         internal void ResetWithoutCallbacks()
@@ -899,11 +1112,52 @@ namespace MeatMotion
             ReclaimRetired();
             for (int i = 0; i < slotCount; i++)
             {
-                var node = Slots[i];
-                if (node.Active) node.Abandon();
-                else node.Valid = false; // A terminal callback can reset this world before Retire.
+                ref var state = ref States[i];
+                if ((state.Flags & SlotFlags.Active) != 0) NodeAt(i).Abandon();
+                else state.Flags &= ~SlotFlags.Valid; // A terminal callback can reset this world before Retire.
             }
             if (!updating && holes > 0) Compact();
         }
+    }
+
+    [Flags]
+    internal enum SlotFlags : ushort
+    {
+        // The slot holds a motion that handles may reach (MotionWorld.Resolve).
+        Valid = 1,
+        // MotionNode.Active, Owned, Ended and Preserved.
+        Active = 2,
+        Owned = 4,
+        Ended = 8,
+        Preserved = 16,
+        // MotionNode.Seek's transition flags, which a page that ends a motion also sets (BeginPlainEnd).
+        StatusChanged = 32,
+        AdvancedLoop = 64,
+        LastSeekDelayed = 128,
+        // The node has a debug name, which Free drops.
+        Named = 256,
+        // The node has a loop callback (MotionNode.OnLoop).
+        LoopCallback = 512,
+    }
+
+    // What a slot's motion needs at creation, at its end in a page and when its slot is freed: 16 bytes,
+    // four slots to a cache line.
+    internal struct SlotState
+    {
+        // The motion's version while it holds the slot, one more once Free has given the slot back, so
+        // that handles to the motion stop resolving.
+        internal int Version;
+        // Position of the slot in MotionWorld.Roots, or -1.
+        internal int RootOf;
+        // MotionNode.CompletedLoops, unless a value timeline page holds the root (MotionWorld.PageLoops).
+        internal int Loops;
+        // What has been hooked to the motion since it was created. 0: nothing; a page ends the motion
+        // itself without reading its node (FloatPages.EndPlain). 4: only completion or cancel callbacks
+        // and observers (await, waits); a float page also ends it itself, then calls them. 2: a value
+        // track; a value page ends it itself (ValuePages.EndPlain), 3 once it has. 1: anything else (a
+        // debugger record, a sequence, children, or callbacks on a value track); the motion ends
+        // through Seek.
+        internal byte Hooked;
+        internal SlotFlags Flags;
     }
 }

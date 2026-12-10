@@ -35,12 +35,19 @@ namespace MeatMotion
         // Set with SpecialPlayback when the only special thing is a non-negative speed other than 1:
         // a float page then still advances the binding, at its own speed (FloatChannels.Speeds).
         internal bool Scaled;
+        // State is the world's ValueStore of the binding's value type (ValueTrack.WriteAt).
+        internal bool Stored;
 
         internal Easing Ease { readonly get => (Easing)ease; set => ease = (byte)value; }
         public readonly float EaseAt(float t) => Curve == null ? EaseUtility.Evaluate(t, (Easing)ease) : Curve.Evaluate(t);
-        internal void Apply(float t) => ApplyProgress(EaseAt(t));
-        internal void ApplyProgress(float t)
+        internal void Apply(float t, int slot) => ApplyProgress(EaseAt(t), slot);
+        internal void ApplyProgress(float t, int slot)
         {
+            if (Stored)
+            {
+                UnsafeUtility.As<object, ValueTrack>(ref State).WriteAt(slot, t);
+                return;
+            }
             UnsafeUtility.As<Delegate, Action<float, object>>(ref Setter)(t == 1f ? To : Mathf.LerpUnclamped(From, To, t), State);
         }
 
@@ -56,7 +63,7 @@ namespace MeatMotion
             ease = 0;
             TimeKind = MotionTimeKind.Time;
             Advance = MotionAdvance.None;
-            Started = SpecialPlayback = CancelOnError = ClockOnly = Scaled = false;
+            Started = SpecialPlayback = CancelOnError = ClockOnly = Scaled = Stored = false;
         }
 
         // After Retire, only what a handle may still read is left.

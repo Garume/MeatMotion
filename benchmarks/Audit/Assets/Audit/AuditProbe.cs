@@ -71,6 +71,25 @@ namespace Audit
         static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
         static long CpuNow() { GetProcessTimes(GetCurrentProcess(), out _, out _, out long kernel, out long user); return kernel + user; }
         static long Managed() => GC.GetTotalMemory(true);
+
+        // The process's private bytes (committed memory of its own), after Managed() has collected: unlike
+        // Managed(), it includes native allocations (LitMotion keeps its motion data in native arrays,
+        // and Native() is 0 in a Release player). It also includes memory an allocator keeps after freeing
+        // it, so deltas are an upper bound for both libraries.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct MemoryCounters
+        {
+            public uint cb, PageFaultCount;
+            public UIntPtr PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage,
+                QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage, PrivateUsage;
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern bool K32GetProcessMemoryInfo(IntPtr process, ref MemoryCounters counters, uint size);
+        static long Private()
+        {
+            var counters = new MemoryCounters { cb = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryCounters>() };
+            return K32GetProcessMemoryInfo(GetCurrentProcess(), ref counters, counters.cb) ? (long)counters.PrivateUsage.ToUInt64() : 0;
+        }
         static double Us(long ticks) => ticks * 1e6 / Stopwatch.Frequency;
 
         // ---------- workloads ----------
@@ -537,6 +556,28 @@ namespace Audit
                 int n = int.Parse(Environment.GetEnvironmentVariable("AUDIT_N") ?? "64000", CultureInfo.InvariantCulture);
                 var ts = new Target[n]; var vs = new VTarget[n];
                 for (int i = 0; i < n; i++) { ts[i] = new Target(); vs[i] = new VTarget(); }
+                if (recreate.StartsWith("ex") && Lib.Loop)
+                {
+                    // Diagnostic: creation with callback flags (ex1 OnComplete, ex8 await, ...) and the first
+                    // update after it in the player loop, repeated (AUDIT_REPS) to profile that update.
+                    int flags = int.Parse(recreate.Substring(2), CultureInfo.InvariantCulture);
+                    var cbs = new Callbacks();
+                    int reps = int.Parse(Environment.GetEnvironmentVariable("AUDIT_REPS") ?? "9", CultureInfo.InvariantCulture);
+                    for (int rep = 0; rep < reps; rep++)
+                    {
+                        for (int i = 0; i < n; i++) lib.FloatEx(i, ts[i], 0.2f + 1.8f * Hash(i, 3), i % 6, 0, false, flags, cbs);
+                        long c = loopCalls;
+                        yield return null;
+                        Row("recreate-" + recreate, n, "first_update_us", loopCalls > c ? Us(loopLast) : 0);
+                        c = loopCalls;
+                        yield return null;
+                        Row("recreate-" + recreate, n, "second_update_us", loopCalls > c ? Us(loopLast) : 0);
+                        for (int i = 0; i < n; i++) lib.Cancel(i);
+                        yield return null;
+                        yield return null;
+                    }
+                    yield break;
+                }
                 for (int rep = 0; rep < 9; rep++)
                 {
                     long t0 = Stopwatch.GetTimestamp();
@@ -756,7 +797,7 @@ namespace Audit
             w.Prepare();
             lib.Init(Math.Max(w.Slots, 1));
             lib.Reset();
-            long n0 = Native(), m0 = Managed();
+            long n0 = Native(), m0 = Managed(), p0 = Private();
             var timers = Type.GetType("MeatMotion.AuditTimers, MeatMotion")?.GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public);
             var before = timers?.Select(f => (long)f.GetValue(null)).ToArray();
             long a0 = AllocNow();
@@ -780,9 +821,16 @@ namespace Audit
             long a1 = AllocNow();
             // The first update after creation: what a game pays in the frame it creates them.
             long u0 = Stopwatch.GetTimestamp();
+            int fg0 = GC.CollectionCount(0), fg2 = GC.CollectionCount(2);
+            long fa0 = GC.GetAllocatedBytesForCurrentThread();
             long first;
             if (Lib.Loop) { long c = loopCalls; yield return null; first = loopCalls > c ? loopLast : 0; }
             else { lib.Update(0); first = Stopwatch.GetTimestamp() - u0; }
+            // Collections during the first update (loop mode: during the frame that contains it).
+            Row(w.Name, w.N, "first_gc0", GC.CollectionCount(0) - fg0);
+            Row(w.Name, w.N, "first_gc2", GC.CollectionCount(2) - fg2);
+            // Bytes the main thread allocated in it (0 where the runtime does not count them).
+            Row(w.Name, w.N, "first_alloc_B", GC.GetAllocatedBytesForCurrentThread() - fa0);
             Row(w.Name, w.N, "create_us", Us(t1 - t0));
             Row(w.Name, w.N, "first_update_us", Us(first));
             Row(w.Name, w.N, "create_first_us", Us(t1 - t0 + first));
@@ -793,8 +841,18 @@ namespace Audit
             Row(w.Name, w.N, "create_gc2", h1 - h0);
             Row(w.Name, w.N, "mem_native_B", Native() - n0);
             Row(w.Name, w.N, "mem_managed_B", Managed() - m0);
+            Row(w.Name, w.N, "mem_private_B", Private() - p0);
 
-            for (int f = 0; f < 30; f++) { w.Frame(lib, f); if (Lib.Loop) yield return null; }
+            for (int f = 0; f < 30; f++)
+            {
+                long c = loopCalls, s0 = Stopwatch.GetTimestamp();
+                w.Frame(lib, f);
+                if (Lib.Loop) yield return null;
+                // The update after the first one (loop mode: the library's update in the player loop; manual:
+                // the workload's frame, which also creates the tweens that replace ended ones). A library
+                // that defers work from the first update pays it here.
+                if (f == 0) Row(w.Name, w.N, "second_update_us", Us(Lib.Loop ? (loopCalls > c ? loopLast : 0) : Stopwatch.GetTimestamp() - s0));
+            }
             Row(w.Name, w.N, "check30", w.Check());
             Dump(w, "30");
 
@@ -820,6 +878,14 @@ namespace Audit
             for (int f = 0; f < 3; f++) { if (Lib.Loop) yield return null; else lib.Update(Dt); }
             Row(w.Name, w.N, "after_native_B", Native() - n0);
             Row(w.Name, w.N, "after_managed_B", Managed() - m0);
+            Row(w.Name, w.N, "after_private_B", Private() - p0);
+            if (Environment.GetEnvironmentVariable("AUDIT_HEAPDIAG") != null)
+            {
+                var library = Type.GetType(libName == "lit" ? "LitMotion.MotionHandle, LitMotion" : "MeatMotion.MotionWorld, MeatMotion")?.Assembly;
+                if (library != null)
+                    foreach (var (field, bytes, count) in HeapDiag.Walk(library))
+                        if (bytes >= 4096) Row(w.Name, w.N, "heap:" + field.Replace(',', ';') + " x" + count, bytes);
+            }
             w.Cleanup();
         }
 

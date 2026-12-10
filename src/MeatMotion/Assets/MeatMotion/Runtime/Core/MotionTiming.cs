@@ -17,9 +17,10 @@ namespace MeatMotion
         internal DelayType DelayType;
         internal LoopType LoopType;
         internal bool SkipDelay;
-        internal Action<int> OnLoop;
 
-        internal bool NeedsTimeline => Delay != 0 || SkipDelay || Loops != 1 || LoopType != LoopType.Restart || OnLoop != null;
+        // The loop callback is not here (MotionWorld.LoopCallbacks): the world's Timings hold no
+        // references, which the collector need not scan, and 16 bytes per slot rather than 24.
+        internal bool NeedsTimeline => Delay != 0 || SkipDelay || Loops != 1 || LoopType != LoopType.Restart;
         internal bool SameClock(in MotionTiming other) =>
             Length == other.Length && Delay == other.Delay && Loops == other.Loops &&
             LoopType == other.LoopType && DelayType == other.DelayType && SkipDelay == other.SkipDelay;

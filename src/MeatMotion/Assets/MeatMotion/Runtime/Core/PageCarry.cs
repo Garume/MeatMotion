@@ -20,6 +20,8 @@ namespace MeatMotion
     // page or builds it again when Tick reaches it, as after any other change.
     // Value timeline pages (Vector2/3/4 and Color tracks, ValuePages.BuildTimeline) are carried the
     // same way: a new page takes old pages of the same track type and setter.
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.NullChecks, false)]
+    [Unity.IL2CPP.CompilerServices.Il2CppSetOption(Unity.IL2CPP.CompilerServices.Option.ArrayBoundsChecks, false)]
     internal sealed class PageCarry
     {
         // Pages carried so far, for tests.
@@ -267,6 +269,8 @@ namespace MeatMotion
                     End = start + count,
                     SharedSetter = true,
                     Timeline = true,
+                    // A carried root may have been appended at creation and not have started.
+                    Fresh = true,
                     EarliestEnd = double.PositiveInfinity,
                 };
                 return;

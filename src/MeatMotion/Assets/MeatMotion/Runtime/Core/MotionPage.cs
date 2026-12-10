@@ -46,6 +46,9 @@ namespace MeatMotion
         public bool HasExceptions;
         // Scaled: some binding plays at its own speed; the page reads FloatChannels.Speeds.
         public bool Scaled;
+        // Fresh: the page may hold roots appended when they were created (ValuePages.Append), which
+        // have not started yet; the next tick that finds the page starts them (ValuePages.StartFresh).
+        public bool Fresh;
         public double EarliestEnd;
         public PageChannels Channels;
         // Epoch changes whenever the page is reset or built again. PagePrecompute records the
@@ -60,7 +63,7 @@ namespace MeatMotion
             Channels?.FlushLoops();
             Epoch++;
             if (Compatible) Channels.ClearTargets();
-            Checked = AcceptsHoles = Sparse = false;
+            Checked = AcceptsHoles = Sparse = Fresh = false;
             Compatible = HasExceptions = Scaled = false;
         }
     }
@@ -109,18 +112,20 @@ namespace MeatMotion
                     int k = (word << 6) + Unity.Mathematics.math.tzcnt(bits);
                     long owner = Owners[k];
                     int slot = (int)(owner >> 32);
-                    if (World.Versions[slot] == (int)owner) World.Slots[slot].LoopsField = Loops[k];
+                    ref var state = ref World.States[slot];
+                    if (state.Version == (int)owner) state.Loops = Loops[k];
                 }
             }
         }
 
         // FlushLoops for one root, before it leaves the page on its own (MotionWorld.Detach).
-        public void FlushLoop(int k, MotionNode node)
+        public void FlushLoop(int k, int slot)
         {
             ulong bit = 1UL << (k & 63);
             if ((Ahead[k >> 6] & bit) == 0) return;
             Ahead[k >> 6] &= ~bit;
-            if (Owners[k] == Owner(node.Slot, node.World.Versions[node.Slot])) node.LoopsField = Loops[k];
+            ref var state = ref World.States[slot];
+            if (Owners[k] == Owner(slot, state.Version)) state.Loops = Loops[k];
         }
     }
 
