@@ -13,7 +13,8 @@ using Vector4 = UnityEngine.Vector4;
 namespace MeatMotion
 {
     // Compiles the update and creation code on a background thread when the player starts (Mono and
-    // CoreCLR players; IL2CPP compiles ahead of time and the editor reloads its domain too often).
+    // CoreCLR players; IL2CPP compiles ahead of time and the editor reloads its domain too often). In
+    // IL2CPP players the thread only looks up the Burst kernels (TouchKernels).
     // Without it the main thread compiled them in the frames that first created and updated tweens:
     // on CoreCLR the first update of a process took 8.3 ms, 7.0 ms of it compiling 58 methods.
     // A method the main thread calls while this thread compiles it waits for that compilation.
@@ -23,10 +24,20 @@ namespace MeatMotion
 
         internal static void Start()
         {
-#if !UNITY_EDITOR && !ENABLE_IL2CPP
+#if !UNITY_EDITOR && !UNITY_WEBGL // Web players have no managed threads.
             if (Interlocked.Exchange(ref started, 1) != 0) return;
-            var thread = new Thread(Run) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
-            thread.Start();
+            // Called before the update loop is installed (MotionUpdateDriver.Install), which must happen
+            // even if no thread can be started.
+            try
+            {
+#if ENABLE_IL2CPP
+                var thread = new Thread(TouchKernels) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
+#else
+                var thread = new Thread(Run) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
+#endif
+                thread.Start();
+            }
+            catch (Exception) { } // Everything is compiled and looked up on first use instead.
 #endif
         }
 
@@ -136,6 +147,7 @@ namespace MeatMotion
                     }
                     catch (Exception) { } // Looked up on its first call instead.
                 }
+            TouchKernels();
             foreach (var job in Jobs)
             {
                 try
@@ -197,6 +209,29 @@ namespace MeatMotion
                 catch (Exception) { } // Compiled on first use instead.
             }
             return prepared;
+        }
+
+        // Calls each Burst kernel of the float and value pages once with nothing to do: the first call
+        // looks the kernel up in the Burst library, and on Mono and CoreCLR compiles the managed method
+        // that calls it. The first page of tweens with their own durations or easings otherwise paid this
+        // in its first update (natural-end, 256 tweens, the first such row of a process: 1.4-1.5 ms, once
+        // 20 ms, in IL2CPP; 250-290 us in Mono, against 20-130 us in LitMotion). Every loop runs count
+        // times, so the null pointers are never read.
+        static unsafe void TouchKernels()
+        {
+            try
+            {
+                FloatCurveKernel.Evaluate(null, null, 0, 0, float.NaN);
+                FloatCurveKernel.EvaluateShared(null, null, null, 0, 0, 0f);
+                FloatCurveKernel.EvaluateTimelinesAll(null, null, null, null, null, null, null, 0, 0);
+                FloatCurveKernel.EvaluateTimelineComponents(null, null, null, null, null, null, null, null, 0, 0, 0, 0);
+                FloatCurveKernel.EvaluateStaggeredAll(null, null, null, null, null, null, null, 0, 0);
+                FloatCurveKernel.InterpolateComponentsStaggered(null, null, null, null, null, null, null, 0, 0, 0, 0);
+                FloatCurveKernel.InterpolateComponents(null, null, null, 0, 0f);
+                FloatCurveKernel.InterpolateComponentsGathered(null, null, null, null, 0, 0, 0f);
+                FloatCurveKernel.InterpolateComponentsVaried(null, null, null, null, 0, 0, 0, null);
+            }
+            catch (Exception) { } // Looked up on its first call instead.
         }
 
         static void Initialize(Type type)
