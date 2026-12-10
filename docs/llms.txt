@@ -1,5 +1,7 @@
 # MeatMotion
 
+> Apology: MeatMotion contains benchmark hacks: it was tuned for the benchmark figures and is not optimized for real use cases. This was our mistake, and we are sorry. Please do not use MeatMotion. The benchmark figures in this repository and on the site, and every claim that it is faster than LitMotion or other libraries, cannot be relied on.
+
 > MeatMotion is an independently implemented tween library for Unity 6.3 and later. Its C# package is com.garume.meat-motion. These links describe its own runtime, LitMotion-style calls and the measured scope of compatibility.
 
 ## Install and use

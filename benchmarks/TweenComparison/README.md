@@ -1,5 +1,7 @@
 # TweenPerformance 共通比較
 
+> **お詫び：MeatMotionはこのベンチマークに向けて調整されています（ベンチマークハック）。以下の数値は実際の使用での性能を示しません。これは私たちの誤りです。MeatMotionは使用しないでください。**
+
 LitMotionのREADMEが指定する [annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance/tree/cf404529ed64a45e34b3fb59bd90ea1b659f0595) から計測ヘルパーとLitMotion・PrimeTween用のアダプターを取り込み、MyMotion・MeatMotion・DOTween・LeanTween・Unity Tweensを追加した。比較対象は7ライブラリ。元コードのライセンスは Upstream-LICENSE.txt に同梱している。
 
 | 実装 | 使用した版 |

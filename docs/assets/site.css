@@ -15,6 +15,9 @@ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.6 var(--sans);-
 a{color:var(--text);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:4px;transition:text-decoration-color .15s var(--ease),color .15s var(--ease)}
 a:hover{text-decoration-color:currentColor}
 :focus-visible{outline:2px solid var(--accent-ink);outline-offset:2px;border-radius:4px}
+.caution{background:#fff4e5;border-bottom:1px solid #f0c48a;color:#5c3200}
+.caution p{max-width:1440px;margin:auto;padding:12px 32px;font-size:14px;line-height:1.6}
+@media (max-width:720px){.caution p{padding:12px 20px}}
 .skip{position:absolute;left:16px;top:-100px;padding:8px 12px;background:var(--card);z-index:20}.skip:focus{top:8px}
 h1,h2,h3{font-weight:500;text-wrap:balance;margin:0}
 :lang(ja) :is(h1,h2,h3){font-weight:700}

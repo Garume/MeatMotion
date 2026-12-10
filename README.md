@@ -1,6 +1,11 @@
 # <img src="docs/assets/mark.webp" alt="" height="44"> MeatMotion
 
-**Fast, seekable tweens for Unity, with a LitMotion-compatible API.**
+> [!CAUTION]
+> **Apology: MeatMotion contains benchmark hacks: it was tuned for the benchmark figures and is not optimized for real use cases. This was our mistake, and we are sorry.**
+>
+> **Please do not use MeatMotion. The benchmark figures in this repository and on the site, and every claim that it is faster than LitMotion or other libraries, cannot be relied on.**
+
+**Seekable tweens for Unity, with a LitMotion-compatible API.**
 
 [![OpenUPM version](https://img.shields.io/openupm/v/com.garume.meat-motion?label=openupm&color=blue)](https://openupm.com/packages/com.garume.meat-motion/)
 [![OpenUPM downloads](https://img.shields.io/openupm/dm/com.garume.meat-motion?label=downloads)](https://openupm.com/packages/com.garume.meat-motion/)
@@ -20,7 +25,7 @@ MeatMotion is a tween library for Unity 6.3 and later. Combine a menu slide and 
 ## Why MeatMotion
 
 - **One handle owns the whole timeline.** `Append`, `Join` and `Insert` build a sequence; setting `sequence.Time` seeks every child at once, forwards or backwards. That makes scrubbing, recording and replaying UI motion straightforward.
-- **Built for scale.** The update path runs in Burst jobs over native storage. With 64,000 float tweens the median frame was 1.727 ms, against 2.292 ms for LitMotion 2.0.2 and 5.891 ms for DOTween.
+- **Burst jobs.** The update path runs in Burst jobs over native storage.
 - **A migration, not a rewrite.** The API targets LitMotion 2.0.2: rename `LMotion` to `MMotion` and switch the namespaces. All 149 ported tests pass, and only a few documented differences remain.
 
 ## Install
@@ -84,6 +89,9 @@ handle.Time = 1.25; // every child moves to that moment
 ```
 
 ## Performance
+
+> [!CAUTION]
+> These figures come from benchmarks that MeatMotion was tuned for (benchmark hacks). They do not show its performance in real use. Please do not use them to choose MeatMotion.
 
 With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively.
 

@@ -121,6 +121,10 @@ def render(page, version, layout):
                   nav=nav, body=body, kind=kind, site_label="Site" if en else "サイト", prefix=root, canonical=page_id, home=root + home,
                   domain=DOMAIN, version=version, alternates=alternates, structured=structured,
                   locale="en_US" if en else "ja_JP", skip_label="Skip to content" if en else "本文へ移動",
+                  caution_label="Apology: " if en else "お詫び：",
+                  caution=(
+                      "MeatMotion contains benchmark hacks: it was tuned for the benchmark figures and is not optimized for real use cases. This was our mistake, and we are sorry. <strong>Please do not use MeatMotion. The benchmark figures in this repository and on the site, and every claim that it is faster than LitMotion or other libraries, cannot be relied on.</strong>" if en else
+                      "MeatMotionにはベンチマークハックが含まれています。ベンチマークの数値に向けて調整したもので、実際のユースケース向けには最適化されていません。これは私たちの誤りです。申し訳ありません。<strong>MeatMotionは使用しないでください。このリポジトリとサイトに載せているベンチマークの数値、およびLitMotionなどより速いという主張は、どれも信頼できません。</strong>"),
 )
     return re.sub(r"{{(\w+)}}", lambda m: values[m[1]], layout)
 

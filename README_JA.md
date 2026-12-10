@@ -1,6 +1,11 @@
 # <img src="docs/assets/mark.webp" alt="" height="44"> MeatMotion
 
-**LitMotion互換のAPIで書ける、速くてシークできるUnity用Tweenライブラリ。**
+> [!CAUTION]
+> **お詫び：MeatMotionにはベンチマークハックが含まれています。ベンチマークの数値に向けて調整したもので、実際のユースケース向けには最適化されていません。これは私たちの誤りです。申し訳ありません。**
+>
+> **MeatMotionは使用しないでください。このリポジトリとサイトに載せているベンチマークの数値、およびLitMotionなどより速いという主張は、どれも信頼できません。**
+
+**LitMotion互換のAPIで書ける、シークできるUnity用Tweenライブラリ。**
 
 [![OpenUPM version](https://img.shields.io/openupm/v/com.garume.meat-motion?label=openupm&color=blue)](https://openupm.com/packages/com.garume.meat-motion/)
 [![OpenUPM downloads](https://img.shields.io/openupm/dm/com.garume.meat-motion?label=downloads)](https://openupm.com/packages/com.garume.meat-motion/)
@@ -20,7 +25,7 @@ MeatMotionはUnity 6.3以降向けの独立したTweenライブラリです。�
 ## MeatMotionを選ぶ理由
 
 - **タイムラインを1つのハンドルが持つ。** `Append`、`Join`、`Insert` でシーケンスを組み、`sequence.Time` を設定すると全子Tweenが一斉にその時刻へ移ります。シーク、収録、UI演出の再生に使えます。
-- **規模を前提にした実装。** 更新はネイティブ領域上のBurstジョブで動きます。float 64,000個のときのフレーム時間中央値は1.727 msで、LitMotion 2.0.2の2.292 ms、DOTweenの5.891 msを下回りました。
+- **Burstジョブ。** 更新はネイティブ領域上のBurstジョブで動きます。
 - **書き直しではなく移行。** APIの目標はLitMotion 2.0.2です。`LMotion` を `MMotion` に変えて名前空間を切り替えます。移植したテスト149件はすべて通り、既知の差は文書化しています。
 
 ## インストール
@@ -84,6 +89,9 @@ handle.Time = 1.25; // 全子Tweenがその時刻へ移る
 ```
 
 ## 性能
+
+> [!CAUTION]
+> 以下の数値は、MeatMotionが合わせ込んだベンチマーク（ベンチマークハック）の結果です。実際の使用での性能を示すものではありません。MeatMotionを選ぶ根拠にしないでください。
 
 64,000個のfloatを更新したとき、描画を含むフレーム時間の中央値はMeatMotionが **1.727 ms**、LitMotion 2.0.2が **2.292 ms** でした。同じ件数のTweenを一括で生成・バインドする時間は、それぞれ4.946 msと11.565 msです。
 

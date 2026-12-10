@@ -1,5 +1,7 @@
 # Tween creation and update benchmarks
 
+> **Apology: MeatMotion was tuned for these benchmarks (benchmark hacks). The figures below do not show its performance in real use. This was our mistake. Please do not use MeatMotion.**
+
 MeatMotion was the fastest in all 31 timed update workloads. It was also the fastest of the seven libraries in both creation workloads.
 
 All numbers come from three launches of a Unity 6000.6.5f1 Windows x64 Mono Release player (not a Development build).
