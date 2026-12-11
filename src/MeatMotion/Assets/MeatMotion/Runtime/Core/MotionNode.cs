@@ -114,7 +114,12 @@ namespace MeatMotion
             ref var data = ref Data;
             data.Started = true;
             if (!ticking) World.ConfirmStart(Slot);
-            World.SetTime(Slot, time);
+            // A tick seeks to the time it read from the slot (its start and the clock). Writing that back
+            // as time minus the clock moved the start by a rounding error, so that a loop end falling on a
+            // tick ended on another tick, or wrote another value, than on a page, which keeps the start.
+            // Every tick computes the time as Elapsed does; the comparison only guards against one that
+            // would not.
+            if (!ticking || World.Elapsed(Slot) != time) World.SetTime(Slot, time);
             if (!data.Timed && !Ended && time >= 0 && time < data.Duration)
             {
                 // An in-progress seek cannot cross a loop or terminal boundary.

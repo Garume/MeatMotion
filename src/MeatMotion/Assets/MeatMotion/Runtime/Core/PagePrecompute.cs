@@ -102,8 +102,8 @@ namespace MeatMotion
             }
         }
 
-        // The main thread reads only the values and loop counts: it advances each start time by the
-        // same step itself (stamps[slot] + dt, the time these samples were taken at).
+        // The main thread reads only the values and loop counts: it takes each binding's time as its
+        // start plus the same clock itself (stamps[slot] + dt, the time these samples were taken at).
         // The main thread samples a page this way while it waits for a worker.
         [BurstCompile(FloatMode = FloatMode.Strict, CompileSynchronously = true)]
         static int SampleTask(Task* task, int* roots, double* stamps, float* values, int* loops, byte* stop, int* ends,

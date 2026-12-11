@@ -1010,5 +1010,67 @@ namespace MeatMotion.Tests.PlayMode
             TestContext.WriteLine($"kind {kind} profile {profile}: {used} page runs used precomputed samples");
             if (profile == 0) Assert.Greater(used, 0, "no value page took the workers' samples");
         }
+
+        // Ticks nominally on loop ends: the world clock is at 0.09 when the tweens (two or three loops of
+        // 0.75 s) are created, then advances by 0.75 three times. In doubles the second tick lands one
+        // representable value short of the end. A tick that advanced a tween by seeking it wrote its
+        // start back as time minus the clock, which moved it by a rounding error: worlds advanced one at
+        // a time (fewer than MotionPage.MinSmall) and worlds on pages (a page sharing one clock, or a
+        // timeline page) disagreed on the tick the tween completed and on the value written. Every size
+        // must match a world of one.
+        [Test]
+        public void TicksOnLoopEndsMatchAWorldOfOne([Values(0, 1)] int kind, [Values(2, 3)] int loops)
+        {
+            bool tracked = MotionDebugger.Enabled;
+            MotionDebugger.Enabled = false;
+            try
+            {
+                string reference = null;
+                foreach (int size in new[] { 1, MotionPage.MinSmall - 1, MotionPage.MinSmall, 8 })
+                {
+#if MEATMOTION_PAGE_STATS
+                    long individual = PageStats.Individual;
+#endif
+                    string run = LoopEndRun(kind, loops, size);
+#if MEATMOTION_PAGE_STATS
+                    // Both paths must still be taken, or the comparison proves nothing.
+                    long taken = PageStats.Individual - individual;
+                    if (size < MotionPage.MinSmall) Assert.That(taken, Is.GreaterThan(0), $"a world of {size} did not go one at a time");
+                    else Assert.That(taken, Is.EqualTo(0), $"a world of {size} went one at a time instead of on a page");
+#endif
+                    if (reference == null) reference = run;
+                    else Assert.AreEqual(reference, run, $"a world of {size} against a world of one");
+                }
+            }
+            finally { MotionDebugger.Enabled = tracked; }
+        }
+
+        static string LoopEndRun(int kind, int loops, int size)
+        {
+            using var world = new MotionWorld(16);
+            world.Tick(.09);
+            var cells = new Cell[size];
+            for (int i = 0; i < size; i++)
+            {
+                var cell = cells[i] = new Cell();
+                if (kind == 0)
+                    MMotion.Create(0f, 1f, .75f).WithScheduler(world).WithLoops(loops)
+                        .WithOnComplete(() => cell.Completed++).Bind(cell, static (v, c) => c.Value = v);
+                else
+                    MMotion.Create(Vector3.zero, Vector3.one, .75f).WithScheduler(world).WithLoops(loops)
+                        .WithOnComplete(() => cell.Completed++).Bind(cell, static (v, c) => c.Value = v.x);
+            }
+            var log = new System.Text.StringBuilder();
+            for (int tick = 0; tick < 3; tick++)
+            {
+                world.Tick(.75);
+                // The first cell stands for all of them: each must agree with it within the world.
+                for (int i = 1; i < size; i++)
+                    Assert.That(cells[i].Value == cells[0].Value && cells[i].Completed == cells[0].Completed,
+                        $"a world of {size}: cell {i} differs from cell 0 after tick {tick}");
+                log.Append(tick).Append(':').Append(cells[0].Value.ToString("R")).Append('/').Append(cells[0].Completed).Append(' ');
+            }
+            return log.ToString();
+        }
     }
 }

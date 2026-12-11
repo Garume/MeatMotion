@@ -252,9 +252,9 @@ namespace MeatMotion
         }
 
         // The loops below take a sample per binding: values[i - begin], with stops[i - begin] set for a
-        // binding that leaves its range in this step. Every binding advances its start time by dt,
-        // as its sample did. A binding that leaves its range is ended in place, the way Tick ends one
-        // (Seek). The loop goes on as long as that only removed the binding from its page.
+        // binding that leaves its range in this step. A binding's time is its start plus the clock, as
+        // its sample's was; the start is not written. A binding that leaves its range is ended in
+        // place, the way Tick ends one (Seek). The loop goes on as long as that only removed the binding from its page.
         internal static bool End(MotionWorld world, int slot, double time, ref long version)
         {
             PageStats.CountSeek();
