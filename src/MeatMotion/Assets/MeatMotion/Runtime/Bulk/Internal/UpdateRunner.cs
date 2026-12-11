@@ -121,6 +121,17 @@ namespace MeatMotion.Bulk
             ? count > BulkExperiments.RunThreshold && count > JobBatchSize
             : count > JobBatchSize && (!IsFloatOrVector4Adapter || count > FloatAndVector4RunThreshold || storage.HasCustomEase);
 
+        // Rows per job batch. 256, not LitMotion's 16: q143 measured 0.86-0.95x frames with it on every mix row
+        // (50,000 and 4,096 tweens, IL2CPP and CoreCLR). A negative BulkExperiments.JobBatchSize -d gives every
+        // worker and the main thread d batches.
+        static int BatchSize(int count)
+        {
+            int b = BulkExperiments.JobBatchSize;
+            if (b >= 0) return Math.Max(1, b);
+            int threads = Math.Max(1, Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + 1);
+            return Math.Max(JobBatchSize, count / (threads * -b));
+        }
+
         public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame)
         {
             // A nested update replaces output from the outer update's finished jobs.
@@ -149,7 +160,7 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
-            batchJob = job.Schedule(count, BulkExperiments.JobBatchSize);
+            batchJob = job.Schedule(count, BatchSize(count));
             return batchJob;
         }
 
@@ -238,7 +249,7 @@ namespace MeatMotion.Bulk
                 job.ValuesPtr = valuesPtr;
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
-                if (schedule) job.Schedule(count, BulkExperiments.JobBatchSize).Complete();
+                if (schedule) job.Schedule(count, BatchSize(count)).Complete();
                 else job.Run(count);
             }
 
