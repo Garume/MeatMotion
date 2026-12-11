@@ -79,7 +79,11 @@ namespace MeatMotion.Bulk
         MotionValues<TValue>[] valuesArray = new MotionValues<TValue>[InitialCapacity];
         TOptions[] optionsArray = new TOptions[InitialCapacity];
         MotionBinding[] bindingArray = new MotionBinding[InitialCapacity];
-        MotionCallbackData[] callbackArray = new MotionCallbackData[InitialCapacity];
+        // Callback data (OnComplete, OnCancel, OnLoopComplete, CancelOnError, SkipValuesDuringDelay) is allocated by
+        // the first motion that has any: bulk motions mostly have none, and the column is 32 bytes a motion. Until
+        // then a read gets noCallbacks, a cleared value.
+        MotionCallbackData[] callbackArray;
+        MotionCallbackData noCallbacks;
         byte[] dispatchFlagsArray = new byte[InitialCapacity];
         AllocatorHelper<RewindableAllocator> allocator;
         NativeArray<TValue> updateOutput;
@@ -152,7 +156,33 @@ namespace MeatMotion.Bulk
         internal ref MotionData.MotionState GetStateAt(int index) => ref coreArray[index].State;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ref MotionCallbackData GetCallbackDataAt(int index) => ref callbackArray[index];
+        internal ref MotionCallbackData GetCallbackDataAt(int index) => ref CallbacksOrNone(index);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        ref MotionCallbackData CallbacksOrNone(int index)
+        {
+            if (callbackArray != null) return ref callbackArray[index];
+            noCallbacks = default;
+            return ref noCallbacks;
+        }
+
+        // A new column moves where callback data lives: the layout version tells code holding a reference to read it
+        // again.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void AllocateCallbacks()
+        {
+            layoutVersion++;
+            dispatchVersion++;
+            callbackArray = new MotionCallbackData[bindingArray.Length];
+        }
+
+        static bool HasCallbackData(in MotionCallbackData c) =>
+            c.CancelOnError || c.SkipValuesDuringDelay || c.OnLoopCompleteAction != null || c.OnCompleteAction != null ||
+            c.OnCancelAction != null
+#if LITMOTION_DEBUG
+            || c.DebugName != null
+#endif
+            ;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void ClearDispatchFlag(int index) => dispatchFlagsArray[index] = 0;
@@ -175,7 +205,7 @@ namespace MeatMotion.Bulk
             ArrayHelper.EnsureCapacity(ref valuesArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref optionsArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref bindingArray, minimumCapacity);
-            ArrayHelper.EnsureCapacity(ref callbackArray, minimumCapacity);
+            if (callbackArray != null) ArrayHelper.EnsureCapacity(ref callbackArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref dispatchFlagsArray, minimumCapacity);
         }
 
@@ -314,7 +344,11 @@ namespace MeatMotion.Bulk
             valuesArray[index] = values;
             optionsArray[index] = options;
             bindingArray[index] = binding;
-            callbackArray[index] = callbacks;
+            if (callbackArray != null || HasCallbackData(in callbacks))
+            {
+                if (callbackArray == null) AllocateCallbacks();
+                callbackArray[index] = callbacks;
+            }
             if (hasCustomEase) customEaseCount++;
             return Register(index);
         }
@@ -358,8 +392,11 @@ namespace MeatMotion.Bulk
             optionsArray[tail] = default;
             bindingArray[denseIndex] = bindingArray[tail];
             bindingArray[tail] = default;
-            callbackArray[denseIndex] = callbackArray[tail];
-            callbackArray[tail] = default;
+            if (callbackArray != null)
+            {
+                callbackArray[denseIndex] = callbackArray[tail];
+                callbackArray[tail] = default;
+            }
             var movedFlags = dispatchFlagsArray[tail];
             dispatchFlagsArray[denseIndex] = movedFlags;
             dispatchFlagsArray[tail] = 0;
@@ -483,7 +520,7 @@ namespace MeatMotion.Bulk
             state.Status = MotionStatus.Canceled;
             dispatchFlagsArray[denseIndex] = 0;
 
-            ref var callbacks = ref callbackArray[denseIndex];
+            ref var callbacks = ref CallbacksOrNone(denseIndex);
             callbacks.InvokeOnCancel();
 
             return 0;
@@ -550,7 +587,7 @@ namespace MeatMotion.Bulk
             // Keep the original callbacks available if user code removes this row.
             MotionCallbackData snapshot = default;
             ref readonly var callbacks = ref snapshot;
-            callbacks = ref callbackArray[denseIndex];
+            callbacks = ref CallbacksOrNone(denseIndex);
 
             if ((parameters.BindingMeta & MotionBindingMeta.HasUpdateAction) != 0)
             {
@@ -568,7 +605,7 @@ namespace MeatMotion.Bulk
                 if (layoutVersion != layoutBeforeSetter)
                 {
                     denseIndex = GetCurrentDenseIndex(handle, versionBeforeCallbacks);
-                    callbacks = ref (denseIndex < 0 ? ref snapshot : ref callbackArray[denseIndex]);
+                    callbacks = ref (denseIndex < 0 ? ref snapshot : ref CallbacksOrNone(denseIndex));
                     if (denseIndex >= 0) state = ref coreArray[denseIndex].State;
                 }
             }
@@ -582,7 +619,7 @@ namespace MeatMotion.Bulk
                 if (layoutVersion != layoutBeforeLoop)
                 {
                     denseIndex = GetCurrentDenseIndex(handle, versionBeforeCallbacks);
-                    callbacks = ref (denseIndex < 0 ? ref snapshot : ref callbackArray[denseIndex]);
+                    callbacks = ref (denseIndex < 0 ? ref snapshot : ref CallbacksOrNone(denseIndex));
                 }
             }
 
@@ -626,7 +663,7 @@ namespace MeatMotion.Bulk
 
             var status = state.Status;
             ref var binding = ref bindingArray[denseIndex];
-            ref var callbacks = ref callbackArray[denseIndex];
+            ref var callbacks = ref CallbacksOrNone(denseIndex);
 
             var evaluationTime = time;
             var applyValue = status is MotionStatus.Playing or MotionStatus.Completed;
@@ -671,7 +708,7 @@ namespace MeatMotion.Bulk
                         ref var currentState = ref coreArray[currentIndex].State;
                         if (currentState.Status is MotionStatus.Canceled or MotionStatus.Disposed) return;
 
-                        ref var currentCallbacks = ref callbackArray[currentIndex];
+                        ref var currentCallbacks = ref CallbacksOrNone(currentIndex);
                         if (currentCallbacks.CancelOnError)
                         {
                             currentState.Status = MotionStatus.Canceled;
@@ -717,7 +754,7 @@ namespace MeatMotion.Bulk
 
             ref var parameters = ref dataRef.Parameters;
             motionDuration = parameters.TotalDuration;
-            initialDelay = callbackArray[slot.DenseIndex].SkipValuesDuringDelay ? Math.Max(0f, parameters.Delay) : 0f;
+            initialDelay = CallbacksOrNone(slot.DenseIndex).SkipValuesDuringDelay ? Math.Max(0f, parameters.Delay) : 0f;
             if (double.IsInfinity(motionDuration))
             {
                 throw new ArgumentException("Cannot add an infinitely looping motion to a sequence.");
@@ -737,6 +774,7 @@ namespace MeatMotion.Bulk
         public ref MotionCallbackData GetCallbackDataRef(MotionHandle handle, bool checkIsInSequence = true)
         {
             ref var slot = ref GetSlotWithVarify(handle, checkIsInSequence);
+            if (callbackArray == null) AllocateCallbacks();
             return ref callbackArray[slot.DenseIndex];
         }
 
@@ -791,7 +829,7 @@ namespace MeatMotion.Bulk
             valuesArray.AsSpan().Clear();
             optionsArray.AsSpan().Clear();
             bindingArray.AsSpan().Clear();
-            callbackArray.AsSpan().Clear();
+            callbackArray?.AsSpan().Clear();
             dispatchFlagsArray.AsSpan().Clear();
             tail = 0;
             customEaseCount = 0;
