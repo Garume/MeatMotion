@@ -895,7 +895,7 @@ namespace Audit
             string only = Environment.GetEnvironmentVariable("AUDIT_ONLY");
             string onlyN = Environment.GetEnvironmentVariable("AUDIT_N");
             bool skipPeak = Environment.GetEnvironmentVariable("AUDIT_NOPEAK") != null;
-            Lib lib = libName == "lit" ? new LitLib() : libName == "base" ? new BaseLib() : libName == "basew" ? new BaseLib(true) :
+            Lib lib = libName == "lit" ? new LitLib() : libName == "fork" ? new ForkLib() : libName == "base" ? new BaseLib() : libName == "basew" ? new BaseLib(true) :
                 libName == "meatw" ? new MeatLib(true) : libName == "tjob" ? new TransformJobLib(true) :
                 libName == "tmain" ? new TransformJobLib(false) : (Lib)new MeatLib();
             PickAllocMode();
@@ -914,7 +914,8 @@ namespace Audit
             Lib.Loop = Environment.GetEnvironmentVariable("AUDIT_LOOP") != null;
             if (Lib.Loop)
             {
-                loopRunner = libName == "lit" ? typeof(LitMotion.LitMotionLoopRunners.LitMotionUpdate) : typeof(MeatMotion.MotionLoopRunners.Update);
+                loopRunner = libName == "lit" ? typeof(LitMotion.LitMotionLoopRunners.LitMotionUpdate)
+                    : libName == "fork" ? typeof(MeatMotion.Bulk.LitMotionLoopRunners.LitMotionUpdate) : typeof(MeatMotion.MotionLoopRunners.Update);
                 Time.captureDeltaTime = (float)Dt;
                 HookPlayerLoop();
             }
@@ -954,7 +955,7 @@ namespace Audit
             // every memory launch (its JIT and metadata would count as the library's memory). MeatMotion's own timing
             // launches do not wait: the thread is part of its cold start. The state is written for summarize.py, which
             // requires "finished" where the wait applies.
-            if (libName == "lit" || libName.StartsWith("base") || Environment.GetEnvironmentVariable("AUDIT_MEMORY") != null)
+            if (libName == "lit" || libName == "fork" || libName.StartsWith("base") || Environment.GetEnvironmentVariable("AUDIT_MEMORY") != null)
             {
                 long wt = Stopwatch.GetTimestamp(); int waited = 0;
                 while (WarmupFinishedAt() == 0 && Us(Stopwatch.GetTimestamp() - wt) < 10e6) { yield return null; waited++; }
@@ -1119,14 +1120,16 @@ namespace Audit
             }
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "mix")
             {
-                Add(new MixSeeded { Types = 6 }, "mix50k-run", 50000);
-                Add(new MixSeeded { Types = 6, Recreate = true }, "mix50k-recreate", 50000);
-                Add(new MixSeeded { Types = 3 }, "mix50k-run-t3", 50000);
-                Add(new MixSeeded { Types = 1 }, "mix50k-run-t1", 50000);
+                // The rows keep their names at 4,096 tweens (AUDIT_N=4096, bulk experiments only; run.sh runs 50,000).
+                int[] mixN = Environment.GetEnvironmentVariable("AUDIT_N") == "4096" ? new[] { 4096 } : new[] { 50000 };
+                Add(new MixSeeded { Types = 6 }, "mix50k-run", mixN);
+                Add(new MixSeeded { Types = 6, Recreate = true }, "mix50k-recreate", mixN);
+                Add(new MixSeeded { Types = 3 }, "mix50k-run-t3", mixN);
+                Add(new MixSeeded { Types = 1 }, "mix50k-run-t1", mixN);
                 // Disclosed only (not in run.sh): the recreating row with one type (float) or three (float, Vector3,
                 // Color), to tell which types a cost of the recreating row comes from.
-                Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", 50000);
-                Add(new MixSeeded { Types = 1, Recreate = true }, "mix50k-recreate-t1", 50000);
+                Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", mixN);
+                Add(new MixSeeded { Types = 1, Recreate = true }, "mix50k-recreate-t1", mixN);
             }
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "scale")
             {
@@ -1404,7 +1407,7 @@ namespace Audit
             Row(w.Name, w.N, "after_private_B", Private() - p0);
             if (Environment.GetEnvironmentVariable("AUDIT_HEAPDIAG") != null)
             {
-                var library = Type.GetType(libName == "lit" ? "LitMotion.MotionHandle, LitMotion" : "MeatMotion.MotionWorld, MeatMotion")?.Assembly;
+                var library = Type.GetType(libName == "lit" ? "LitMotion.MotionHandle, LitMotion" : libName == "fork" ? "MeatMotion.Bulk.MotionHandle, MeatMotion.Bulk" : "MeatMotion.MotionWorld, MeatMotion")?.Assembly;
                 if (library != null)
                     foreach (var (field, bytes, count) in HeapDiag.Walk(library))
                         if (bytes >= 4096) Row(w.Name, w.N, "heap:" + field.Replace(',', ';') + " x" + count, bytes);
