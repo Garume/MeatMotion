@@ -87,7 +87,7 @@ namespace MeatMotion.Bulk
         // the first motion that has any: bulk motions mostly have none, and the column is 32 bytes a motion. Until
         // then a read gets noCallbacks, a cleared value.
         MotionCallbackData[] callbackArray;
-        MotionCallbackData noCallbacks;
+        readonly MotionCallbackData noCallbacks;
         byte[] dispatchFlagsArray = new byte[InitialCapacity];
         AllocatorHelper<RewindableAllocator> allocator;
         NativeArray<TValue> updateOutput;
@@ -160,13 +160,14 @@ namespace MeatMotion.Bulk
         internal ref MotionData.MotionState GetStateAt(int index) => ref coreArray[index].State;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ref MotionCallbackData GetCallbackDataAt(int index) => ref CallbacksOrNone(index);
+        internal ref readonly MotionCallbackData GetCallbackDataAt(int index) => ref CallbacksOrNone(index);
 
+        // Read-only, so the empty stand-in for a storage without the column is never written (GetCallbackDataRef
+        // makes the column for writes).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        ref MotionCallbackData CallbacksOrNone(int index)
+        ref readonly MotionCallbackData CallbacksOrNone(int index)
         {
             if (callbackArray != null) return ref callbackArray[index];
-            noCallbacks = default;
             return ref noCallbacks;
         }
 
@@ -351,7 +352,7 @@ namespace MeatMotion.Bulk
             }
             else if (immediateBind)
             {
-                InvokeImmediate(in bindData, ref values, ref options, EaseUtility.Evaluate(0f, parameters.Ease));
+                InvokeImmediate(in bindData, ref values, ref options, EaseStartValues.Get(parameters.Ease));
             }
 
             var index = tail;
@@ -543,7 +544,7 @@ namespace MeatMotion.Bulk
             state.Status = MotionStatus.Canceled;
             dispatchFlagsArray[denseIndex] = 0;
 
-            ref var callbacks = ref CallbacksOrNone(denseIndex);
+            ref readonly var callbacks = ref CallbacksOrNone(denseIndex);
             callbacks.InvokeOnCancel();
 
             return 0;
@@ -732,7 +733,7 @@ namespace MeatMotion.Bulk
                         ref var currentState = ref coreArray[currentIndex].State;
                         if (currentState.Status is MotionStatus.Canceled or MotionStatus.Disposed) return;
 
-                        ref var currentCallbacks = ref CallbacksOrNone(currentIndex);
+                        ref readonly var currentCallbacks = ref CallbacksOrNone(currentIndex);
                         if (currentCallbacks.CancelOnError)
                         {
                             currentState.Status = MotionStatus.Canceled;
@@ -747,7 +748,7 @@ namespace MeatMotion.Bulk
 
                 // Read after the setter: it can register the motion's first callback (an awaiter), which makes the
                 // callback column, and a ref taken before would still point at the empty stand-in.
-                ref var callbacks = ref CallbacksOrNone(denseIndex);
+                ref readonly var callbacks = ref CallbacksOrNone(denseIndex);
                 if (state.WasLoopCompleted)
                 {
                     callbacks.InvokeOnLoopComplete(state.CompletedLoops);
