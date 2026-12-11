@@ -14,7 +14,7 @@ namespace MeatMotion
 {
     // Compiles the update and creation code on a background thread when the player starts (Mono and
     // CoreCLR players; IL2CPP compiles ahead of time and the editor reloads its domain too often). In
-    // IL2CPP players the thread only looks up the Burst kernels (TouchKernels).
+    // IL2CPP players the thread only looks up the Burst kernels and sets up the page workers' buffers (Touch).
     // Without it the main thread compiled them in the frames that first created and updated tweens:
     // on CoreCLR the first update of a process took 8.3 ms, 7.0 ms of it compiling 58 methods.
     // A method the main thread calls while this thread compiles it waits for that compilation.
@@ -31,7 +31,7 @@ namespace MeatMotion
             try
             {
 #if ENABLE_IL2CPP
-                var thread = new Thread(TouchKernels) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
+                var thread = new Thread(Touch) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
 #else
                 var thread = new Thread(Run) { IsBackground = true, Name = "MeatMotion warm-up", Priority = System.Threading.ThreadPriority.BelowNormal };
 #endif
@@ -148,6 +148,11 @@ namespace MeatMotion
                     catch (Exception) { } // Looked up on its first call instead.
                 }
             TouchKernels();
+            // Not in the CoreCLR player (no Mono.Runtime type): there it saved 40-150 us once a process
+            // and the first update of 64,000 Color tweens with the player loop's scheduler took 842 against
+            // 1,223 us (median of 6 runs; 8 of 10 runs slower), with the same allocations and no
+            // collection or compilation in it. The cause is not known.
+            if (Type.GetType("Mono.Runtime") != null) TouchPrecompute();
             foreach (var job in Jobs)
             {
                 try
@@ -209,6 +214,31 @@ namespace MeatMotion
                 catch (Exception) { } // Compiled on first use instead.
             }
             return prepared;
+        }
+
+        // What runs the first time a world has enough bindings for the page workers, and the first page
+        // of tweens with their own durations or easings: all the thread does in IL2CPP players.
+        static void Touch()
+        {
+            TouchKernels();
+            TouchPrecompute();
+        }
+
+        // Makes the page workers' buffers once and drops them: the first tick with workers made them
+        // on the main thread and paid for setting up their types (the arrays of tasks, pins and handles,
+        // and on Mono the Array.Resize of each). natural-end with 5,000 tweens, the first tick with
+        // workers of a process: new Buffers 140-280 us in every player, Ensure on Mono 110-130 us more.
+        // Only managed arrays of an object no other thread sees: nothing is pinned or scheduled here.
+        static void TouchPrecompute()
+        {
+            try
+            {
+                var buffers = new PagePrecompute.Buffers();
+                buffers.Ensure(MotionPage.Size, 1);
+                buffers.EnsureFloats(MotionPage.Size);
+                buffers.EnsureComponents(MotionPage.Size);
+            }
+            catch (Exception) { } // Made on the first tick with workers instead.
         }
 
         // Calls each Burst kernel of the float and value pages once with nothing to do: the first call

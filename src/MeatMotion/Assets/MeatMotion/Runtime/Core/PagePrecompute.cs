@@ -274,10 +274,11 @@ namespace MeatMotion
                     if (Held[i] != null && (all || Seen[i] != Tick)) Unpin(i);
             }
 
-            // A world that was never disposed lets go of its arrays here.
+            // A world that was never disposed lets go of its arrays here. One that never pinned any (or whose
+            // constructor threw before Held was set, see Warmup.TouchPrecompute) has nothing to let go of.
             ~Buffers()
             {
-                if (!Running) Sweep(true);
+                if (!Running && HeldCount > 0) Sweep(true);
             }
         }
 
