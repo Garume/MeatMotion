@@ -1,6 +1,10 @@
-"""Aggregates a run of run.sh (or run-v116.sh) into per-row values of meat and lit, and the gates.
+"""Aggregates a run of run.sh into per-row values of meat and lit, and the gates.
 
 Usage: summarize.py <run dir> [out.csv] [--fail-on-gate]
+
+It reads the CSV format of the harness at the same commit (the #runtime, #timing, #warmup and #built_backend
+headers of every launch, the rows of REQUIRED). A run made with an older harness (meta.txt: source) is
+summarized with the summarize.py of that commit; this one reports its missing headers as errors.
 
 --fail-on-gate: also exit with 2 when a gate check is FAIL (without it, FAIL is reported, not an exit code).
 
@@ -11,8 +15,8 @@ Exits with 1, after writing what it can, when the run is incomplete or a value c
   30 frames), a bad or duplicate row, or a value that is not finite;
 - the rows of one (mode, backend, set) differ between launches (every library, every round);
 - a value dump is missing for a row, its two files differ in size, or a value differs by more than 1e-3.
-  The one known exception, stated in README.md, is `sequence` at the end of the timed frames, which may
-  differ by up to 1 (a loop boundary); it is counted and listed, not treated as an error.
+  The one known exception, stated in README.md, is `sequence` at the end of the timed frames: an element at a
+  loop boundary may be 0 in one library and 1 in the other (each within 1e-3); it is counted and listed.
 
 summary.csv, one line per (mode, backend, set, workload, n, metric):
   meat_median, lit_median, base_median   medians over rounds
@@ -79,14 +83,14 @@ def expected(mode, st, lib):
 def required(mode, st, work):
     """Metrics the gates judge for a row of this set, which every launch must have."""
     if mode == 'mem': return ['mem_managed_per_tween_B', 'retained_managed_B', 'mem_private_per_tween_B', 'retained_private_B']
-    alloc = ['alloc_per_frame_B', 'alloc_step_objects']
+    alloc = ['alloc_per_frame_B', 'alloc_step_objects', 'alloc_warmup_overlap']
     if work == 'idle-after-peak': return ['frame_med_us']
     if work == 'idle': return (['frame_med_us', 'frame_tmean_us'] if st == 'ui' else ['frame_med_us']) + alloc
     if st.startswith('mix.'): return ['frame_med_us', 'steady_frame_med_us', 'create_first_steady_us', 'overlaps', 'overlaps_late', 'late_active',
-                                      'alloc_late_per_frame_B', 'alloc_late_step_objects', 'cold_create_first_us', 'cold_cpu_cycles',
-                                      'warmup_done_before_create'] + alloc
+                                      'alloc_late_per_frame_B', 'alloc_late_step_objects', 'alloc_late_warmup_overlap', 'cold_create_first_us', 'cold_cpu_cycles',
+                                      'warmup_done_before_create', 'warmup_after_create_us'] + alloc
     if st == 'ui': return ['frame_med_us', 'frame_tmean_us', 'frame_p95_us', 'frame_max_us', 'create_warm_us'] + alloc + (['frame_mean_us'] if work == 'ui-screen' else [])
-    if st.startswith('cold.'): return ['frame_med_us', 'cold_create_first_us', 'cold_cpu_cycles', 'warmup_done_before_create']
+    if st.startswith('cold.'): return ['frame_med_us', 'cold_create_first_us', 'cold_cpu_cycles', 'warmup_done_before_create', 'warmup_after_create_us']
     if st in ('scale', 'info', 'scale64k'): return ['frame_med_us'] + alloc
     return ['frame_med_us']
 def floats_per(work, n):
@@ -113,7 +117,8 @@ for m, b, s, l, k in plan: groups.setdefault((m, b, s, int(k)), set()).add(l)
 for (m, b, s, k), libs in sorted(groups.items()):
     if not {'meat', 'lit'} <= libs: errors.append('plan: %s lacks %s' % ((m, b, s, k), sorted({'meat', 'lit'} - libs)))
     if m == 'loop' and s == 'ui' and 'base' not in libs: errors.append('plan: %s lacks base' % ((m, b, s, k),))
-    if m == 'mem' and '.' in s:
+    if m == 'mem' and '.' not in s: errors.append('plan: memory set %s has no size (v3-ui.64000, v3-ui.128000)' % s)
+    elif m == 'mem':
         w_, n_ = s.split('.', 1)
         other = '%s.%s' % (w_, '128000' if n_ == '64000' else '64000')
         if (m, b, other, k) not in groups: errors.append('plan: %s has no %s launch' % ((m, b, s, k), other))
@@ -121,7 +126,8 @@ for (m, b, s, k), libs in sorted(groups.items()):
 data = {}   # (mode, be, set, round, lib) -> {(work, n, metric): value}
 allocmode = {}  # (mode, be, set, round, lib) -> how the launch counted allocations (thread, monoused, none)
 control = {}    # (mode, be, set, round, lib) -> (small objects until the counter moved, -1 never; its step in bytes)
-warmup = {}     # (mode, be, set, round, lib) -> the warm-up wait's state (finished, timeout, unavailable, nowait)
+warmup = {}     # (mode, be, set, round, lib) -> the warm-up wait's state (finished, nothread, timeout, unavailable, nowait)
+timing = {}     # (mode, be, set, round, lib) -> loop or manual
 built = {}      # (mode, be, set, round, lib) -> the backend the player was built for
 for path in sorted(glob.glob(os.path.join(run, '*.csv'))):
     base = os.path.basename(path)
@@ -145,6 +151,7 @@ for path in sorted(glob.glob(os.path.join(run, '*.csv'))):
             control[(mode, be, st, int(k), lib)] = (small, step)
             continue
         if r[0] == '#warmup': warmup[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
+        if r[0] == '#timing': timing[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
         if r[0] == '#built_backend': built[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
         if r[0].startswith('#'): continue
         if len(r) != 6: errors.append(base + ': bad row ' + ','.join(r)); continue
@@ -159,10 +166,17 @@ for path in sorted(glob.glob(os.path.join(run, '*.csv'))):
 for key, m in sorted(allocmode.items()):
     if key[0] == 'alloc' and m == 'none': errors.append('%s: an alloc launch that could not count allocations' % (key,))
 for key in sorted(data):
+    if key not in allocmode: errors.append('%s: no #runtime header (how allocations were counted)' % (key,))
     if built.get(key) != key[1]: errors.append('%s: the player was built for %s' % (key, built.get(key, '(not recorded)')))
-    # LitMotion, the floor and every memory launch measure after MeatMotion's warm-up thread has finished.
-    if (key[4] in ('lit', 'base') or key[0] == 'mem') and warmup.get(key) != 'finished':
-        errors.append('%s: the warm-up wait ended %s, not finished' % (key, warmup.get(key, '(not recorded)')))
+    # Gates are taken from the player-loop timing only (run.sh's); manual mode times the workload's own work too.
+    if timing.get(key) != 'loop': errors.append('%s: timing %s, not loop' % (key, timing.get(key, '(not recorded)')))
+    # LitMotion, the floor and every memory launch measure after MeatMotion's warm-up thread has finished, or
+    # where no such thread ran; MeatMotion's own timing launches do not wait (nowait).
+    if key[4] in ('lit', 'base', 'basew') or key[0] == 'mem':
+        if warmup.get(key) not in ('finished', 'nothread'):
+            errors.append('%s: the warm-up wait ended %s, not finished' % (key, warmup.get(key, '(not recorded)')))
+    elif warmup.get(key) not in ('nowait', 'finished', 'nothread'):
+        errors.append('%s: warm-up state %s' % (key, warmup.get(key, '(not recorded)')))
     for (work, n, metric), v in data[key].items():
         if metric in ('mem_managed_per_tween_B', 'mem_private_per_tween_B') and v <= 0:
             errors.append('%s: %s %d %s is %g (memory that did not grow: a failed reading)' % (key, work, n, metric, v))
@@ -177,7 +191,8 @@ for (mode, be, st, k, lib), rows in sorted(data.items()):
             if lib == 'base' and metric not in ('frame_med_us', 'frame_mean_us', 'frame_tmean_us'): continue  # the floor is only timed
             if (work, n, metric) not in rows: errors.append('%s: expected row %s %d (%s) missing' % ((mode, be, st, k, lib), work, n, metric))
     if mode == 'mem':
-        mw, mn = (st.split('.', 1) + ['64000'])[:2]  # v3-ui.64000 (v3-ui alone: runs before 12/2026, 64,000)
+        if '.' not in st: continue  # reported with the plan
+        mw, mn = st.split('.', 1)
         for metric in required(mode, st, ''):
             if (mw, int(mn), metric) not in rows: errors.append('%s: memory row %s %s %s missing' % ((mode, be, st, k, lib), mw, mn, metric))
 for g in sorted({k[:3] for k in data}):
@@ -189,6 +204,7 @@ for g in sorted({k[:3] for k in data}):
             errors.append('%s: %s missing' % (k, key))
 
 cells = {}
+warm_voids = []  # allocation windows MeatMotion's warm-up thread overlapped (void, listed)
 for (mode, be, st, k, lib), rows in data.items():
     for (work, n, metric), v in rows.items():
         if metric in METRICS: cells.setdefault((mode, be, st, work, n, metric), {}).setdefault(k, {})[lib] = v
@@ -196,12 +212,22 @@ for (mode, be, st, k, lib), rows in data.items():
         for heap, gc in (('heap_per_tween_B', 'create_warm_gc0'), ('heap_cold_per_tween_B', 'create_cold_gc0')):
             if metric == heap and rows.get((work, n, gc), 0) > 0: cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
         # allocations of a launch that could not count them are not values
-        # A count below 0 (the heap shrank: a collection) or one after which the counter no longer moved for small
-        # objects is not a value either.
-        if metric in ('alloc_per_frame_B', 'alloc_late_per_frame_B'):
-            step = rows.get((work, n, 'alloc_late_step_objects' if metric == 'alloc_late_per_frame_B' else 'alloc_step_objects'), -1)
-            if allocmode.get((mode, be, st, k, lib), 'none') == 'none' or control.get((mode, be, st, k, lib), (-1, -1))[0] < 0 or v < 0 or step < 0:
+        # In a launch that counted: a window MeatMotion's warm-up thread overlapped is void (the thread's own
+        # allocations may count: CoreCLR's counter sees every thread), listed in warm_voids; a count below 0 (the
+        # heap shrank: a collection) or one after which the counter no longer moved is an error of the run.
+        if metric in ('alloc_per_frame_B', 'alloc_late_per_frame_B') and allocmode.get((mode, be, st, k, lib), 'none') != 'none':
+            late = metric == 'alloc_late_per_frame_B'
+            step = rows.get((work, n, 'alloc_late_step_objects' if late else 'alloc_step_objects'), -1)
+            overlap = rows.get((work, n, 'alloc_late_warmup_overlap' if late else 'alloc_warmup_overlap'), 1)
+            if control.get((mode, be, st, k, lib), (-1, -1))[0] < 0 or v < 0 or step < 0:
+                errors.append('%s: %s %d %s = %g is not a count (counter control %s, step after the window %g)'
+                              % ((mode, be, st, k, lib), work, n, metric, v, control.get((mode, be, st, k, lib)), step))
                 cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
+            elif overlap != 0:
+                warm_voids.append((mode, be, st, k, lib, work, n, metric))
+                cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
+        elif metric in ('alloc_per_frame_B', 'alloc_late_per_frame_B'):
+            cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
         if metric == 'cold_cpu_cycles' and v < 0: cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
 
 def verdict(metric, ms, ls):
@@ -308,11 +334,16 @@ for (mode, be, st, work, n, metric), s in sorted(summary.items()):
 # Rows whose allocations no launch counted (Mono and IL2CPP outside the alloc launches): n/a, listed.
 # 0 B per frame: meat alone, in every round its own launch counted (LitMotion's count does not matter here). A value
 # above 0 in any counted round fails; no value above 0 but a round not counted (or none counted) is n/a.
-# Which window: frames 60-299 for every row but mix50k-recreate (mix50k-run's finite tweens all run then, and its
-# storage does not grow); mix50k-recreate 30 s after its steady creation, when its storage has stopped growing, with
-# the frames 60-299 (while it grows) disclosed. One gate per row over the loop and alloc launches that counted;
-# the counter's step after the window (small objects before it moved) is part of the check's text.
+# Which window: mix50k-recreate 30 s after its steady creation, when its storage has stopped growing (240 frames),
+# with the frames 60-299 (while it grows) disclosed; the other mix rows their frames 60-299 (mix50k-run's finite
+# tweens all run then); every other row its 240 measured frames after the warm-up frames. One gate per row over the
+# loop and alloc launches that counted. "total" counts every byte; a heap counter (monoused) moves in steps, so up to
+# one step (alloc_small_step bytes) in a window could go unseen: the check's text states it. The counter's step
+# after the window (small objects before it moved) shows it still moved there.
 def alloc_window(st, work): return 'alloc_late_per_frame_B' if work.startswith('mix50k-recreate') else 'alloc_per_frame_B'
+def window_text(st, work):
+    if work.startswith('mix50k-recreate'): return '240 frames, 30 s after the steady creation'
+    return 'frames 60-299' if st.startswith('mix.') else 'the 240 measured frames'
 byrow = {}
 for (mode, be, st, work, n, metric), byround in cells.items():
     if mode not in ('loop', 'alloc') or work in ALLOC_EXEMPT or work == 'idle-after-peak': continue
@@ -333,19 +364,23 @@ for (be, st, work, n), vals in sorted(byrow.items()):
     worst = max(seen) if seen else None
     void = len(seen) < len(vals)
     ok = False if worst is not None and worst > 0 else (None if void or worst is None else True)
+    modes = sorted({allocmode.get((m, be, st, k, 'meat')) for m, k, _ in vals})
+    hide = max([control.get((m, be, st, k, 'meat'), (-1, -1))[1] for m, k, _ in vals if allocmode.get((m, be, st, k, 'meat')) == 'monoused'] or [0])
+    resolution = 'every byte counted' if not hide else 'up to %d B in the window (%.0f B per frame) could go unseen' % (hide, hide / 240)
     gate('U1' if st == 'ui' else 'U3', be, '%s %s %d' % (st, work, n),
-         '0 B per frame (%s; %d of %d counted launches valid; counter %s, step up to %s small objects)'
-         % ('30 s after the steady creation' if alloc_window(st, work) == 'alloc_late_per_frame_B' else 'frames 60-299', len(seen), len(vals), '/'.join(sorted({allocmode.get((m, be, st, k, 'meat')) for m, k, _ in vals})), int(steps.get((be, st, work, n), 0)) or '?'),
+         'no allocation seen (%s; %d of %d counted launches valid; counter %s: %s; after the window it moved within %s small objects)'
+         % (window_text(st, work), len(seen), len(vals), '/'.join(modes), resolution, int(steps.get((be, st, work, n), 0)) or '?'),
          worst, 0, ok)
     if alloc_window(st, work) == 'alloc_late_per_frame_B':
         grow = [c for c in [cells.get((m, be, st, work, n, 'alloc_per_frame_B')) for m in ('loop', 'alloc')] if c]
         gm = [v['meat'] for c in grow for v in c.values() if 'meat' in v and not math.isnan(v['meat'])]
         gl = [v['lit'] for c in grow for v in c.values() if 'lit' in v and not math.isnan(v['lit'])]
-        gate('U3', be, '%s %s %d' % (st, work, n), 'allocation while the storage grows (frames 60-299), disclosed: meat %s, lit %s B per frame'
+        gate('U3', be, '%s %s %d' % (st, work, n), 'allocation while the storage grows (frames 60-299 after the steady creation), disclosed: meat %s, lit %s B per frame'
              % (statistics.median(gm) if gm else '?', statistics.median(gl) if gl else '?'), statistics.median(gm) if gm else None, '', None)
-for (mode, be, st, work, n, metric) in sorted(summary):
-    if mode == 'loop' and metric == 'frame_med_us' and work not in ALLOC_EXEMPT and work != 'idle-after-peak' and (be, st, work, n) not in byrow:
-        gate('U1' if st == 'ui' else 'U3', be, '%s %s %d' % (st, work, n), '0 B per frame (allocations not counted)', None, 0, None)
+# A row that no launch counted (or whose counted launch lacks the value): n/a, listed once.
+for (be, st, work, n) in sorted({(k[1], k[2], k[3], k[4]) for k in summary if k[0] in ('loop', 'alloc') and k[5] == 'frame_med_us'}):
+    if work not in ALLOC_EXEMPT and work != 'idle-after-peak' and (be, st, work, n) not in byrow:
+        gate('U1' if st == 'ui' else 'U3', be, '%s %s %d' % (st, work, n), 'no allocation seen (allocations not counted)', None, 0, None)
 # Memory while running, per tween: the difference between the 128,000 and the 64,000 launches of a round, over
 # 64,000 tweens (memory a library had committed and free before cancels out); managed and private bytes.
 for be in sorted({k[1] for k in data if k[0] == 'mem'}):
@@ -397,7 +432,7 @@ for (mode, be, st, k, lib), rows in sorted(data.items()):
                 # other: only such elements (one value near 0, the other near 1) are let through, every other element
                 # keeps the usual tolerance.
                 swapped = [(p, q) for p, q in zip(x, y) if abs(p - q) > TOL]
-                if all(min(p, q) <= TOL and abs(max(p, q) - 1) <= TOL for p, q in swapped):
+                if all(min(abs(p), abs(q)) <= TOL and abs(max(p, q) - 1) <= TOL and abs(min(p, q)) <= TOL for p, q in swapped):
                     boundary.append((os.path.relpath(fm, run), len(swapped)))
                 else: errors.append('values differ by %g: %s' % (diff, os.path.relpath(fm, run)))
             else: errors.append('values differ by %g: %s' % (diff, os.path.relpath(fm, run)))
@@ -406,6 +441,8 @@ print('dump pairs compared:', compared, 'largest difference within tolerance:', 
 for o in boundary: print('  boundary', o)
 verdicts = [s['verdict'] for k, s in summary.items() if k[5] == 'frame_med_us' and s['verdict']]
 print('frame_med_us verdicts: loss %d, tie %d, win %d' % (verdicts.count('loss'), verdicts.count('tie'), verdicts.count('win')))
+print('allocation windows void because the warm-up thread was running:', len(warm_voids))
+for o in warm_voids[:20]: print('  warm-up overlap', o)
 print('gates: %d checks, %d failed, %d n/a' % (len(gates), sum(1 for g in gates if g[-1] == 'FAIL'), sum(1 for g in gates if g[-1] == 'n/a')))
 for g in gates:
     if g[-1] == 'FAIL': print('  FAIL', g[0], g[1], g[2], g[3], g[4])

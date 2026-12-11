@@ -15,8 +15,8 @@
 #   w1/w3/w7 (IL2CPP only, WORKER_ROUNDS rounds): the 64,000-tween scale rows and the two gate mix rows with
 #          JobWorkerCount 1, 3 and 7 for both libraries, in place of the phones this machine is not
 #   mem  : 64,000 and 128,000 Vector3 tweens (v3-ui.64000, v3-ui.128000), each in a fresh process: managed memory and
-#          private bytes while they run and after; gate U3 judges the 64,000 to 128,000 difference per tween (memory a
-#          library had committed and free before the first 64,000 cancels out) and what is kept after the end
+#          private bytes while they run and after; gate U3 judges the memory per tween at each size and what is kept
+#          after the end; the 64,000 to 128,000 difference per tween is disclosed
 #   alloc (Mono and IL2CPP, round 1): the ui, scale and info sets and the two gate mix rows with automatic GC off, which those runtimes need to
 #          count allocations (AUDIT_ALLOC); CoreCLR counts them in every launch
 # In a round both libraries run in separate launches with the same seed: meat first in even rounds, lit first in
@@ -87,6 +87,7 @@ for (( k = 1; k <= ROUNDS; k++ )); do
     fi
   done
 done
+[ ${#plan[@]} -gt 0 ] || { echo "these settings select no launch (BACKENDS=$BACKENDS SETS=$SETS ROUNDS=$ROUNDS)" >&2; exit 1; }
 printf '%s\n' "${plan[@]}" > "$O/plan.txt"
 
 one() { # mode backend set lib round
@@ -101,6 +102,10 @@ one() { # mode backend set lib round
   env "${extra[@]}" AUDIT_LOOP=1 AUDIT_SOURCE=$SOURCE AUDIT_SEED=$k AUDIT_CSV="$(cygpath -w "$out.csv")" AUDIT_DUMP="$(cygpath -w "$O/dump-$mode-$be-$set-$k")" \
     AUDIT_LIB=$lib AUDIT_BACKEND=$be AUDIT_WARM=0.5 AUDIT_WARMFRAMES=30 AUDIT_FRAMES=240 \
     timeout 2400 ./Build-$be$SUFFIX/Audit.exe -batchmode -nographics -logFile "$(cygpath -w "$out.log")" </dev/null >/dev/null 2>&1
-  echo "$mode $be $set $lib $k exit=$? $(date +%H:%M:%S)" >> "$O/progress.txt"
+  local rc=$?
+  echo "$mode $be $set $lib $k exit=$rc $(date +%H:%M:%S)" >> "$O/progress.txt"
+  return $rc
 }
-while read -r mode be set lib k; do one $mode $be $set $lib $k; done < "$O/plan.txt"
+failed=0
+while read -r mode be set lib k; do one $mode $be $set $lib $k || failed=$((failed + 1)); done < "$O/plan.txt"
+if [ $failed -gt 0 ]; then echo "$failed launches did not exit with 0 (progress.txt)" >&2; exit 1; fi

@@ -22,9 +22,9 @@ namespace MeatMotion
     {
         static int started;
 
-        // The Stopwatch timestamp at which the thread finished, 0 until then; also set when there is no thread
-        // (the editor, Web players, a thread that could not start). Read by the audit harness (benchmarks/Audit),
-        // which records whether a cold creation raced the thread.
+        // The Stopwatch timestamp at which the thread finished, 0 until then, -1 when no thread runs (the editor,
+        // Web players, a thread that could not start). Read by the audit harness (benchmarks/Audit), which records
+        // whether a cold creation raced the thread.
         internal static long FinishedAt;
 
         internal static void Start()
@@ -44,10 +44,10 @@ namespace MeatMotion
             }
             catch (Exception) // Everything is compiled and looked up on first use instead.
             {
-                Volatile.Write(ref FinishedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+                Volatile.Write(ref FinishedAt, -1);
             }
 #else
-            Volatile.Write(ref FinishedAt, System.Diagnostics.Stopwatch.GetTimestamp());
+            Volatile.Write(ref FinishedAt, -1);
 #endif
         }
 

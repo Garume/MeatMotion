@@ -8,19 +8,28 @@ $project = $PSScriptRoot
 if ($Backends.Count -eq 1) { $Backends = $Backends[0].Split(',') }
 # Git's bash (the scripts need Git Bash's py and cygpath; "bash" on PATH may be WSL's, which cannot read these paths).
 $git = (Get-Command git -ErrorAction SilentlyContinue).Source
-$bash = if ($git) { @((Join-Path (Split-Path (Split-Path $git)) 'bin\bash.exe'), (Join-Path (Split-Path (Split-Path (Split-Path $git))) 'bin\bash.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1 }
+# Next to git.exe (cmd\ or bin\, or mingw64\bin\), or found from git's own exec path (a shim, such as scoop's).
+$exec = if ($git) { (& git --exec-path 2>$null) -replace '/', '\' }
+$bash = if ($git) { @((Join-Path (Split-Path (Split-Path $git)) 'bin\bash.exe'), (Join-Path (Split-Path (Split-Path (Split-Path $git))) 'bin\bash.exe'),
+                      $(if ($exec) { Join-Path (Split-Path (Split-Path (Split-Path $exec))) 'bin\bash.exe' })) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1 }
 if (!$bash) { throw "Git Bash not found (bin\bash.exe next to git's directory)" }
-# Unity resolves the packages when it opens the project. Open it once first when there is nothing resolved yet (a
-# fresh checkout), when the lock is not for the LitMotion commit the manifest asks for, or when the cache holds
-# more than one LitMotion (stale copies are removed first: Unity fetches the package again). stamp.sh reads both.
-$caches = @(Get-ChildItem "$project/Library/PackageCache" -Directory -Filter 'com.annulusgames.lit-motion@*' -ErrorAction SilentlyContinue)
+# Unity resolves the packages when it opens the project. Resolve from scratch (no lock, no LitMotion in the
+# cache, so Unity fetches the commit the manifest asks for) when nothing is resolved yet (a fresh checkout), when
+# the lock is not for that commit, or when the cache holds more than one LitMotion; then require exactly that: one
+# LitMotion in the cache and a lock for the manifest's commit. stamp.sh reads both. (The cache's directory does
+# not name its commit: a copy edited by hand under a matching lock is not detected.)
+function Get-LitCaches { @(Get-ChildItem "$project/Library/PackageCache" -Directory -Filter 'com.annulusgames.lit-motion@*' -ErrorAction SilentlyContinue) }
+function Get-LitLocked { if (Test-Path "$project/Packages/packages-lock.json") { (Get-Content "$project/Packages/packages-lock.json" -Raw | ConvertFrom-Json).dependencies.'com.annulusgames.lit-motion'.hash } }
 $want = [regex]::Match((Get-Content "$project/Packages/manifest.json" -Raw), '"com\.annulusgames\.lit-motion"\s*:\s*"[^"]*#([0-9a-f]+)"').Groups[1].Value
-$locked = if (Test-Path "$project/Packages/packages-lock.json") { (Get-Content "$project/Packages/packages-lock.json" -Raw | ConvertFrom-Json).dependencies.'com.annulusgames.lit-motion'.hash }
-if ($caches.Count -gt 1) { $caches | Remove-Item -Recurse -Force; $caches = @() }
-if ($caches.Count -eq 0 -or !$locked -or $locked -ne $want) {
+if (!$want) { throw "Packages/manifest.json does not ask for a LitMotion commit (...#<commit>)" }
+$caches = Get-LitCaches
+if ($caches.Count -ne 1 -or (Get-LitLocked) -ne $want) {
+    $caches | Remove-Item -Recurse -Force
+    Remove-Item "$project/Packages/packages-lock.json" -Force -ErrorAction SilentlyContinue
     $p = Start-Process $Editor -WindowStyle Hidden -ArgumentList "-batchmode -nographics -quit -projectPath `"$project`" -logFile `"$project/resolve.log`"" -PassThru
     $p.WaitForExit()
     if ($p.ExitCode -ne 0) { throw "Unity could not open the project to resolve packages. See $project/resolve.log" }
+    if ((Get-LitCaches).Count -ne 1 -or (Get-LitLocked) -ne $want) { throw "after resolving, the cache or the lock is not LitMotion $want. See $project/resolve.log" }
 }
 foreach ($backend in $Backends) {
     $env:MEAT_BACKEND = $backend
