@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using MeatMotion.Collections;
 using MeatMotion.Adapters;
 using UnityEngine;
@@ -15,6 +16,7 @@ namespace MeatMotion
         Easing ease;
         AnimationCurve curve;
         MotionTiming timing;
+        Action<int> onLoop;
         bool immediate, cancelOnError;
         Action complete, cancel;
         MotionWorld scheduler;
@@ -22,7 +24,7 @@ namespace MeatMotion
         string debugName;
         internal MotionTimeKind TimeKind;
 
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal FloatMotionBuilder(float from, float to, float duration) : this()
         {
             MotionWorld.CheckTime(duration, nameof(duration));
@@ -34,6 +36,7 @@ namespace MeatMotion
         }
 
         // Initializes a builder whose fields are all zero.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Start(float duration)
         {
             to = 1f;
@@ -63,46 +66,72 @@ namespace MeatMotion
             return this;
         }
 
-        public FloatMotionBuilder WithEase(Easing easing)
-        {
-            EaseUtility.CheckBuiltin(easing);
-            ease = easing;
-            return this;
-        }
-
-        public FloatMotionBuilder WithEase(Ease ease)
-        {
-            if (ease == Ease.CustomAnimationCurve) throw new ArgumentException("Specify the AnimationCurve instance.", nameof(ease));
-            return WithEase(EaseUtility.Builtin(ease));
-        }
-
-        public FloatMotionBuilder WithEase(AnimationCurve animationCurve)
-        {
-            curve = animationCurve ?? throw new ArgumentNullException(nameof(animationCurve));
-            ease = Easing.CustomAnimationCurve;
-            return this;
-        }
-
+        public FloatMotionBuilder WithEase(Easing easing) { SetEase(easing); return this; }
+        public FloatMotionBuilder WithEase(Ease ease) { SetEase(ease); return this; }
+        public FloatMotionBuilder WithEase(AnimationCurve animationCurve) { SetEase(animationCurve); return this; }
         public FloatMotionBuilder WithImmediateBind(bool enabled = true) { immediate = enabled; return this; }
         public FloatMotionBuilder WithCancelOnError(bool enabled = true) { cancelOnError = enabled; return this; }
         public FloatMotionBuilder WithDelay(float delay, DelayType delayType = DelayType.FirstLoop, bool skipValuesDuringDelay = true)
+        {
+            SetDelay(delay, delayType, skipValuesDuringDelay);
+            return this;
+        }
+        public FloatMotionBuilder WithLoops(int loops, LoopType loopType = LoopType.Restart) { SetLoops(loops, loopType); return this; }
+        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { onLoop += callback; return this; }
+        public FloatMotionBuilder WithOnComplete(Action action) { complete += action; return this; }
+        public FloatMotionBuilder WithDebugName(string debugName) { this.debugName = debugName; return this; }
+        public FloatMotionBuilder WithOnCancel(Action action) { cancel += action; return this; }
+
+        // What the With methods set, for MotionBuilder, which keeps this builder in its pooled buffer and
+        // changes it there: calling the With methods instead returned a copy of it (about a hundred
+        // bytes with references) that was thrown away, once per call, and twice for WithEase(Ease).
+        // On Mono those copies made configuring a Vector3 motion (Create, WithEase, WithScheduler,
+        // WithDelay, WithLoops) take 156 ns, against 70 ns in LitMotion.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetEase(Easing easing)
+        {
+            EaseUtility.CheckBuiltin(easing);
+            ease = easing;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetEase(Ease value)
+        {
+            if (value == Ease.CustomAnimationCurve) ThrowCustomEase();
+            SetEase(EaseUtility.Builtin(value));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowCustomEase() => throw new ArgumentException("Specify the AnimationCurve instance.", "ease");
+
+        internal void SetEase(AnimationCurve animationCurve)
+        {
+            curve = animationCurve ?? throw new ArgumentNullException(nameof(animationCurve));
+            ease = Easing.CustomAnimationCurve;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetDelay(float delay, DelayType delayType, bool skipValuesDuringDelay)
         {
             MotionWorld.CheckTime(delay, nameof(delay));
             timing.Delay = delay;
             timing.DelayType = delayType;
             timing.SkipDelay = skipValuesDuringDelay;
-            return this;
         }
-        public FloatMotionBuilder WithLoops(int loops, LoopType loopType = LoopType.Restart)
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void SetLoops(int loops, LoopType loopType)
         {
             timing.Loops = loops;
             timing.LoopType = loopType;
-            return this;
         }
-        public FloatMotionBuilder WithOnLoopComplete(Action<int> callback) { timing.OnLoop += callback; return this; }
-        public FloatMotionBuilder WithOnComplete(Action action) { complete += action; return this; }
-        public FloatMotionBuilder WithDebugName(string debugName) { this.debugName = debugName; return this; }
-        public FloatMotionBuilder WithOnCancel(Action action) { cancel += action; return this; }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetImmediateBind(bool enabled) => immediate = enabled;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetCancelOnError(bool enabled) => cancelOnError = enabled;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnLoopComplete(Action<int> callback) => onLoop += callback;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnComplete(Action action) => complete += action;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void AddOnCancel(Action action) => cancel += action;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)] internal void SetDebugName(string name) => debugName = name;
 
         public MotionHandle RunWithoutBinding()
         {
@@ -213,18 +242,27 @@ namespace MeatMotion
         internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot)
             => CreateNode(world, snapshot, TimeKind);
 
-        internal MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, out int slot)
-            => CreateNode(world, snapshot, TimeKind, out slot);
+        internal int CreateSlot(MotionWorld world, CurveSnapshot snapshot) => CreateSlot(world, snapshot, TimeKind);
 
         MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind) =>
-            CreateNode(world, snapshot, kind, out _);
+            world.NodeAt(CreateSlot(world, snapshot, kind));
 
-        // Reaches the new motion's data through its slot and only writes its node (MotionWorld.Rent).
-        MotionNode CreateNode(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind, out int slot)
+        // Reaches the new motion through its slot (MotionWorld.Rent): it has a node only if the slot
+        // had one, or once it has callbacks or a debug name.
+        int CreateSlot(MotionWorld world, CurveSnapshot snapshot, MotionTimeKind kind)
         {
-            bool timed = timing.NeedsTimeline || duration == 0;
-            var node = world.Rent(timed ? timing.Total : duration, out slot);
-            if (timed) node.Timing = timing;
+            bool timed = timing.NeedsTimeline || onLoop != null || duration == 0;
+            world.Rent(timed ? timing.Total : duration, out int slot);
+            if (timed)
+            {
+                // The loop callback goes to the world (MotionWorld.LoopCallbacks), not a node.
+                world.Timings[slot] = timing;
+                if (onLoop != null)
+                {
+                    world.SetLoopCallback(slot, onLoop);
+                    world.States[slot].Flags |= SlotFlags.LoopCallback;
+                }
+            }
             ref var data = ref world.Data[slot];
             data.TimeKind = kind;
             if (kind != MotionTimeKind.Time) world.SetTime(slot, 0);
@@ -235,16 +273,20 @@ namespace MeatMotion
             data.Ease = ease;
             if (snapshot != null) data.Curve = snapshot;
             // New and reclaimed slots have no callbacks or debugger name.
-            if (debugName != null) node.DebugName = debugName;
-            if (complete != null) node.OnComplete = complete;
-            if (cancel != null) node.OnCancel = cancel;
-            if (complete != null || cancel != null) world.Hook(slot);
-            return node;
+            if (debugName != null) world.NodeAt(slot).DebugName = debugName;
+            if (complete != null || cancel != null)
+            {
+                // In the world's arrays, not a node (MotionWorld.Completions, Cancellations).
+                if (complete != null) world.SetCallback(ref world.Completions, slot, complete);
+                if (cancel != null) world.SetCallback(ref world.Cancellations, slot, cancel);
+                world.HookCallbacks(slot);
+            }
+            return slot;
         }
 
         MotionHandle Register(MotionWorld world, MotionTimeKind kind, CurveSnapshot snapshot, object state, Delegate setter)
         {
-            CreateNode(world, snapshot, kind, out int slot);
+            int slot = CreateSlot(world, snapshot, kind);
             ref var data = ref world.Data[slot];
             data.State = state;
             data.Setter = setter;

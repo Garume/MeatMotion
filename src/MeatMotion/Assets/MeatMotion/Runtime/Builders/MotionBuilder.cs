@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using MeatMotion.Adapters;
 using Unity.Collections.LowLevel.Unsafe;
 using UnityEngine;
@@ -32,9 +33,22 @@ namespace MeatMotion
         [ThreadStatic] static Buffer pool;
         Buffer buffer;
         readonly ulong generation;
-        Buffer Active => buffer != null && buffer.Generation == generation ? buffer :
-            throw new InvalidOperationException("Motion builder is uninitialized, disposed or already bound.");
-        ref FloatMotionBuilder Clock => ref Active.Settings.Clock;
+        // Mono inlines neither a method that throws nor, by default, one over 20 bytes of IL, so the
+        // configuration methods each made three calls (Clock, Active and the clock's setter) before the
+        // throw moved out and they were marked for inlining.
+        Buffer Active
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get
+            {
+                var active = buffer;
+                if (active == null || active.Generation != generation) ThrowInvalid();
+                return active;
+            }
+        }
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowInvalid() => throw new InvalidOperationException("Motion builder is uninitialized, disposed or already bound.");
+        ref FloatMotionBuilder Clock { [MethodImpl(MethodImplOptions.AggressiveInlining)] get => ref Active.Settings.Clock; }
         internal TOptions Options => Active.Settings.Options;
         internal void ImportEase(Ease ease, AnimationCurve curve) => Clock.ImportEase(ease, curve);
         public MotionSettings<TValue, TOptions> ToMotionSettings()
@@ -44,7 +58,9 @@ namespace MeatMotion
         }
         static readonly bool NativeFloat = typeof(TAdapter) == typeof(FloatMotionAdapter);
         // Bindings with a class target share this track type; reserved storage makes one per slot.
-        internal static Func<ValueTrack> ReservedTrack => NativeFloat ? null : ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Create;
+        internal static Func<ValueTrack> ReservedTrack => NativeFloat ? null :
+            ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Appends ? reserveStore : ValueTrack<TValue, TOptions, TAdapter, SinkObj<TValue>>.Create;
+        static readonly Func<ValueTrack> reserveStore = () => ValueStore<TValue, TOptions, TAdapter, SinkObj<TValue>>.Prototype;
 #if !UNITY_EDITOR
         // A scheduler keeps the world of this motion type until that world is disposed.
         static WorldScheduler resolvedScheduler;
@@ -118,87 +134,101 @@ namespace MeatMotion
             return ref clock;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(MotionWorld world)
         {
             Active.Settings.Scheduler = world;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(IMotionScheduler scheduler)
         {
             Active.Settings.Scheduler = scheduler;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Easing easing)
         {
-            Clock.WithEase(easing);
+            Clock.SetEase(easing);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(Ease ease)
         {
-            Clock.WithEase(ease);
+            Clock.SetEase(ease);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithEase(AnimationCurve animationCurve)
         {
-            Clock.WithEase(animationCurve);
+            Clock.SetEase(animationCurve);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithLoops(int loops, LoopType loopType = LoopType.Restart)
         {
-            Clock.WithLoops(loops, loopType);
+            Clock.SetLoops(loops, loopType);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithDelay(float delay, DelayType delayType = DelayType.FirstLoop, bool skipValuesDuringDelay = true)
         {
-            Clock.WithDelay(delay, delayType, skipValuesDuringDelay);
+            Clock.SetDelay(delay, delayType, skipValuesDuringDelay);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithImmediateBind(bool immediateBind = true)
         {
-            Clock.WithImmediateBind(immediateBind);
+            Clock.SetImmediateBind(immediateBind);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnCancel(Action callback)
         {
-            Clock.WithOnCancel(callback);
+            Clock.AddOnCancel(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithDebugName(string debugName)
         {
-            Clock.WithDebugName(debugName);
+            Clock.SetDebugName(debugName);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnComplete(Action callback)
         {
-            Clock.WithOnComplete(callback);
+            Clock.AddOnComplete(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOnLoopComplete(Action<int> callback)
         {
-            Clock.WithOnLoopComplete(callback);
+            Clock.AddOnLoopComplete(callback);
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithOptions(TOptions options)
         {
             Active.Settings.Options = options;
             return this;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionBuilder<TValue, TOptions, TAdapter> WithCancelOnError(bool cancelOnError = true)
         {
-            Clock.WithCancelOnError(cancelOnError);
+            Clock.SetCancelOnError(cancelOnError);
             return this;
         }
 
@@ -343,18 +373,32 @@ namespace MeatMotion
             }
             // Reaches the slot's data and track through the world's arrays: the node of a reused slot
             // and its track are rarely in the cache, and this only writes them.
-            var node = clock.CreateNode(world, snapshot, out int slot);
-            world.Hook(slot);
-            var tracks = world.Tracks;
-            ValueTrack<TValue, TOptions, TAdapter, TSink> track;
-            if (world.TrackKinds[slot] == ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId)
-                track = UnsafeUtility.As<ValueTrack, ValueTrack<TValue, TOptions, TAdapter, TSink>>(ref tracks[slot]);
-            else
+            int slot = clock.CreateSlot(world, snapshot);
+            // A float page must not end it on its own (FloatPages.EndPlain): its track holds the target.
+            world.HookTrack(slot);
+            if (ValueTrack<TValue, TOptions, TAdapter, TSink>.Appends)
             {
-                tracks[slot] = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
-                world.TrackKinds[slot] = ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId;
+                // The world's store of this type keeps the binding; a timeline page takes it now.
+                var store = ValueStore<TValue, TOptions, TAdapter, TSink>.For(world);
+                store.Set(slot, settings.From, settings.To, settings.Options, sink);
+                ref var stored = ref world.Data[slot];
+                stored.State = store;
+                stored.Setter = ValueStore<TValue, TOptions, TAdapter, TSink>.Marker;
+                stored.Stored = true;
+                if (!stored.Timed || ValueTrack<TValue, TOptions, TAdapter, TSink>.Pure) stored.Advance = MotionAdvance.Page;
+                ValuePages.Append<ValueStore<TValue, TOptions, TAdapter, TSink>>(world, slot);
+                return MotionDebugger.Scheduled(world, slot, settings.Scheduler);
             }
-            track.Node = node;
+            // A type check on the slot's track (one comparison with the sealed type): comparing a
+            // number per track type cost about 70 ns per motion on CoreCLR, more than the check itself.
+            var tracks = world.TrackArray();
+            ValueTrack<TValue, TOptions, TAdapter, TSink> track;
+            if (tracks[slot] is ValueTrack<TValue, TOptions, TAdapter, TSink> same)
+                track = same;
+            else
+                tracks[slot] = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
+            track.World = world;
+            track.Slot = slot;
             track.From = settings.From;
             track.To = settings.To;
             track.Options = settings.Options;

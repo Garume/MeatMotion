@@ -210,6 +210,7 @@ namespace MeatMotion
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Install()
         {
+            Warmup.Start();
             Clear();
             var loop = PlayerLoop.GetCurrentPlayerLoop();
             var entries = loop.subSystemList;

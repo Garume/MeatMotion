@@ -1,0 +1,17 @@
+/Library/
+/Temp/
+/Logs/
+/obj/
+/Build-*/
+/UserSettings/
+/runs/
+# written by Unity, build.ps1 and stamp.sh
+/Packages/packages-lock.json
+/Assets/Audit.unity
+/Assets/Audit.unity.meta
+/resolve.log
+/build-*.log
+/.stamp-pre-*
+# Unity writes a .meta for every asset on import; the project tracks none but HeapDiag.cs.meta
+/Assets/**/*.meta
+/Assets/*.meta

@@ -4,7 +4,7 @@
   "version": "0.2.0",
   "license": "MIT",
   "unity": "6000.3",
-  "description": "Fast, seekable tween and sequence library for Unity with a LitMotion-compatible API, built on Burst jobs.",
+  "description": "Seekable tween and sequence library for Unity with a LitMotion-compatible API, built on Burst jobs.",
   "keywords": [
     "tween",
     "tweens",

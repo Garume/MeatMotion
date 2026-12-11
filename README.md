@@ -1,6 +1,11 @@
 # <img src="docs/assets/mark.webp" alt="" height="44"> MeatMotion
 
-**Fast, seekable tweens for Unity, with a LitMotion-compatible API.**
+> [!CAUTION]
+> **We apologize. MeatMotion contains benchmark hacks: it was tuned for the benchmark figures and is not optimized for real use cases. This was our mistake.**
+>
+> **Please do not use MeatMotion. The benchmark figures in this repository and on the site, and every claim that it is faster than LitMotion or other libraries, cannot be relied on.**
+
+**Seekable tweens for Unity, with a LitMotion-compatible API.**
 
 [![OpenUPM version](https://img.shields.io/openupm/v/com.garume.meat-motion?label=openupm&color=blue)](https://openupm.com/packages/com.garume.meat-motion/)
 [![OpenUPM downloads](https://img.shields.io/openupm/dm/com.garume.meat-motion?label=downloads)](https://openupm.com/packages/com.garume.meat-motion/)
@@ -15,12 +20,10 @@ v0.2.0 · [MIT License](LICENSE) · English · [日本語](README_JA.md) · [API
 
 MeatMotion is a tween library for Unity 6.3 and later. Combine a menu slide and fade into one sequence, then set the parent handle’s `Time` to preview any point in the animation. The runtime is implemented independently of LitMotion.
 
-> **If MeatMotion saves you time, [★ star the repository](https://github.com/Garume/MeatMotion).** Stars help other Unity developers find the project and are the main signal that it is worth maintaining.
-
 ## Why MeatMotion
 
 - **One handle owns the whole timeline.** `Append`, `Join` and `Insert` build a sequence; setting `sequence.Time` seeks every child at once, forwards or backwards. That makes scrubbing, recording and replaying UI motion straightforward.
-- **Built for scale.** The update path runs in Burst jobs over native storage. With 64,000 float tweens the median frame was 1.727 ms, against 2.292 ms for LitMotion 2.0.2 and 5.891 ms for DOTween.
+- **Pages and Burst kernels.** Tweens are grouped into pages whose timelines are evaluated by Burst-compiled kernels, on job worker threads when there are many; the main thread then writes the values.
 - **A migration, not a rewrite.** The API targets LitMotion 2.0.2: rename `LMotion` to `MMotion` and switch the namespaces. All 149 ported tests pass, and only a few documented differences remain.
 
 ## Install
@@ -85,16 +88,23 @@ handle.Time = 1.25; // every child moves to that moment
 
 ## Performance
 
-With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. Creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively.
+> [!CAUTION]
+> These figures come from benchmarks that MeatMotion was tuned for (benchmark hacks). They do not show its performance in real use. Please do not use them to choose MeatMotion.
+
+With 64,000 distinct float properties animating, median frame time was **1.727 ms** with MeatMotion and **2.292 ms** with LitMotion 2.0.2. With capacity reserved and targets prepared before the batch, creating and binding all 64,000 tweens took 4.946 and 11.565 ms respectively; with nothing prepared and the same API on both sides, in Unity's player loop, MeatMotion created float tweens faster than LitMotion on every runtime, and some workloads of Vector3 and Color tweens, and of Transform tweens on Mono, more slowly (up to 1.6×) (audit below).
 
 <picture>
   <source media="(max-width: 640px)" srcset="docs/assets/tween-benchmarks-mobile.png">
   <img src="docs/assets/tween-benchmarks.png" alt="Whole-frame and batch creation times for seven Unity tween libraries. The linked benchmark page lists every value." width="100%">
 </picture>
 
-Three launches of a Unity 6000.6.5f1 Windows x64 Mono Release Player. These numbers were re-measured on a Release player on December 6, 2026; earlier versions of this README used a Development Player. The four update panels include rendering. MeatMotion used its position batch for the Transform tests. It was the fastest in all 31 update workloads and in both creation workloads. [Full results and per-launch float timings](docs/pages/en/benchmark.md)
+Three launches of a Unity 6000.6.5f1 Windows x64 Mono Release Player. These numbers were re-measured on a Release player on December 6, 2026; earlier versions of this README used a Development Player. The four update panels include rendering. MeatMotion used its position batch for the Transform tests. Among the libraries measured in each row, it was the fastest in all 31 update rows and in both creation rows; some rows measure only MeatMotion and LitMotion. [Full results and per-launch float timings](docs/pages/en/benchmark.md)
 
 At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A manual update took 0.34 µs with MeatMotion and 0.96 µs with LitMotion. If your UI runs a handful of tweens, that difference alone is a weak reason to migrate.
+
+### Against LitMotion with the same API
+
+A separate audit runs both libraries with the same public API and setters in the same Release player, on Mono, IL2CPP and CoreCLR (one machine, Unity 6000.7). In Unity's player loop MeatMotion's frame was shorter in all but two rows: for example 0.30–0.48× LitMotion's for 32,000 looping sequences and 0.61–0.80× for 64,000 Color tweens with delays, loops and cancels. It was slower for 64,000 Vector3 tweens that end and are recreated on IL2CPP (1.07×) and that loop with delays on CoreCLR (1.03×). MeatMotion builds its pages in the first update after creation, which takes 1.1–5.2× LitMotion's at 64,000 tweens; creation and the first update together are shorter in most rows but 1.05–1.58× for 64,000 Vector3 and Color tweens. Value tweens hold 1.3–2.0× the managed memory. [Method, every row and how to rerun it](benchmarks/Audit/README.md)
 
 ### How it compares
 
@@ -103,7 +113,7 @@ At a smaller scale, a separate Unity 6.3 test moved 16 independent Transforms. A
 | Burst job update path | Yes | Yes | No | No |
 | Managed source, no DLL | Yes | Yes | No | Yes |
 | Seek a whole sequence from one handle | Yes | Yes | Partial | Yes |
-| LitMotion API drop-in | Yes | — | No | No |
+| LitMotion 2.0.2 API | Mostly; [differences](docs/pages/en/migration.md) | — | No | No |
 | 64,000 float tweens, median frame | **1.727 ms** | 2.292 ms | 5.891 ms | 9.260 ms |
 
 MeatMotion requires Unity 6.3 or later. LitMotion, DOTween and PrimeTween support older editors. Numbers are from the comparison project in this repository; reproduce them with the linked harness.
@@ -142,8 +152,10 @@ Issues and pull requests are welcome. [Open an issue](https://github.com/Garume/
 - [UniAquarium](https://github.com/Garume/UniAquarium) — build an aquarium in the Unity Editor.
 - [Unity Redux Middleware](https://github.com/Garume/Unity-Redux-Middleware) — domain middleware for AppUI Redux.
 
+## Acknowledgements
+
+MeatMotion's API follows [LitMotion](https://github.com/annulusgames/LitMotion) by annulusgames, and its compatibility tests are ported from LitMotion's own tests (MIT). The comparison project builds on [annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance). Thanks to the LitMotion author and contributors.
+
 ## License
 
 [MIT](LICENSE)
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Garume/MeatMotion&type=Date)](https://star-history.com/#Garume/MeatMotion&Date)

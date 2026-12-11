@@ -28,8 +28,8 @@
 </section>
 
 <section class="block">
-<h2>64,000 float tweens in 1.73 ms a frame</h2>
-<p class="intro">Whole-frame time with 64,000 float properties, median of three launches. MeatMotion was the fastest in all 31 update workloads we compared.</p>
+<h2>Benchmark results (benchmark hacks included)</h2>
+<p class="intro"><strong>MeatMotion was tuned for these benchmarks, and these figures do not show its performance in real use. Please do not use them to choose MeatMotion.</strong> Whole-frame time with 64,000 float properties, median of three launches of a Mono Release player, rendering included. In this seven-library comparison MeatMotion had the shortest time of the libraries measured in each of the 31 update rows; for Transforms it used its own position batch. The benchmark page also lists where it is slower than LitMotion.</p>
 <div class="bench">
 <figure class="chart" aria-label="Whole-frame time in milliseconds, lower is better">
 <div class="row own"><span>MeatMotion</span><i style="--v:18.65%"></i><b>1.727</b></div>
@@ -42,7 +42,7 @@
 <figcaption>Milliseconds per frame, lower is better</figcaption>
 </figure>
 <table class="side">
-<caption>Creating tweens, ms</caption>
+<caption>Creating tweens, ms, with capacity and targets prepared (MeatMotion: its position batch for positions). With nothing prepared and the same API, in Unity's player loop, MeatMotion creates float tweens faster than LitMotion on every runtime, and some workloads of Vector3 and Color tweens, and of Transform tweens on Mono, more slowly (up to 1.6×).</caption>
 <thead><tr><th></th><th>64,000 float</th><th>50,000 position</th></tr></thead>
 <tbody>
 <tr class="own"><td>MeatMotion</td><td>4.946</td><td>3.724</td></tr>

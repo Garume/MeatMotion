@@ -1,0 +1,17 @@
+source 20f5c81
+# sha256 of each file's bytes as built (line endings as checked out)
+deb2705d621a171ddf7e9c2ef7bd02adda187aa862c6e4be526da55179cfa5be *Assets/Audit/AuditProbe.cs
+5e3b7548e9452c408e447bcb1ea3ec4689d44f89d9424da081600c8fb0461c28 *Assets/Audit/BaseLib.cs
+255ee2221cb76dc6493895bebec84e6b27d7d2ec021a9644a0a56e4f0b752320 *Assets/Audit/HeapDiag.cs
+e88b21cbb104ff0f9716632c9ce3db358e9d7a4c3d73bc06d6bbb886fd4eaa41 *Assets/Audit/Libs.cs
+677c84b4a36f3e1b1ad7cba36e0fdfc08d3c3100a6def92d0a563314d05c43be *Assets/Audit/LitLib.cs
+956e665a84dd4b565a0e8c807a792104179388ee4575b4496dc8cec0c1ec12c6 *Assets/Audit/MeatLib.cs
+209debc3677fc3c22d6c3d79f035b4304a6b83d887db9970d8311614c2fcfe18 *Assets/Audit/TransformJobLib.cs
+2c418240eec8870aaa33612c26d45833dd64477144360d8cc36ba0fddcd94d03 *Assets/Editor/AuditBuild.cs
+meatmotion-runtime d20c665aee2add656d71eb71ff8f100fefd47480f9d9dcff8adf6ac986d19bc6 (Packages/com.garume.meat-motion)
+litmotion-runtime 3bd778048f92769f0e5a9ccd20bfe8d1db5835085731ab84dcbf49c05e6c375f (lit-motion": "https://github.com/annulusgames/LitMotion.git?path=src/LitMotion/Assets/LitMotion#a0bc456d33f6c8324c461bbc5599cb392a504d6d)
+# tree hash: sha256 of the sorted list of sha256sum lines of Runtime/**/*.cs
+AMD Ryzen AI 9 HX 370 w/ Radeon 890M           
+Microsoft Windows 11 Pro 26300
+RAM 63 GB
+m_EditorVersion: 6000.7.0b11

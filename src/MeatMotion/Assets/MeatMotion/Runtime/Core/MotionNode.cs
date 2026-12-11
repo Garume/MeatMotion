@@ -1,4 +1,5 @@
 using System;
+using Unity.Collections.LowLevel.Unsafe;
 
 namespace MeatMotion
 {
@@ -8,22 +9,80 @@ namespace MeatMotion
         internal readonly int Slot;
         // -1 when this node is owned by a sequence or is in the free pool.
         internal int RootIndex { get => World.RootOf(Slot); set => World.RootOf(Slot) = value; }
-        internal int Version;
-        internal bool Valid;
-        internal string DebugName;
+        internal int Version => World.States[Slot].Version;
+        internal bool Valid { get => Has(SlotFlags.Valid); set => Set(SlotFlags.Valid, value); }
+        string debugName;
+        internal string DebugName
+        {
+            get => debugName;
+            set { debugName = value; Set(SlotFlags.Named, value != null); }
+        }
         internal int TrackingIndex = -1;
         internal MotionDebugger.TrackingState Tracking;
         internal MotionObserver Observers, LastObserver;
-        internal bool Active, Owned, Ended, Preserved;
-        internal float Speed;
+        // The continuation of the first await on the motion while no other observer is attached: most
+        // awaited tweens have one, and keeping it apart spares an observer object and a virtual call.
+        // It runs after the completion callback and before the observers attached after it.
+        // It and the callbacks below live in the world's arrays (MotionWorld.Completions and the
+        // others), so a motion with only
+        // these needs no node until something else does.
+        internal Action Awaiting
+        {
+            get => MotionWorld.CallbackOf(World.Awaits, Slot);
+            set => World.SetCallback(ref World.Awaits, Slot, value);
+        }
+        // The motion's state lives in its slot (MotionWorld.States), which creation and pages reach
+        // without reading the node.
+        internal bool Active { get => Has(SlotFlags.Active); set => Set(SlotFlags.Active, value); }
+        internal bool Owned { get => Has(SlotFlags.Owned); set => Set(SlotFlags.Owned, value); }
+        internal bool Ended { get => Has(SlotFlags.Ended); set => Set(SlotFlags.Ended, value); }
+        internal bool Preserved { get => Has(SlotFlags.Preserved); set => Set(SlotFlags.Preserved, value); }
+        bool statusChanged { get => Has(SlotFlags.StatusChanged); set => Set(SlotFlags.StatusChanged, value); }
+        bool advancedLoop { get => Has(SlotFlags.AdvancedLoop); set => Set(SlotFlags.AdvancedLoop, value); }
+        bool lastSeekDelayed { get => Has(SlotFlags.LastSeekDelayed); set => Set(SlotFlags.LastSeekDelayed, value); }
+        bool Has(SlotFlags flag) => (World.States[Slot].Flags & flag) != 0;
+        void Set(SlotFlags flag, bool on)
+        {
+            ref var flags = ref World.States[Slot].Flags;
+            flags = on ? flags | flag : flags & ~flag;
+        }
+        // 1 until PlaybackSpeed sets it; MotionWorld.Free sets it back to 1 for the slot's next motion.
+        internal float Speed = 1f;
         internal ref MotionData Data => ref World.GetData(Slot);
         internal double Duration => Data.Duration;
         internal double Time => World.Elapsed(Slot);
-        internal bool Started => Data.Started;
-        internal Action OnComplete, OnCancel;
-        internal MotionTiming Timing;
-        internal int CompletedLoops;
-        bool statusChanged, advancedLoop, lastSeekDelayed;
+        internal bool Started => World.StartedForUser(Slot);
+        internal Action OnComplete
+        {
+            get => MotionWorld.CallbackOf(World.Completions, Slot);
+            set => World.SetCallback(ref World.Completions, Slot, value);
+        }
+        internal Action OnCancel
+        {
+            get => MotionWorld.CallbackOf(World.Cancellations, Slot);
+            set => World.SetCallback(ref World.Cancellations, Slot, value);
+        }
+        // The loop callback of a timed motion, with the other callbacks (MotionWorld.LoopCallbacks) rather
+        // than in its timing (MotionWorld.Timings). SlotFlags.LoopCallback says the motion has one.
+        internal Action<int> OnLoop
+        {
+            get => World.LoopCallbackOf(Slot);
+            set => World.SetLoopCallback(Slot, value);
+        }
+        internal ref MotionTiming Timing => ref World.Timings[Slot];
+        // Read and written through CompletedLoops: while a value timeline page holds the root, the
+        // page's count is the current one (MotionWorld.PageLoops, ValueChannelsBase.Ahead).
+        internal int LoopsField { get => World.States[Slot].Loops; set => World.States[Slot].Loops = value; }
+        internal int CompletedLoops
+        {
+            get => World.CompletedLoops(Slot);
+            set
+            {
+                LoopsField = value;
+                var loops = World.PageLoops(Slot, out int at);
+                if (loops != null) loops[at] = value;
+            }
+        }
         internal SequenceItem[] Children;
         internal bool CancelChildrenOnComplete;
 
@@ -38,9 +97,10 @@ namespace MeatMotion
                 foreach (var item in Children)
                     if (item.Handle.IsActive()) item.Handle.Node.Abandon();
             MotionObserver.Forget(this);
+            Awaiting = null;
+            ClearTrack();
             Data.Clear();
-            Timing = default;
-            World.Tracks[Slot]?.Clear();
+            OnLoop = null;
             OnComplete = null;
             OnCancel = null;
             Children = null;
@@ -53,7 +113,13 @@ namespace MeatMotion
             int generation = Version;
             ref var data = ref Data;
             data.Started = true;
-            World.SetTime(Slot, time);
+            if (!ticking) World.ConfirmStart(Slot);
+            // A tick seeks to the time it read from the slot (its start and the clock). Writing that back
+            // as time minus the clock moved the start by a rounding error, so that a loop end falling on a
+            // tick ended on another tick, or wrote another value, than on a page, which keeps the start.
+            // Every tick computes the time as Elapsed does; the comparison only guards against one that
+            // would not.
+            if (!ticking || World.Elapsed(Slot) != time) World.SetTime(Slot, time);
             if (!data.Timed && !Ended && time >= 0 && time < data.Duration)
             {
                 // An in-progress seek cannot cross a loop or terminal boundary.
@@ -69,7 +135,11 @@ namespace MeatMotion
             float progress = 0f;
             bool delayed = false;
             if (data.Timed)
-                progress = Timing.Sample(time, force, ref data, out CompletedLoops, out delayed, out Ended);
+            {
+                progress = Timing.Sample(time, force, ref data, out int loops, out delayed, out bool ended);
+                Ended = ended;
+                CompletedLoops = loops;
+            }
             else
             {
                 Ended = time >= data.Duration;
@@ -88,7 +158,7 @@ namespace MeatMotion
                 if (!Active || Version != generation) return;
                 if ((ticking ? sampledLoop : advancedLoop) && (write || ticking))
                 {
-                    try { Timing.OnLoop?.Invoke(CompletedLoops); }
+                    try { OnLoop?.Invoke(CompletedLoops); }
                     catch (Exception ex) { MotionDispatcher.Report(ex); }
                 }
             }
@@ -104,23 +174,29 @@ namespace MeatMotion
         }
 
         // A page ends a motion that has nothing hooked to it (MotionWorld.EndsPlain) in two steps
-        // around its last write, setting what Seek sets for a motion that reaches its end. Only
-        // writes reach the node unless the write ran user code that changed the world.
-        internal void BeginPlainEnd()
+        // around its last write: MotionWorld.BeginPlainEnd sets what Seek sets for a motion that
+        // reaches its end, without reaching the node unless the write ran user code that changed the
+        // world. The rest of Seek after a last write that failed or changed the world. generation is the
+        // motion's version before the write: user code there may have reset the world and reused the
+        // slot for another motion, which this must not end.
+        internal void FinishPlainEnd(bool failed, int generation)
         {
-            Ended = true;
-            CompletedLoops = 1;
-            statusChanged = advancedLoop = true;
-            lastSeekDelayed = false;
-        }
-
-        // The rest of Seek after a last write that failed or changed the world.
-        internal void FinishPlainEnd(bool failed)
-        {
+            if (Version != generation) return;
             if (failed && Active && Data.CancelOnError) Release(false);
             if (!Active || !Ended) return;
             if (!Owned && !Preserved) Release(true);
             else if (statusChanged) NotifyTerminal(Tracking == null ? OnComplete : Tracking.OriginalOnCompleteCallback, true);
+        }
+
+        // What Release calls after a page ended the motion itself (MotionWorld.EndPlain) when the only
+        // things hooked to it are callbacks and observers (MotionWorld.HookCallbacks).
+        internal void NotifyPlainEnd()
+        {
+            var action = OnComplete;
+            OnComplete = null;
+            OnCancel = null;
+            OnLoop = null;
+            NotifyTerminal(action, true);
         }
 
         // A sequence resamples every child, including clips already at their endpoint.
@@ -143,7 +219,7 @@ namespace MeatMotion
             try
             {
                 if (data.Ease != Easing.Linear || data.Curve != null) t = data.EaseAt(t);
-                data.ApplyProgress(t);
+                data.ApplyProgress(t, Slot);
             }
             catch (Exception ex)
             {
@@ -177,14 +253,22 @@ namespace MeatMotion
         {
             try
             {
-                if (write) Data.ApplyProgress(progress);
-                else if (Data.State is ValueTrack track) track.SampleSkipped(progress);
+                if (write) Data.ApplyProgress(progress, Slot);
+                else if (Data.State is ValueTrack track) track.SampleSkipped(Slot, progress);
             }
             catch (Exception ex)
             {
                 MotionDispatcher.Report(ex);
                 if (!force && Active && Version == generation && Data.CancelOnError) Release(false);
             }
+        }
+
+        // Drops the target of the slot's value binding.
+        void ClearTrack()
+        {
+            ref var data = ref Data;
+            if (data.Stored) UnsafeUtility.As<object, ValueTrack>(ref data.State).Clear(Slot);
+            else World.TrackOrNull(Slot)?.Clear(Slot);
         }
 
         internal void Release(bool completed)
@@ -195,10 +279,10 @@ namespace MeatMotion
             World.DetachRoot(this);
             var children = Children;
             var action = completed ? OnComplete : OnCancel;
+            ClearTrack();
             Data.Retire();
-            World.Tracks[Slot]?.Clear();
-            Timing.OnLoop = null;
-            if (children == null && action == null && Observers == null)
+            OnLoop = null;
+            if (children == null && action == null && Observers == null && Awaiting == null)
             {
                 // Nothing observes this motion: no user code runs.
                 OnComplete = null; OnCancel = null; CancelChildrenOnComplete = false;
@@ -232,13 +316,21 @@ namespace MeatMotion
 
         void NotifyTerminal(Action callback, bool completed)
         {
+            // Observers are one-shot: all of them are taken before user code runs.
+            var awaiting = Awaiting;
+            Awaiting = null;
             if (Observers == null)
             {
                 if (callback != null) ManagedMotionData.Invoke(callback);
+                if (awaiting != null) ManagedMotionData.Invoke(awaiting);
                 return;
             }
             var pending = MotionObserver.Detach(this);
-            try { ManagedMotionData.Invoke(callback); }
+            try
+            {
+                ManagedMotionData.Invoke(callback);
+                if (awaiting != null) ManagedMotionData.Invoke(awaiting);
+            }
             finally { MotionObserver.Finish(pending, completed); }
         }
 

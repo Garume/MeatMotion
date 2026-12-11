@@ -18,15 +18,60 @@ namespace MeatMotion
         public void UnsafeOnCompleted(Action continuation)
         {
             if (continuation == null) return;
-            if (handle.Node is { Active: true } node) new Continuation(continuation).Attach(node);
-            else continuation();
+            var world = MotionWorld.ActiveWorld(handle);
+            if (world == null)
+            {
+                continuation();
+                return;
+            }
+            // The first await goes to the world (MotionWorld.Awaits) without making a node.
+            int slot = handle.Index;
+            var node = world.NodeOrNull(slot);
+            if ((node == null || node.Observers == null) && MotionWorld.CallbackOf(world.Awaits, slot) == null)
+            {
+                world.HookCallbacks(slot);
+                world.SetCallback(ref world.Awaits, slot, continuation);
+            }
+            else Continuation.Attach(world.NodeAt(slot), continuation);
         }
 
+        // One per await, taken from a pool: a game that awaits many short tweens would otherwise
+        // allocate an object for each.
+#if UNITY_6000_7_OR_NEWER
+        [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup] // A pool of finished continuations.
+#endif
         sealed class Continuation : MotionObserver
         {
-            readonly Action action;
-            internal Continuation(Action action) => this.action = action;
-            protected override void Signal(bool completed) => action();
+            [ThreadStatic] static Continuation pool;
+            Continuation nextFree;
+            Action action;
+
+            internal static void Attach(MotionNode node, Action action)
+            {
+                var continuation = pool ?? new Continuation();
+                pool = continuation.nextFree;
+                continuation.nextFree = null;
+                continuation.action = action;
+                continuation.Attach(node);
+            }
+
+            // The observer is detached when this runs, so it goes back to the pool before the
+            // continuation runs and may await again.
+            protected override void Signal(bool completed)
+            {
+                var run = action;
+                Release();
+                run();
+            }
+
+            protected override void OnReset() => Release();
+
+            void Release()
+            {
+                action = null;
+                nextFree = pool;
+                pool = this;
+            }
         }
     }
 
@@ -40,7 +85,7 @@ namespace MeatMotion
         internal void Attach(MotionNode node)
         {
             owner = node;
-            node.World.Hook(node);
+            node.World.HookCallbacks(node.Slot);
             previous = node.LastObserver;
             if (previous == null) node.Observers = this;
             else previous.next = this;

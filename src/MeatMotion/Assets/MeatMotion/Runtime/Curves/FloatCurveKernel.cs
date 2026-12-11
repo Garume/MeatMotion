@@ -105,6 +105,82 @@ namespace MeatMotion
             }
         }
 
+        // EvaluateTimelinesAll for value tracks of float components (Vector2/3/4, Color): the same timing,
+        // then each binding's components interpolate from its start to its end at its eased progress,
+        // as the track's adapter does (LerpUnclamped). from, to and values hold count * components floats.
+        // stop also tells the write loop how much it must read (ValuePages.WriteTimeline): 0 when the
+        // binding only takes its value, 1 or 2 when it ends, 3 when the loop has to look at its loop
+        // count (it has completed loops, or a delay withholds its value). A page runs only forward
+        // (dt >= 0) and is built again after a seek, so a binding with no completed loop also has
+        // none in the page's counts: comparing with them here cost more than the write loop saves.
+        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
+        internal static void EvaluateTimelineComponents([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
+            [NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values, [NoAlias] int* loops, [NoAlias] byte* stop,
+            int count, int components, double dt, int gather)
+        {
+            // gather: from and to hold every slot's values (ValueStore) and are read by slot, not by i.
+            for (int i = 0; i < count; i++)
+            {
+                int slot = order[i];
+                int src = gather != 0 ? slot : i;
+                stop[i] = 0;
+                if (slot < 0)
+                {
+                    loops[i] = 0;
+                    continue;
+                }
+                double time = stamps[slot] + dt;
+                ref var curve = ref curves[i];
+                if (!(time >= 0 && time < curve.Duration))
+                {
+                    // An untimed binding that reaches its end: its last value is the one Seek writes
+                    // there (the end of its easing), and the page may end it itself (stop 2).
+                    if (curve.Timed == 0 && time >= curve.Duration)
+                    {
+                        stop[i] = 2;
+                        Lerp(from, to, values, i, src, components, EaseUtility.Evaluate(1f, curve.Ease));
+                    }
+                    else stop[i] = 1;
+                    continue;
+                }
+                float t;
+                int completed = 0;
+                bool withheld = false;
+                if (curve.Timed == 0) t = EaseUtility.Evaluate((float)(time / curve.Duration), curve.Ease);
+                else if (curve.Timed == 2)
+                {
+                    double elapsed = time - curve.Delay;
+                    float length = curve.Length;
+                    if (length > 0 ? elapsed >= length : elapsed > 0) { stop[i] = 1; continue; }
+                    t = EaseUtility.Evaluate(length > 0 ? (float)System.Math.Max(0, System.Math.Min(1, elapsed / length)) : 0, curve.Ease);
+                    withheld = elapsed < 0 && curve.SkipDelay != 0;
+                }
+                else
+                {
+                    t = TimelineMath.Sample(time, false, curve.Length, curve.Delay, curve.Loops, curve.DelayType, curve.LoopType,
+                        ref curve, out completed, out bool delayed, out bool ended);
+                    if (ended) { stop[i] = 1; continue; }
+                    withheld = delayed && curve.SkipDelay != 0;
+                }
+                loops[i] = withheld ? completed | int.MinValue : completed;
+                if (withheld || completed != 0) stop[i] = 3;
+                Lerp(from, to, values, i, src, components, t);
+            }
+        }
+
+        // The adapters' LerpUnclamped, component by component.
+        // Writes value i from the start and end values at src.
+        static void Lerp(float* from, float* to, float* values, int i, int src, int components, float t)
+        {
+            switch (components)
+            {
+                case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[src], ((float4*)to)[src], t); break;
+                case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[src], ((float3*)to)[src], t); break;
+                case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[src], ((float2*)to)[src], t); break;
+                default: values[i] = math.lerp(from[src], to[src], t); break;
+            }
+        }
+
         // Samples every binding of a page run from its own time, marking the ones that leave their range.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         // Also lists the ones that leave their range in ends, by their position in this run, and
@@ -139,7 +215,7 @@ namespace MeatMotion
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static int InterpolateComponentsStaggered([NoAlias] float* from, [NoAlias] float* to, [NoAlias] float* values,
             [NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps, [NoAlias] double* clock,
-            double dt, int count, int components)
+            double dt, int count, int components, int gather)
         {
             for (int i = 0; i < count; i++)
             {
@@ -153,14 +229,7 @@ namespace MeatMotion
                 var curve = curves[i];
                 if (!(time >= 0 && time < curve.Duration)) return i;
                 clock[i] = time;
-                float t = curve.Progress(time);
-                switch (components)
-                {
-                    case 4: ((float4*)values)[i] = math.lerp(((float4*)from)[i], ((float4*)to)[i], t); break;
-                    case 3: ((float3*)values)[i] = math.lerp(((float3*)from)[i], ((float3*)to)[i], t); break;
-                    case 2: ((float2*)values)[i] = math.lerp(((float2*)from)[i], ((float2*)to)[i], t); break;
-                    default: values[i] = math.lerp(from[i], to[i], t); break;
-                }
+                Lerp(from, to, values, i, gather != 0 ? slot : i, components, curve.Progress(time));
             }
             return count;
         }
@@ -174,10 +243,31 @@ namespace MeatMotion
             for (int i = 0; i < length; i++) values[i] = from[i] + (to[i] - from[i]) * progress;
         }
 
+        // InterpolateComponents for start and end values read by slot (ValueStore); removed roots are skipped.
+        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
+        internal static void InterpolateComponentsGathered([NoAlias] float* from, [NoAlias] float* to,
+            [NoAlias] float* values, [NoAlias] int* order, int count, int components, float progress)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                int slot = order[i];
+                if (slot < 0) continue;
+                float* a = from + slot * components, b = to + slot * components, v = values + i * components;
+                for (int c = 0; c < components; c++) v[c] = a[c] + (b[c] - a[c]) * progress;
+            }
+        }
+
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static void InterpolateComponentsVaried([NoAlias] float* from, [NoAlias] float* to,
-            [NoAlias] float* values, [NoAlias] FloatCurve* curves, double time, int count, int components)
+            [NoAlias] float* values, [NoAlias] FloatCurve* curves, double time, int count, int components, [NoAlias] int* order)
         {
+            // order: start and end values read by slot (ValueStore); removed roots are skipped.
+            if (order != null)
+            {
+                for (int i = 0; i < count; i++)
+                    if (order[i] >= 0) Lerp(from, to, values, i, order[i], components, curves[i].Progress(time));
+                return;
+            }
             // Keep each property's components together. Each lane uses the same clock.
             switch (components)
             {

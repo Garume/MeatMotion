@@ -9,7 +9,7 @@ namespace MeatMotion
         {
             StorageId = world.StorageId;
             Index = slot;
-            Version = world.Versions[slot];
+            Version = world.States[slot].Version;
         }
 
         internal MotionHandle(MotionNode node)
@@ -27,8 +27,9 @@ namespace MeatMotion
         public override readonly int GetHashCode() => HashCode.Combine(Index, Version, StorageId);
         public static bool operator ==(MotionHandle a, MotionHandle b) => a.Equals(b);
         public static bool operator !=(MotionHandle a, MotionHandle b) => !a.Equals(b);
-        public readonly bool IsActive() => Node?.Active == true;
-        public readonly bool IsPlaying() => Node is { Active: true, Ended: false };
+        // Read from the slot (MotionWorld.FlagsOf): polling handles does not make their nodes.
+        public readonly bool IsActive() => (MotionWorld.FlagsOf(this) & SlotFlags.Active) != 0;
+        public readonly bool IsPlaying() => (MotionWorld.FlagsOf(this) & (SlotFlags.Active | SlotFlags.Ended)) == SlotFlags.Active;
         internal readonly MotionNode RequireValid() => Node ?? throw new InvalidOperationException("Motion has been destroyed or no longer exists.");
         internal readonly MotionNode RequireRoot()
         {
@@ -72,6 +73,8 @@ namespace MeatMotion
         public MotionHandle Preserve()
         {
             var node = RequireRoot();
+            // The speed reads 1 until the playback is special (MotionNode.Speed).
+            if (!node.Data.SpecialPlayback) node.Speed = 1f;
             node.Preserved = node.Data.SpecialPlayback = true;
             node.Data.Scaled = false;
             node.World.InvalidatePage(node.RootIndex);
@@ -101,7 +104,12 @@ namespace MeatMotion
             n.World.InvalidatePage(n.RootIndex);
             n.Seek(n.Duration, force: true);
         }
-        public void Cancel() => RequireRoot().Release(false);
+        public void Cancel()
+        {
+            var world = MotionWorld.ActiveWorld(this);
+            if (world != null && world.CancelWithoutNode(Index)) return;
+            RequireRoot().Release(false);
+        }
         public bool TryComplete()
         {
             if (!IsPlaying() || Node.Owned || double.IsInfinity(Node.Duration)) return false;
@@ -110,7 +118,10 @@ namespace MeatMotion
         }
         public bool TryCancel()
         {
-            if (!IsActive() || Node.Owned) return false;
+            var world = MotionWorld.ActiveWorld(this);
+            if (world == null) return false;
+            if (world.CancelWithoutNode(Index)) return true;
+            if (Node.Owned) return false;
             Cancel();
             return true;
         }
