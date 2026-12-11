@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Unity.Burst;
 using Unity.Burst.CompilerServices;
 using Unity.Collections;
@@ -28,36 +27,9 @@ namespace MeatMotion.Bulk
         [ReadOnly] public double RealDeltaTime;
 
         [WriteOnly] public NativeList<int>.ParallelWriter CompletedIndexList;
-        // Chunk mode (overlapped apply) writes rows outside the index range Unity gives it.
-        [WriteOnly, NativeDisableParallelForRestriction] public NativeArray<TValue> Output;
-
-        // Chunk mode (BulkExperiments.OverlappedApply): each index is a worker slot that claims chunks of ChunkSize
-        // rows in order from *ClaimPtr and marks each done in DonePtr, so the main thread can apply a finished chunk
-        // while later chunks are still being evaluated. Null in the ordinary mode.
-        [NativeDisableUnsafePtrRestriction] internal int* ClaimPtr;
-        [NativeDisableUnsafePtrRestriction] internal int* DonePtr;
-        internal int ChunkSize;
-        internal int ChunkCount;
-        internal int RowCount;
+        [WriteOnly] public NativeArray<TValue> Output;
 
         public void Execute([AssumeRange(0, int.MaxValue)] int index)
-        {
-            if (Hint.Unlikely(ClaimPtr != null))
-            {
-                while (true)
-                {
-                    int chunk = System.Threading.Interlocked.Increment(ref UnsafeUtility.AsRef<int>(ClaimPtr)) - 1;
-                    if (chunk >= ChunkCount) return;
-                    int end = System.Math.Min(RowCount, (chunk + 1) * ChunkSize);
-                    for (int row = chunk * ChunkSize; row < end; row++) ExecuteRow(row);
-                    System.Threading.Interlocked.Exchange(ref UnsafeUtility.AsRef<int>(DonePtr + chunk), 1);
-                }
-            }
-            ExecuteRow(index);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        void ExecuteRow([AssumeRange(0, int.MaxValue)] int index)
         {
             ref var data = ref CorePtr[index];
             ref var state = ref data.State;

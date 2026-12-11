@@ -1557,47 +1557,6 @@ namespace Audit
             Dump(w, "steady"); // every library is at the same simulated frame (570): compared like the others
             ReportOverlaps(lib, w);
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
-            // AUDIT_AB=overlap (fork only): a bulk experiment against the fork itself in this process. After the
-            // steady frames, 160 blocks of 8 frames with BulkExperiments.OverlappedApply off (A) and on (B) in the
-            // order ABBA, so a drift over the run counts the same for both; each block's first frame is not timed (the
-            // switch is read when an update starts). AUDIT_AB_CHUNK sets the chunk size.
-            if (libName == "fork" && Environment.GetEnvironmentVariable("AUDIT_AB") == "overlap")
-            {
-                if (Environment.GetEnvironmentVariable("AUDIT_AB_CHUNK") is string chunk)
-                    MeatMotion.Bulk.BulkExperiments.OverlapChunkSize = int.Parse(chunk, CultureInfo.InvariantCulture);
-                var ta = new List<double>();
-                var tb = new List<double>();
-                int overlapped0 = MeatMotion.Bulk.BulkExperiments.OverlappedFrames;
-                for (int bi = 0; bi < 160; bi++)
-                {
-                    bool on = bi % 4 == 1 || bi % 4 == 2;
-                    MeatMotion.Bulk.BulkExperiments.OverlappedApply = on;
-                    for (int f = 0; f < 8; f++)
-                    {
-                        long c = loopCalls;
-                        yield return null;
-                        if (loopCalls != c + 1) missedMarkers++;
-                        long tick = TickSince(lib, c);
-                        long k0 = w.CallTicks;
-                        long s = Stopwatch.GetTimestamp();
-                        w.Frame(lib, fr++);
-                        if (f == 0) continue;
-                        (on ? tb : ta).Add(Us((w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s) + tick));
-                    }
-                }
-                MeatMotion.Bulk.BulkExperiments.OverlappedApply = false;
-                if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in the A/B frames (").Append(missedMarkers).Append(")\n"); missedMarkers = 0; }
-                ta.Sort();
-                tb.Sort();
-                double ma = MedianOf(ta.ToArray()), mb = MedianOf(tb.ToArray());
-                Row(w.Name, w.N, "ab_A_med_us", ma);
-                Row(w.Name, w.N, "ab_B_med_us", mb);
-                Row(w.Name, w.N, "ab_A_p95_us", ta[(int)Math.Ceiling(ta.Count * 0.95) - 1]);
-                Row(w.Name, w.N, "ab_B_p95_us", tb[(int)Math.Ceiling(tb.Count * 0.95) - 1]);
-                Row(w.Name, w.N, "ab_B_over_A", mb / ma);
-                Row(w.Name, w.N, "ab_overlapped_frames", MeatMotion.Bulk.BulkExperiments.OverlappedFrames - overlapped0);
-                Dump(w, "ab");
-            }
             Row(w.Name, w.N, "running_managed_B", Managed() - mBase);
             Row(w.Name, w.N, "running_private_B", Private() - pBase);
             // Mix rows: one more creation of the same table now that the code is warm (CoreCLR has tiered it up),

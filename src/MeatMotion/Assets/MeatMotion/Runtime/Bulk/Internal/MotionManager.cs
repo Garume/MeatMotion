@@ -27,7 +27,6 @@ namespace MeatMotion.Bulk
 
         internal static void ReleaseUpdateBuffers()
         {
-            MotionOverlap.Guard();
             foreach (var storage in list.AsSpan())
                 storage.ReleaseUpdateBuffers();
         }
