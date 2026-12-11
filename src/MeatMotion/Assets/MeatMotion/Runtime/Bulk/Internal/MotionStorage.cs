@@ -686,7 +686,6 @@ namespace MeatMotion.Bulk
 
             var status = state.Status;
             ref var binding = ref bindingArray[denseIndex];
-            ref var callbacks = ref CallbacksOrNone(denseIndex);
 
             var evaluationTime = time;
             var applyValue = status is MotionStatus.Playing or MotionStatus.Completed;
@@ -746,6 +745,9 @@ namespace MeatMotion.Bulk
 
                 if (state.Status != status || !state.Time.Equals(time)) return;
 
+                // Read after the setter: it can register the motion's first callback (an awaiter), which makes the
+                // callback column, and a ref taken before would still point at the empty stand-in.
+                ref var callbacks = ref CallbacksOrNone(denseIndex);
                 if (state.WasLoopCompleted)
                 {
                     callbacks.InvokeOnLoopComplete(state.CompletedLoops);

@@ -6,6 +6,36 @@ namespace MeatMotion.Bulk.Tests.Runtime
     // created before it, and rows swapped by compaction afterwards, must keep their callbacks.
     public class LazyCallbackTests
     {
+        // Its own adapter type gives this test a storage of its own, which has no callback column until the setter
+        // registers the continuation (other tests' columns survive Reset).
+        readonly struct SeekProbeAdapter : IMotionAdapter<float, NoOptions>
+        {
+            public float Evaluate(ref float startValue, ref float endValue, ref NoOptions options, in MotionEvaluationContext context)
+                => startValue + (endValue - startValue) * context.Progress;
+        }
+
+        [Test]
+        public void ContinuationRegisteredBySetterDuringSeek_FiresOnCompletion()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var handle = default(MotionHandle);
+            int fired = 0;
+            bool registered = false;
+            handle = LMotion.Create<float, NoOptions, SeekProbeAdapter>(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler)
+                .Bind(v =>
+                {
+                    if (v < 1f || registered) return;
+                    registered = true;
+                    new MotionAwaiter(handle).OnCompleted(() => fired++);
+                });
+
+            handle.Time = 1.0;
+
+            Assert.That(registered, Is.True);
+            Assert.That(fired, Is.EqualTo(1));
+            dispatcher.Reset();
+        }
+
         [Test]
         public void CallbacksAddedAfterMotionsWithoutAny_FireOnTheRightMotions()
         {
