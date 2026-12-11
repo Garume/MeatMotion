@@ -261,7 +261,7 @@ namespace MeatMotion
             if (page >= world.Pages.Length)
             {
                 if (index != origin) return;
-                Array.Resize(ref world.Pages, Math.Max(page + 1, world.Pages.Length * 2));
+                world.GrowPages(page);
             }
             ref var block = ref world.Pages[page];
             ValueChannels<T> channels;
