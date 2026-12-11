@@ -121,15 +121,15 @@ namespace MeatMotion.Bulk
             ? count > BulkExperiments.RunThreshold && count > JobBatchSize
             : count > JobBatchSize && (!IsFloatOrVector4Adapter || count > FloatAndVector4RunThreshold || storage.HasCustomEase);
 
-        // Rows per job batch. 256, not LitMotion's 16: q143 measured 0.86-0.95x frames with it on every mix row
-        // (50,000 and 4,096 tweens, IL2CPP and CoreCLR). A negative BulkExperiments.JobBatchSize -d gives every
-        // worker and the main thread d batches.
-        static int BatchSize(int count)
+        // Rows per job batch: LitMotion uses 16. Larger batches cut the hand-over cost per batch, which grows with
+        // the number of job workers: with 23 workers 256 rows took 0.86-0.95x the frame on every mix row (q143),
+        // while with 2-8 workers 16 and 256 were within 5% and 64 was the best (q145). BulkExperiments.JobBatchSize
+        // above 0 fixes the size.
+        static int BatchSize()
         {
             int b = BulkExperiments.JobBatchSize;
-            if (b >= 0) return Math.Max(1, b);
-            int threads = Math.Max(1, Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount + 1);
-            return Math.Max(JobBatchSize, count / (threads * -b));
+            if (b > 0) return b;
+            return Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount <= 8 ? 64 : 256;
         }
 
         public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame)
@@ -160,7 +160,7 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
-            batchJob = job.Schedule(count, BatchSize(count));
+            batchJob = job.Schedule(count, BatchSize());
             return batchJob;
         }
 
@@ -249,7 +249,7 @@ namespace MeatMotion.Bulk
                 job.ValuesPtr = valuesPtr;
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
-                if (schedule) job.Schedule(count, BatchSize(count)).Complete();
+                if (schedule) job.Schedule(count, BatchSize()).Complete();
                 else job.Run(count);
             }
 

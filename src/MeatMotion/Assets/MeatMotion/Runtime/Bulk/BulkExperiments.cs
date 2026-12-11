@@ -14,9 +14,9 @@ namespace MeatMotion.Bulk
         public static int RunThreshold = -1;
 
         /// <summary>
-        /// Rows per job batch (IJobParallelFor innerloopBatchCount): 256 (LitMotion uses 16; q143). A negative value
-        /// -d splits the rows into d batches for each worker and the main thread (at least 16 rows each).
+        /// Rows per job batch (IJobParallelFor innerloopBatchCount). 0 (the default): 64 with up to 8 job workers,
+        /// 256 with more (q143, q145; LitMotion uses 16). Above 0: that size.
         /// </summary>
-        public static int JobBatchSize = 256;
+        public static int JobBatchSize = 0;
     }
 }
