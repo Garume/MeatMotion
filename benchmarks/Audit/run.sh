@@ -31,7 +31,7 @@ BACKENDS=${BACKENDS:-"Mono2x IL2CPP CoreCLR"}; SETS=${SETS:-"ui scale info mix c
 SOURCE=${SOURCE:-$(git -C . rev-parse HEAD 2>/dev/null || echo unknown)} # set SOURCE when the project is a copy outside the repository
 read -ra BE <<< "$BACKENDS"
 # The settings must make a plan with launches: a known backend and set each, and at least one round.
-[[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "ROUNDS must be 1 or more: $ROUNDS" >&2; exit 1; }
+for r in ROUNDS INFO_ROUNDS WORKER_ROUNDS; do [[ "${!r}" =~ ^[1-9][0-9]*$ ]] || { echo "$r must be 1 or more: ${!r}" >&2; exit 1; }; done
 [ ${#BE[@]} -gt 0 ] || { echo "no backend in BACKENDS" >&2; exit 1; }
 for be in "${BE[@]}"; do case $be in Mono2x|IL2CPP|CoreCLR) ;; *) echo "unknown backend: $be" >&2; exit 1 ;; esac; done
 for s in $SETS; do case $s in ui|scale|info|mix|cold|workers|mem|alloc) ;; *) echo "unknown set: $s" >&2; exit 1 ;; esac; done
@@ -89,6 +89,8 @@ for (( k = 1; k <= ROUNDS; k++ )); do
 done
 [ ${#plan[@]} -gt 0 ] || { echo "these settings select no launch (BACKENDS=$BACKENDS SETS=$SETS ROUNDS=$ROUNDS)" >&2; exit 1; }
 printf '%s\n' "${plan[@]}" > "$O/plan.txt"
+# summarize.py checks plan.txt against this count and hash (a launch taken out of the plan afterwards fails).
+echo "plan ${#plan[@]} launches sha256 $(sha256sum "$O/plan.txt" | cut -d' ' -f1)" >> "$O/meta.txt"
 
 one() { # mode backend set lib round
   local mode=$1 be=$2 set=$3 lib=$4 k=$5 out=$O/$1-$2-$3-$4-$5 extra=()

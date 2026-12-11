@@ -920,7 +920,8 @@ namespace Audit
             }
             csv.Append("#config,warm_s=").Append(warm.ToString(CultureInfo.InvariantCulture)).Append(",warmframes=").Append(warmFrames)
                .Append(",frames=").Append(measureFrames).Append(",gc=").Append(UnityEngine.Scripting.GarbageCollector.GCMode)
-               .Append(",loop=").Append(Lib.Loop ? 1 : 0).Append(",set=").Append(Environment.GetEnvironmentVariable("AUDIT_SET") ?? "main").Append('\n');
+               .Append(",loop=").Append(Lib.Loop ? 1 : 0).Append(",set=").Append(Environment.GetEnvironmentVariable("AUDIT_SET") ?? "main")
+               .Append(",seed=").Append(Environment.GetEnvironmentVariable("AUDIT_SEED") ?? "1").Append('\n');
             if (Environment.GetEnvironmentVariable("AUDIT_SOURCE") is string source) csv.Append("#source,").Append(source).Append('\n');
 #if ENABLE_CORECLR
             csv.Append("#define,ENABLE_CORECLR\n");
@@ -1600,7 +1601,7 @@ namespace Audit
                 Row(w.Name, w.N, "late_active", active);
                 ReportOverlaps(lib, w, "overlaps_late");
             }
-            double Median(double[] x, int from, int count) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return t[count / 2]; }
+            double Median(double[] x, int from, int count) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return MedianOf(t); }
             double Rank(double[] x, int from, int count, double q) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return t[Math.Max(0, (int)Math.Ceiling(count * q) - 1)]; }
             Row(w.Name, w.N, "cold_frame_us", Median(lib_, 0, 60));
             Row(w.Name, w.N, "frame_med_us", Median(lib_, 60, Frames - 60));
@@ -1743,7 +1744,7 @@ namespace Audit
             var sorted = samples.ToArray();
             Array.Sort(sorted);
             double mean = 0; foreach (var s in sorted) mean += s; mean /= sorted.Length;
-            Row(w.Name, w.N, "frame_med_us", sorted[sorted.Length / 2]);
+            Row(w.Name, w.N, "frame_med_us", MedianOf(sorted));
             Row(w.Name, w.N, "frame_p90_us", sorted[Math.Max(0, (int)Math.Ceiling(sorted.Length * 0.9) - 1)]);
             // Nearest rank: the smallest sample with at least 95% of samples at or below it.
             Row(w.Name, w.N, "frame_p95_us", sorted[Math.Max(0, (int)Math.Ceiling(sorted.Length * 0.95) - 1)]);
@@ -1751,8 +1752,10 @@ namespace Audit
             Row(w.Name, w.N, "frame_mean_us", mean);
             // The mean of the samples at or below the 95th percentile: a sub-microsecond frame is a few timer ticks
             // (100 ns on Windows), so its median moves in whole ticks; this mean resolves it and leaves out spikes.
-            int kept = Math.Max(1, (int)Math.Ceiling(sorted.Length * 0.95));
-            double tmean = 0; for (int q = 0; q < kept; q++) tmean += sorted[q]; tmean /= kept;
+            // Every sample at or below the p95 value, ties included.
+            double p95 = sorted[Math.Max(0, (int)Math.Ceiling(sorted.Length * 0.95) - 1)];
+            int kept = 0;
+            double tmean = 0; while (kept < sorted.Length && sorted[kept] <= p95) tmean += sorted[kept++]; tmean /= kept;
             Row(w.Name, w.N, "frame_tmean_us", tmean);
             Row(w.Name, w.N, "alloc_per_frame_B", (double)(a1 - a0) / (samples.Count * block));
             Row(w.Name, w.N, "alloc_step_objects", SmallStepNow());
@@ -1762,6 +1765,8 @@ namespace Audit
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(' ').Append(w.N).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
         }
         static int missedMarkers;
+        // The median of sorted samples: the mean of the two middle ones when there is an even number.
+        static double MedianOf(double[] sorted) => sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2;
 
         // AUDIT_DUMP: every target value after the 30 check frames and after the timed frames, one file per
         // library, workload and count, for a value-by-value comparison of the two libraries.
@@ -1769,8 +1774,15 @@ namespace Audit
         {
             if (dumpDir == null) return;
             Directory.CreateDirectory(dumpDir);
-            using var b = new BinaryWriter(File.Create(Path.Combine(dumpDir, libName + "_" + w.Name + "_" + w.N + "_" + when + ".bin")));
-            w.Dump(b);
+            long floats;
+            using (var b = new BinaryWriter(File.Create(Path.Combine(dumpDir, libName + "_" + w.Name + "_" + w.N + "_" + when + ".bin"))))
+            {
+                w.Dump(b);
+                b.Flush();
+                floats = b.BaseStream.Length / 4;
+            }
+            // How many floats this dump holds: summarize.py checks the file against it (a cut file fails).
+            csv.Append("#dump,").Append(w.Name).Append(',').Append(w.N).Append(',').Append(when).Append(',').Append(floats).Append('\n');
         }
     }
 }

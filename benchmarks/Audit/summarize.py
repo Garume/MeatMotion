@@ -38,7 +38,7 @@ The sets of run.sh have expected rows (EXPECTED below, the same as AuditProbe.cs
 them, or its frame_med_us, fails, and so does a value dump of the wrong size (mix rows 18 floats per tween, ui
 rows 11 per item) or an empty one.
 """
-import csv, glob, math, os, re, statistics, struct, sys
+import csv, glob, hashlib, math, os, re, statistics, struct, sys
 
 METRICS = ['frame_med_us', 'frame_mean_us', 'frame_tmean_us', 'frame_p95_us', 'frame_max_us', 'create_us', 'first_update_us',
            'create_first_us', 'cpu_us_per_frame', 'alloc_per_frame_B', 'alloc_late_per_frame_B', 'gc0_per_kframe', 'gc2_per_kframe',
@@ -110,6 +110,14 @@ for mode, be, st, lib, k in plan:
     if exits.get((mode, be, st, lib, k)) != 'exit=0': errors.append('launch %s did not exit with 0: %s' % ((mode, be, st, lib, k), exits.get((mode, be, st, lib, k))))
     if not os.path.exists(os.path.join(run, '%s-%s-%s-%s-%s.csv' % (mode, be, st, lib, k))): errors.append('missing CSV for %s' % ((mode, be, st, lib, k),))
 planned = {(m, b, s, int(k), l) for m, b, s, l, k in plan}
+# run.sh records the plan's size and hash in meta.txt: a plan.txt edited afterwards (a launch taken out) fails.
+meta_path = os.path.join(run, 'meta.txt')
+meta = open(meta_path, encoding='utf-8').read().splitlines() if os.path.exists(meta_path) else []
+plan_line = next((l.split() for l in meta if l.startswith('plan ')), None)
+plan_hash = hashlib.sha256(open(plan_path, 'rb').read()).hexdigest()
+if plan_line is None or plan_line[1] != str(len(plan)) or plan_line[-1] != plan_hash:
+    errors.append('plan.txt does not match meta.txt (%s; plan.txt has %d launches, sha256 %s)' % (' '.join(plan_line) if plan_line else 'no plan line', len(plan), plan_hash))
+source = next((l.split(' ', 1)[1] for l in meta if l.startswith('source ')), None)
 # The plan itself: not empty, and every comparison complete (meat and lit; the floor for ui; both memory sizes).
 if not plan: errors.append('plan.txt lists no launch')
 groups = {}
@@ -129,6 +137,10 @@ control = {}    # (mode, be, set, round, lib) -> (small objects until the counte
 warmup = {}     # (mode, be, set, round, lib) -> the warm-up wait's state (finished, nothread, timeout, unavailable, nowait)
 timing = {}     # (mode, be, set, round, lib) -> loop or manual
 built = {}      # (mode, be, set, round, lib) -> the backend the player was built for
+config = {}     # (mode, be, set, round, lib) -> the #config fields (warmframes, frames, gc, seed, ...)
+workers = {}    # (mode, be, set, round, lib) -> the job worker count the launch ran with
+sources = {}    # (mode, be, set, round, lib) -> AUDIT_SOURCE
+dumps = {}      # (mode, be, set, round, lib, work, n, when) -> floats the player wrote to that dump
 for path in sorted(glob.glob(os.path.join(run, '*.csv'))):
     base = os.path.basename(path)
     if os.path.abspath(path) in (os.path.abspath(out), os.path.abspath(gates_out)): continue
@@ -153,6 +165,10 @@ for path in sorted(glob.glob(os.path.join(run, '*.csv'))):
         if r[0] == '#warmup': warmup[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
         if r[0] == '#timing': timing[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
         if r[0] == '#built_backend': built[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
+        if r[0] == '#config': config[(mode, be, st, int(k), lib)] = dict(x.split('=', 1) for x in r[1:] if '=' in x); continue
+        if r[0] == '#workers': workers[(mode, be, st, int(k), lib)] = r[1].strip() if len(r) > 1 else ''; continue
+        if r[0] == '#source': sources[(mode, be, st, int(k), lib)] = r[1] if len(r) > 1 else ''; continue
+        if r[0] == '#dump' and len(r) == 5: dumps[(mode, be, st, int(k), lib, r[1], int(r[2]), r[3])] = int(r[4]); continue
         if r[0].startswith('#'): continue
         if len(r) != 6: errors.append(base + ': bad row ' + ','.join(r)); continue
         if r[0] != lib or r[1] != be: errors.append(base + ': row of %s %s in this file' % (r[0], r[1])); continue
@@ -167,6 +183,19 @@ for key, m in sorted(allocmode.items()):
     if key[0] == 'alloc' and m == 'none': errors.append('%s: an alloc launch that could not count allocations' % (key,))
 for key in sorted(data):
     if key not in allocmode: errors.append('%s: no #runtime header (how allocations were counted)' % (key,))
+    # The counters the probe uses: total (every thread, exact) or monoused (the heap, with automatic collections
+    # off), each with a control that saw it move (at least one object, a step above 0).
+    am, cfg = allocmode.get(key, 'none'), config.get(key, {})
+    if am not in ('total', 'monoused', 'none'): errors.append('%s: allocation counter %s' % (key, am))
+    if am == 'monoused' and cfg.get('gc') != 'Manual': errors.append('%s: monoused with gc=%s (automatic collections must be off)' % (key, cfg.get('gc')))
+    if am != 'none' and not (control.get(key, (-1, -1))[0] >= 1 and control.get(key, (-1, -1))[1] > 0):
+        errors.append('%s: the allocation counter control did not move (%s)' % (key, control.get(key)))
+    # run.sh's settings: 30 warm-up frames and 240 measured ones, the round as the seed, the worker count of a
+    # w<N> launch, one source for the whole run.
+    if cfg.get('warmframes') != '30' or cfg.get('frames') != '240': errors.append('%s: warmframes=%s frames=%s, not 30 and 240' % (key, cfg.get('warmframes'), cfg.get('frames')))
+    if cfg.get('seed') != str(key[3]): errors.append('%s: seed %s, not the round %d' % (key, cfg.get('seed'), key[3]))
+    if key[0].startswith('w') and workers.get(key) != key[0][1:]: errors.append('%s: ran with %s workers' % (key, workers.get(key)))
+    if source is not None and sources.get(key) != source: errors.append('%s: source %s, the run says %s' % (key, sources.get(key), source))
     if built.get(key) != key[1]: errors.append('%s: the player was built for %s' % (key, built.get(key, '(not recorded)')))
     # Gates are taken from the player-loop timing only (run.sh's); manual mode times the workload's own work too.
     if timing.get(key) != 'loop': errors.append('%s: timing %s, not loop' % (key, timing.get(key, '(not recorded)')))
@@ -182,6 +211,10 @@ for key in sorted(data):
             errors.append('%s: %s %d %s is %g (memory that did not grow: a failed reading)' % (key, work, n, metric, v))
         if metric == 'late_active' and work.startswith('mix50k-recreate') and v < 0.9 * n:
             errors.append('%s: only %d of %d tweens ran in the late window' % (key, v, n))
+        # A time below 0 is not a measurement (wall series use -1 for "not measured", but not in rows).
+        if (metric in TIME or metric.endswith('_us')) and v < 0: errors.append('%s: %s %d %s = %g, a negative time' % (key, work, n, metric, v))
+        # A workload that recreated a tween still running (the probe's #error, if it was lost).
+        if metric in ('overlaps', 'overlaps_late') and v != 0: errors.append('%s: %s %d %s = %g' % (key, work, n, metric, v))
 # Every launch must have its set's expected rows, and every launch of one (mode, backend, set) the same rows.
 for (mode, be, st, k, lib), rows in sorted(data.items()):
     exp = expected(mode, st, lib)
@@ -219,7 +252,7 @@ for (mode, be, st, k, lib), rows in data.items():
             late = metric == 'alloc_late_per_frame_B'
             step = rows.get((work, n, 'alloc_late_step_objects' if late else 'alloc_step_objects'), -1)
             overlap = rows.get((work, n, 'alloc_late_warmup_overlap' if late else 'alloc_warmup_overlap'), 1)
-            if control.get((mode, be, st, k, lib), (-1, -1))[0] < 0 or v < 0 or step < 0:
+            if control.get((mode, be, st, k, lib), (-1, -1))[0] < 1 or v < 0 or step < 1:
                 errors.append('%s: %s %d %s = %g is not a count (counter control %s, step after the window %g)'
                               % ((mode, be, st, k, lib), work, n, metric, v, control.get((mode, be, st, k, lib)), step))
                 cells[(mode, be, st, work, n, metric)][k][lib] = math.nan
@@ -420,6 +453,10 @@ for (mode, be, st, k, lib), rows in sorted(data.items()):
             if not (os.path.exists(fm) and os.path.exists(fl)): errors.append('dump missing: %s %s %d %s' % (d, work, n, when)); continue
             a, b = open(fm, 'rb').read(), open(fl, 'rb').read()
             if len(a) != len(b): errors.append('dump sizes differ: ' + fm); continue
+            # Each player recorded how many floats it wrote (#dump): a file cut short, or not whole floats, fails.
+            wrote = {dumps.get((mode, be, st, k, l, work, n, when)) for l in ('meat', 'lit')}
+            if len(a) % 4 != 0 or wrote != {len(a) // 4}:
+                errors.append('dump of %d bytes, the players wrote %s floats: %s' % (len(a), sorted(wrote, key=str), fm)); continue
             c = len(a) // 4
             if c == 0 or (floats_per(work, n) is not None and c != floats_per(work, n)): errors.append('dump of %d floats (expected %s): %s' % (c, floats_per(work, n) or 'some', fm)); continue
             x, y = struct.unpack('<%df' % c, a), struct.unpack('<%df' % c, b)
