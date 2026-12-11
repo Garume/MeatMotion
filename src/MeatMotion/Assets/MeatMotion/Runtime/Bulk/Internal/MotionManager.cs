@@ -45,6 +45,12 @@ namespace MeatMotion.Bulk
             return ref list[handle.StorageId].GetBindingRef(handle, checkIsInSequence);
         }
 
+        public static MotionBindingExtra GetBindingExtra(MotionHandle handle)
+        {
+            CheckTypeId(handle);
+            return list[handle.StorageId].GetBindingExtra(handle);
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref MotionCallbackData GetCallbackDataRef(MotionHandle handle, bool checkIsInSequence = true)
         {

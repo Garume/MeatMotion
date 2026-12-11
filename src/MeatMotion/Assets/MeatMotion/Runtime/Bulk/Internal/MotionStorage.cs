@@ -44,6 +44,7 @@ namespace MeatMotion.Bulk
         void SetTime(MotionHandle handle, double time, bool checkIsInSequence = true);
         ref MotionData GetDataRef(MotionHandle handle, bool checkIsInSequence = true);
         ref MotionBinding GetBindingRef(MotionHandle handle, bool checkIsInSequence = true);
+        MotionBindingExtra GetBindingExtra(MotionHandle handle);
         ref MotionCallbackData GetCallbackDataRef(MotionHandle handle, bool checkIsInSequence = true);
         void AddToSequence(MotionHandle handle, out double motionDuration, out float initialDelay);
         MotionDebugInfo GetDebugInfo(MotionHandle handle);
@@ -69,6 +70,7 @@ namespace MeatMotion.Bulk
         internal MotionValues<TValue>[] ValuesArray => valuesArray;
         internal TOptions[] OptionsArray => optionsArray;
         internal MotionBinding[] BindingArray => bindingArray;
+        internal MotionBindingExtra[] BindingExtraArray => bindingExtraArray;
         internal byte[] DispatchFlagsArray => dispatchFlagsArray;
         internal int DispatchVersion => dispatchVersion;
 
@@ -79,6 +81,8 @@ namespace MeatMotion.Bulk
         MotionValues<TValue>[] valuesArray = new MotionValues<TValue>[InitialCapacity];
         TOptions[] optionsArray = new TOptions[InitialCapacity];
         MotionBinding[] bindingArray = new MotionBinding[InitialCapacity];
+        // State1 and State2 of bindings with two or three states, made by the first such motion.
+        MotionBindingExtra[] bindingExtraArray;
         // Callback data (OnComplete, OnCancel, OnLoopComplete, CancelOnError) is allocated by
         // the first motion that has any: bulk motions mostly have none, and the column is 32 bytes a motion. Until
         // then a read gets noCallbacks, a cleared value.
@@ -176,6 +180,21 @@ namespace MeatMotion.Bulk
             callbackArray = new MotionCallbackData[bindingArray.Length];
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void AllocateBindingExtras()
+        {
+            layoutVersion++;
+            dispatchVersion++;
+            bindingExtraArray = new MotionBindingExtra[bindingArray.Length];
+        }
+
+        void SetBindingExtra(int index, in MotionBindData bindData)
+        {
+            if (bindData.StateCount < 2) return;
+            if (bindingExtraArray == null) AllocateBindingExtras();
+            bindingExtraArray[index] = new MotionBindingExtra { State1 = bindData.State1, State2 = bindData.State2 };
+        }
+
         static bool HasCallbackData(in MotionCallbackData c) =>
             c.CancelOnError || c.OnLoopCompleteAction != null || c.OnCompleteAction != null ||
             c.OnCancelAction != null
@@ -206,6 +225,7 @@ namespace MeatMotion.Bulk
             ArrayHelper.EnsureCapacity(ref optionsArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref bindingArray, minimumCapacity);
             if (callbackArray != null) ArrayHelper.EnsureCapacity(ref callbackArray, minimumCapacity);
+            if (bindingExtraArray != null) ArrayHelper.EnsureCapacity(ref bindingExtraArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref dispatchFlagsArray, minimumCapacity);
         }
 
@@ -245,8 +265,7 @@ namespace MeatMotion.Bulk
             ref var binding = ref bindingArray[index];
             binding.UpdateAction = bindData.UpdateAction;
             if (bindData.State0 != null) binding.State0 = bindData.State0;
-            if (bindData.State1 != null) binding.State1 = bindData.State1;
-            if (bindData.State2 != null) binding.State2 = bindData.State2;
+            SetBindingExtra(index, in bindData);
             coreArray[index].Parameters.BindingMeta = (byte)(MotionBindingMeta.HasUpdateAction | bindData.StateCount);
 
             return RegisterDefault(index, duration);
@@ -296,8 +315,6 @@ namespace MeatMotion.Bulk
             {
                 UpdateAction = bindData.UpdateAction,
                 State0 = bindData.State0,
-                State1 = bindData.State1,
-                State2 = bindData.State2,
             };
             var callbacks = new MotionCallbackData
             {
@@ -344,6 +361,7 @@ namespace MeatMotion.Bulk
             valuesArray[index] = values;
             optionsArray[index] = options;
             bindingArray[index] = binding;
+            SetBindingExtra(index, in bindData);
             if (callbackArray != null || HasCallbackData(in callbacks))
             {
                 if (callbackArray == null) AllocateCallbacks();
@@ -392,6 +410,11 @@ namespace MeatMotion.Bulk
             optionsArray[tail] = default;
             bindingArray[denseIndex] = bindingArray[tail];
             bindingArray[tail] = default;
+            if (bindingExtraArray != null)
+            {
+                bindingExtraArray[denseIndex] = bindingExtraArray[tail];
+                bindingExtraArray[tail] = default;
+            }
             if (callbackArray != null)
             {
                 callbackArray[denseIndex] = callbackArray[tail];
@@ -595,7 +618,7 @@ namespace MeatMotion.Bulk
                 var layoutBeforeSetter = layoutVersion;
                 try
                 {
-                    bindingArray[denseIndex].UpdateUnsafe((byte)(parameters.BindingMeta & MotionBindingMeta.StateCountMask), in result);
+                    bindingArray[denseIndex].UpdateUnsafe((byte)(parameters.BindingMeta & MotionBindingMeta.StateCountMask), in result, bindingExtraArray, denseIndex);
                 }
                 catch (Exception ex)
                 {
@@ -696,7 +719,7 @@ namespace MeatMotion.Bulk
                 {
                     try
                     {
-                        binding.UpdateUnsafe((byte)(bindingMeta & MotionBindingMeta.StateCountMask), in result);
+                        binding.UpdateUnsafe((byte)(bindingMeta & MotionBindingMeta.StateCountMask), in result, bindingExtraArray, denseIndex);
                     }
                     catch (Exception ex)
                     {
@@ -767,6 +790,13 @@ namespace MeatMotion.Bulk
             dispatchFlagsArray[slot.DenseIndex] = 0;
         }
 
+        // State1 and State2 of the motion's binding (cleared when the storage has no extra column).
+        public MotionBindingExtra GetBindingExtra(MotionHandle handle)
+        {
+            ref var slot = ref GetSlotWithVarify(handle, false);
+            return bindingExtraArray != null ? bindingExtraArray[slot.DenseIndex] : default;
+        }
+
         public ref MotionBinding GetBindingRef(MotionHandle handle, bool checkIsInSequence = true)
         {
             ref var slot = ref GetSlotWithVarify(handle, checkIsInSequence);
@@ -831,6 +861,7 @@ namespace MeatMotion.Bulk
             valuesArray.AsSpan().Clear();
             optionsArray.AsSpan().Clear();
             bindingArray.AsSpan().Clear();
+            bindingExtraArray?.AsSpan().Clear();
             callbackArray?.AsSpan().Clear();
             dispatchFlagsArray.AsSpan().Clear();
             tail = 0;

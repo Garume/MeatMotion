@@ -308,10 +308,10 @@ namespace MeatMotion.Bulk
                                 MotionUnsafe.As<object, Action<TValue>>(ref binding.UpdateAction).Invoke(*valuePtr);
                                 break;
                             case MotionDispatchFlags.InvokeSetter | 2:
-                                MotionUnsafe.As<object, Action<TValue, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, binding.State1);
+                                MotionUnsafe.As<object, Action<TValue, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, storage.BindingExtraArray[i].State1);
                                 break;
                             case MotionDispatchFlags.InvokeSetter | 3:
-                                MotionUnsafe.As<object, Action<TValue, object, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, binding.State1, binding.State2);
+                                MotionUnsafe.As<object, Action<TValue, object, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, storage.BindingExtraArray[i].State1, storage.BindingExtraArray[i].State2);
                                 break;
                         }
 
@@ -357,7 +357,7 @@ namespace MeatMotion.Bulk
             {
                 try
                 {
-                    storage.BindingArray[index].UpdateUnsafe((byte)(flags & MotionDispatchFlags.StateCountMask), in outputPtr[index]);
+                    storage.BindingArray[index].UpdateUnsafe((byte)(flags & MotionDispatchFlags.StateCountMask), in outputPtr[index], storage.BindingExtraArray, index);
                 }
                 catch (Exception ex)
                 {

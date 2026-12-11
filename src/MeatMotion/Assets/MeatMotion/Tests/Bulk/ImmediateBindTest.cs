@@ -149,8 +149,10 @@ namespace MeatMotion.Bulk.Tests.Runtime
                 ref var data = ref MotionManager.GetBindingRef(handle);
 
                 Assert.That(data.State0, Is.Null);
-                Assert.That(data.State1, Is.Null);
-                Assert.That(data.State2, Is.Null);
+                // MeatMotion.Bulk keeps State1 and State2 in a separate column (LitMotion: in MotionBinding).
+                var extra = MotionManager.GetBindingExtra(handle);
+                Assert.That(extra.State1, Is.Null);
+                Assert.That(extra.State2, Is.Null);
             }
             finally
             {

@@ -114,16 +114,16 @@ namespace MeatMotion.Bulk
         public const byte EventMask = NotifyLoop | NotifyComplete;
     }
 
+    // The setter and its first state: what the update reads for every motion (16 bytes). A second and third state
+    // (Bind with two or three states, rare) are in MotionBindingExtra, a column made by the first such motion.
     [StructLayout(LayoutKind.Sequential)]
     internal struct MotionBinding
     {
         public object UpdateAction;
         public object State0;
-        public object State1;
-        public object State2;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void UpdateUnsafe<TValue>(byte stateCount, in TValue value) where TValue : unmanaged
+        public void UpdateUnsafe<TValue>(byte stateCount, in TValue value, MotionBindingExtra[] extras, int index) where TValue : unmanaged
         {
             switch (stateCount)
             {
@@ -134,13 +134,19 @@ namespace MeatMotion.Bulk
                     UnsafeUtility.As<object, Action<TValue, object>>(ref UpdateAction)?.Invoke(value, State0);
                     break;
                 case 2:
-                    UnsafeUtility.As<object, Action<TValue, object, object>>(ref UpdateAction)?.Invoke(value, State0, State1);
+                    UnsafeUtility.As<object, Action<TValue, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras[index].State1);
                     break;
                 case 3:
-                    UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref UpdateAction)?.Invoke(value, State0, State1, State2);
+                    UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras[index].State1, extras[index].State2);
                     break;
             }
         }
+    }
+
+    internal struct MotionBindingExtra
+    {
+        public object State1;
+        public object State2;
     }
 
     [StructLayout(LayoutKind.Auto)]
