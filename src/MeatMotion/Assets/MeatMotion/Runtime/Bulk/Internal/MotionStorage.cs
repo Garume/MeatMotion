@@ -157,9 +157,14 @@ namespace MeatMotion.Bulk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void ClearDispatchFlag(int index) => dispatchFlagsArray[index] = 0;
 
+        // Overlapped apply: a row's slot, to find the row again after a sync compacted the storage.
+        internal int SlotAt(int denseIndex) => sparseIndexLookup[denseIndex].Index;
+        internal int DenseIndexOfSlot(int slot) => sparseSetCore.GetSlotRefUnchecked(slot).DenseIndex;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void EnsureCapacity(int minimumCapacity)
         {
+            MotionOverlap.Guard();
             if (bindingArray.Length < minimumCapacity)
                 GrowStorage(minimumCapacity);
         }
@@ -182,6 +187,7 @@ namespace MeatMotion.Bulk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public MotionHandle Create(in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData, MotionTimeKind timeKind = MotionTimeKind.Time)
         {
+            MotionOverlap.Guard();
             if (!builder.HasConfiguration && timeKind == MotionTimeKind.Time)
                 return CreateDefault(in builder, in bindData);
 
@@ -408,6 +414,7 @@ namespace MeatMotion.Bulk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsValid(MotionHandle handle)
         {
+            MotionOverlap.Guard();
             ref var slot = ref sparseSetCore.GetSlotRefUnchecked(handle.Index);
             if (IsDenseIndexOutOfRange(slot.DenseIndex)) return false;
             if (IsInvalidVersion(slot.Version, handle)) return false;
@@ -417,6 +424,7 @@ namespace MeatMotion.Bulk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsActive(MotionHandle handle)
         {
+            MotionOverlap.Guard();
             ref var slot = ref sparseSetCore.GetSlotRefUnchecked(handle.Index);
             if (IsDenseIndexOutOfRange(slot.DenseIndex)) return false;
             if (IsInvalidVersion(slot.Version, handle)) return false;
@@ -429,6 +437,7 @@ namespace MeatMotion.Bulk
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public bool IsPlaying(MotionHandle handle)
         {
+            MotionOverlap.Guard();
             ref var slot = ref sparseSetCore.GetSlotRefUnchecked(handle.Index);
             if (IsDenseIndexOutOfRange(slot.DenseIndex)) return false;
             if (IsInvalidVersion(slot.Version, handle)) return false;
@@ -439,11 +448,13 @@ namespace MeatMotion.Bulk
 
         public bool TryCancel(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             return TryCancelCore(handle, checkIsInSequence) == 0;
         }
 
         public void Cancel(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             switch (TryCancelCore(handle, checkIsInSequence))
             {
                 case 1:
@@ -491,11 +502,13 @@ namespace MeatMotion.Bulk
 
         public bool TryComplete(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             return TryCompleteCore(handle, checkIsInSequence) == 0;
         }
 
         public void Complete(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             switch (TryCompleteCore(handle, checkIsInSequence))
             {
                 case 1:
@@ -603,6 +616,7 @@ namespace MeatMotion.Bulk
 
         public void SetTime(MotionHandle handle, double time, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             ref var slot = ref sparseSetCore.GetSlotRefUnchecked(handle.Index);
 
             var denseIndex = slot.DenseIndex;
@@ -707,6 +721,7 @@ namespace MeatMotion.Bulk
 
         public void AddToSequence(MotionHandle handle, out double motionDuration, out float initialDelay)
         {
+            MotionOverlap.Guard();
             ref var slot = ref GetSlotWithVarify(handle, true);
             ref var dataRef = ref coreArray[slot.DenseIndex];
 
@@ -730,24 +745,28 @@ namespace MeatMotion.Bulk
 
         public ref MotionBinding GetBindingRef(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             ref var slot = ref GetSlotWithVarify(handle, checkIsInSequence);
             return ref bindingArray[slot.DenseIndex];
         }
 
         public ref MotionCallbackData GetCallbackDataRef(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             ref var slot = ref GetSlotWithVarify(handle, checkIsInSequence);
             return ref callbackArray[slot.DenseIndex];
         }
 
         public ref MotionData GetDataRef(MotionHandle handle, bool checkIsInSequence = true)
         {
+            MotionOverlap.Guard();
             ref var slot = ref GetSlotWithVarify(handle, checkIsInSequence);
             return ref coreArray[slot.DenseIndex];
         }
 
         public MotionDebugInfo GetDebugInfo(MotionHandle handle)
         {
+            MotionOverlap.Guard();
             ref var slot = ref GetSlotWithVarify(handle, false);
             var index = slot.DenseIndex;
             return new()
@@ -781,6 +800,7 @@ namespace MeatMotion.Bulk
 
         public void Reset()
         {
+            MotionOverlap.Guard();
             resetVersion++;
             layoutVersion++;
             dispatchVersion++;

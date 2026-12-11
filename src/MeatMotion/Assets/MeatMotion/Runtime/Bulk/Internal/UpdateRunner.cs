@@ -19,6 +19,7 @@ namespace MeatMotion.Bulk
         JobHandle ScheduleUpdate(in MotionUpdateFrame frame);
         void FinalizeEvaluation();
         void ApplyUpdate(ulong order);
+        void ApplyOverlapped(ulong order);
         void DiscardUpdate(ulong order);
         void Reset(double time, double unscaledTime, double realtime);
     }
@@ -49,6 +50,8 @@ namespace MeatMotion.Bulk
         public static void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
         {
             if (runners.IsEmpty) return;
+            // A nested update (from a setter or callback during an overlapped apply) first finishes the outer one's jobs.
+            MotionOverlap.Guard();
             var frame = new MotionUpdateFrame(++updateOrder, time, unscaledTime, realtime, runners.Length > 1);
             NativeList<JobHandle> jobs = default;
             try
@@ -67,10 +70,19 @@ namespace MeatMotion.Bulk
                     // Compact all storages before a callback can reset or update another runner.
                     foreach (var runner in runners) runner.FinalizeEvaluation();
                 }
+                if (MotionOverlap.Pending)
+                {
+                    // Overlapped apply: each runner applies its chunks as they finish, in runner order; the storages
+                    // are compacted after the last setter (or at the first storage call from a setter or callback).
+                    MotionOverlap.Frames++;
+                    foreach (var runner in runners) runner.ApplyOverlapped(frame.Order);
+                    MotionOverlap.Sync();
+                }
                 foreach (var runner in runners) runner.ApplyUpdate(frame.Order);
             }
             catch
             {
+                MotionOverlap.Sync();
                 foreach (var runner in runners) runner.DiscardUpdate(frame.Order);
                 throw;
             }
@@ -81,7 +93,7 @@ namespace MeatMotion.Bulk
         }
     }
 
-    internal sealed class UpdateRunner<TValue, TOptions, TAdapter> : IUpdateRunner
+    internal sealed class UpdateRunner<TValue, TOptions, TAdapter> : IUpdateRunner, IOverlapRunner
         where TValue : unmanaged
         where TOptions : unmanaged, IMotionOptions
         where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
@@ -105,6 +117,15 @@ namespace MeatMotion.Bulk
         MotionArrayPin valuesPin;
         MotionArrayPin optionsPin;
         MotionArrayPin dispatchFlagsPin;
+
+        // Overlapped apply (BulkExperiments.OverlappedApply): [0] the chunk claim counter, [1 + c] chunk c done.
+        int[] overlapCounters = new int[0];
+        MotionArrayPin overlapCountersPin;
+        unsafe int* overlapCountersPtr;
+        unsafe TValue* overlapOutputPtr;
+        bool overlapping;
+        int overlapChunkSize;
+        int overlapChunkCount;
 
         public UpdateRunner(MotionStorage<TValue, TOptions, TAdapter> storage, double time, double unscaledTime, double realtime)
         {
@@ -135,7 +156,8 @@ namespace MeatMotion.Bulk
             var completedIndices = storage.GetUpdateCompletedIndices();
             job.CompletedIndexList = completedIndices.AsParallelWriter();
             bool schedule = RequiresScheduling(count);
-            if (!schedule || !frame.CanOverlap)
+            bool overlap = schedule && BulkExperiments.OverlappedApply;
+            if (!schedule || (!frame.CanOverlap && !overlap))
             {
                 EvaluateImmediately(job, count, schedule, completedIndices);
                 return default;
@@ -146,13 +168,38 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
+            if (overlap)
+            {
+                int size = Math.Max(JobBatchSize, BulkExperiments.OverlapChunkSize);
+                int chunks = (count + size - 1) / size;
+                if (overlapCounters.Length < chunks + 1) overlapCounters = new int[Math.Max(chunks + 1, overlapCounters.Length * 2)];
+                else Array.Clear(overlapCounters, 0, chunks + 1);
+                overlapCountersPtr = (int*)PinArray(overlapCounters, out overlapCountersPin);
+                overlapChunkSize = size;
+                overlapChunkCount = chunks;
+                job.ClaimPtr = overlapCountersPtr;
+                job.DonePtr = overlapCountersPtr + 1;
+                job.ChunkSize = size;
+                job.ChunkCount = chunks;
+                job.RowCount = count;
+                // Taken before scheduling: the safety checks refuse it while the job may write the array.
+                overlapOutputPtr = (TValue*)batchOutput.GetUnsafePtr();
+                int slots = Math.Min(chunks, Math.Max(1, Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount));
+                batchJob = job.Schedule(slots, 1);
+                overlapping = true;
+                MotionOverlap.Add(this);
+                return default;
+            }
             batchJob = job.Schedule(count, JobBatchSize);
             return batchJob;
         }
 
         public void FinalizeEvaluation()
         {
+            // An overlapped update's jobs may still run: MotionOverlap.Sync finalizes it.
+            if (overlapping) return;
             batchJob = default;
+            ReleasePin(ref overlapCountersPin);
             ReleasePin(ref corePin);
             ReleasePin(ref valuesPin);
             ReleasePin(ref optionsPin);
@@ -176,8 +223,16 @@ namespace MeatMotion.Bulk
             if (order == currentUpdate) DiscardPendingUpdate();
         }
 
+        public void SyncOverlap()
+        {
+            overlapping = false;
+            batchJob.Complete();
+            FinalizeEvaluation();
+        }
+
         void DiscardPendingUpdate()
         {
+            if (overlapping) MotionOverlap.Sync();
             if (!batchOutput.IsCreated) return;
             batchJob.Complete();
             FinalizeEvaluation();
@@ -240,6 +295,127 @@ namespace MeatMotion.Bulk
             }
 
             if (completedIndices.Length > 0) storage.RemoveAll(completedIndices);
+        }
+
+        public unsafe void ApplyOverlapped(ulong order)
+        {
+            if (!overlapping || order != currentUpdate || !batchOutput.IsCreated)
+            {
+                ApplyUpdate(order);
+                return;
+            }
+
+            var outputPtr = overlapOutputPtr;
+            // Growth and compaction wait for a sync, so the arrays stay put while overlapping.
+            var flagsArray = storage.DispatchFlagsArray;
+            var bindings = storage.BindingArray;
+            int* claim = overlapCountersPtr;
+            int* done = overlapCountersPtr + 1;
+            int count = storage.Count;
+            bool allDone = false;
+            int i = 0;
+            for (int c = 0; c < overlapChunkCount; c++)
+            {
+                if (!allDone && System.Threading.Volatile.Read(ref done[c]) == 0)
+                {
+                    while (true)
+                    {
+                        // Nobody has claimed the chunk (the workers are busy): finish the job on this thread.
+                        if (System.Threading.Volatile.Read(ref *claim) <= c)
+                        {
+                            batchJob.Complete();
+                            allDone = true;
+                            break;
+                        }
+                        if (System.Threading.Volatile.Read(ref done[c]) != 0) break;
+                        System.Threading.Thread.SpinWait(8);
+                    }
+                }
+
+                int end = Math.Min(count, (c + 1) * overlapChunkSize);
+                for (; i < end; i++)
+                {
+                    byte flags = flagsArray[i];
+                    if (flags == 0) continue;
+                    int slot = storage.SlotAt(i);
+                    if ((flags & MotionDispatchFlags.InvokeSetter) != 0)
+                    {
+                        try
+                        {
+                            ref var binding = ref bindings[i];
+                            switch (flags & ~MotionDispatchFlags.EventMask)
+                            {
+                                case MotionDispatchFlags.InvokeSetter | 1:
+                                    MotionUnsafe.As<object, Action<TValue, object>>(ref binding.UpdateAction).Invoke(outputPtr[i], binding.State0);
+                                    break;
+                                case MotionDispatchFlags.InvokeSetter | 0:
+                                    MotionUnsafe.As<object, Action<TValue>>(ref binding.UpdateAction).Invoke(outputPtr[i]);
+                                    break;
+                                case MotionDispatchFlags.InvokeSetter | 2:
+                                    MotionUnsafe.As<object, Action<TValue, object, object>>(ref binding.UpdateAction).Invoke(outputPtr[i], binding.State0, binding.State1);
+                                    break;
+                                case MotionDispatchFlags.InvokeSetter | 3:
+                                    MotionUnsafe.As<object, Action<TValue, object, object, object>>(ref binding.UpdateAction).Invoke(outputPtr[i], binding.State0, binding.State1, binding.State2);
+                                    break;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            // The handler may call into the storages: sync first, then report at the row's place.
+                            if (currentUpdate == order)
+                            {
+                                MotionOverlap.Sync();
+                                int at = storage.DenseIndexOfSlot(slot);
+                                // As the ordinary update: the row is still pending, so CancelOnError cancels it.
+                                HandleUpdateException(at, order, ex);
+                                if (currentUpdate == order) StripSetter(at);
+                            }
+                            else HandleUpdateException(i, order, ex);
+                            ApplyUpdate(order);
+                            return;
+                        }
+                        if (LeftOverlap(order))
+                        {
+                            if (currentUpdate == order) StripSetter(storage.DenseIndexOfSlot(slot));
+                            ApplyUpdate(order);
+                            return;
+                        }
+                        flags &= MotionDispatchFlags.EventMask;
+                        flagsArray[i] = flags;
+                        if (flags == 0) continue;
+                    }
+
+                    // Loop and completion callbacks, as InvokeWithEvents.
+                    if ((flags & MotionDispatchFlags.NotifyLoop) != 0)
+                    {
+                        flagsArray[i] = (byte)(flags & ~MotionDispatchFlags.NotifyLoop);
+                        storage.GetCallbackDataAt(i).InvokeOnLoopComplete(storage.GetStateAt(i).CompletedLoops);
+                        if (LeftOverlap(order)) { ApplyUpdate(order); return; }
+                        if (flagsArray[i] == 0) continue;
+                    }
+                    if ((flags & MotionDispatchFlags.NotifyComplete) != 0)
+                    {
+                        flagsArray[i] = 0;
+                        storage.GetCallbackDataAt(i).InvokeOnComplete();
+                        if (LeftOverlap(order)) { ApplyUpdate(order); return; }
+                    }
+                    flagsArray[i] = 0;
+                }
+            }
+
+            // Every row is applied; the sync after the last runner compacts the storage.
+            batchOutput = default;
+        }
+
+        // A setter or callback called into a storage (which synced the overlapped update) or ran a nested update or
+        // reset (which superseded it).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool LeftOverlap(ulong order) => !overlapping || currentUpdate != order;
+
+        void StripSetter(int denseIndex)
+        {
+            if ((uint)denseIndex < (uint)storage.Count)
+                storage.DispatchFlagsArray[denseIndex] &= MotionDispatchFlags.EventMask;
         }
 
         unsafe void InvokeDelegates(NativeArray<TValue> output, ulong order)
