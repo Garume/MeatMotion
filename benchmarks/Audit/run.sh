@@ -30,14 +30,26 @@ ROUNDS=${ROUNDS:-8}; INFO_ROUNDS=${INFO_ROUNDS:-$ROUNDS}; WORKER_ROUNDS=${WORKER
 BACKENDS=${BACKENDS:-"Mono2x IL2CPP CoreCLR"}; SETS=${SETS:-"ui scale info mix cold workers mem alloc"}; SUFFIX=${BUILD_SUFFIX:-}
 SOURCE=${SOURCE:-$(git -C . rev-parse HEAD 2>/dev/null || echo unknown)} # set SOURCE when the project is a copy outside the repository
 read -ra BE <<< "$BACKENDS"
+# The settings must make a plan with launches: a known backend and set each, and at least one round.
+[[ "$ROUNDS" =~ ^[1-9][0-9]*$ ]] || { echo "ROUNDS must be 1 or more: $ROUNDS" >&2; exit 1; }
+[ ${#BE[@]} -gt 0 ] || { echo "no backend in BACKENDS" >&2; exit 1; }
+for be in "${BE[@]}"; do case $be in Mono2x|IL2CPP|CoreCLR) ;; *) echo "unknown backend: $be" >&2; exit 1 ;; esac; done
+for s in $SETS; do case $s in ui|scale|info|mix|cold|workers|mem|alloc) ;; *) echo "unknown set: $s" >&2; exit 1 ;; esac; done
+[ -n "$SETS" ] || { echo "no set in SETS" >&2; exit 1; }
 # The LitMotion the project resolves now (the lock: version and commit), as stamp.sh writes it.
 # Every build must come from the sources here now (stamp.sh --sources: MeatMotion's and LitMotion's runtime
 # trees, the harness, the build script, the project settings, the editor; the defines must match DEFINES).
 NOW=$(MEAT_DEFINES=${DEFINES:-} bash stamp.sh --sources) || { echo "stamp.sh --sources failed" >&2; exit 1; }
+# Each build directory must hold a player of its own backend (the backend line) whose files are still the ones
+# stamped after the build (the artifact line); the player also checks its compiled backend against AUDIT_BACKEND.
 for be in "${BE[@]}"; do
-  [ -f "Build-$be$SUFFIX/sources.txt" ] || { echo "Build-$be$SUFFIX/sources.txt is missing: build with build.ps1" >&2; exit 1; }
-  BUILT=$(grep -v '^built ' "Build-$be$SUFFIX/sources.txt")
+  S="Build-$be$SUFFIX/sources.txt"
+  [ -f "$S" ] || { echo "$S is missing: build with build.ps1" >&2; exit 1; }
+  BUILT=$(grep -v -e '^built ' -e '^backend ' -e '^artifact ' "$S")
   [ "$BUILT" = "$NOW" ] || { echo "Build-$be$SUFFIX was built from other sources than these: build again" >&2; diff <(echo "$BUILT") <(echo "$NOW") >&2; exit 1; }
+  [ "$(grep '^backend ' "$S")" = "backend $be" ] || { echo "Build-$be$SUFFIX holds a $(grep '^backend ' "$S" | cut -d' ' -f2) player" >&2; exit 1; }
+  ART=$(py stamp_sources.py --artifact "Build-$be$SUFFIX") || exit 1
+  [ "$(grep '^artifact ' "$S")" = "artifact $ART" ] || { echo "the files of Build-$be$SUFFIX changed after it was stamped: build again" >&2; exit 1; }
 done
 {
   echo "source $SOURCE"

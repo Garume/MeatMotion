@@ -1,0 +1,83 @@
+"""Prints what a player of this project is built from, one line each (stamp.sh writes them to sources.txt):
+MeatMotion's and LitMotion's runtime trees, the harness, the build script, the project settings without the blocks
+the build writes for each player, the editor version and the defines. Exits 1 with a message, printing nothing,
+if anything cannot be read: a partial stamp is never written.
+  py stamp_sources.py <MeatMotion package directory> [defines]
+  py stamp_sources.py --artifact <build directory>     the sha256 of every file of a build but sources.txt
+"""
+import glob, hashlib, json, os, re, sys
+
+
+def fail(message):
+    sys.stderr.write(message + '\n')
+    sys.exit(1)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path):
+    with open(path, 'rb') as f:
+        return f.read()
+
+
+def tree_hash(root):
+    """sha256 over 'sha256 path' lines of Runtime/**/*.cs, sorted by path (separators as /)."""
+    files = sorted(os.path.relpath(p, root).replace(os.sep, '/') for p in glob.glob(os.path.join(root, 'Runtime', '**', '*.cs'), recursive=True))
+    if not files: fail('no Runtime/**/*.cs under ' + root)
+    return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
+
+
+def files_hash(pattern):
+    files = sorted(glob.glob(pattern))
+    if not files: fail('nothing matches ' + pattern)
+    return sha(b''.join(read(f) for f in files))
+
+
+def artifact(build):
+    if not os.path.isdir(build): fail('no build directory ' + build)
+    files = sorted(os.path.relpath(os.path.join(d, f), build).replace(os.sep, '/') for d, _, fs in os.walk(build) for f in fs)
+    files = [f for f in files if f != 'sources.txt']
+    if not files: fail('empty build directory ' + build)
+    return sha(''.join('%s  %s\n' % (sha(read(os.path.join(build, f))), f) for f in files).encode())
+
+
+def main():
+    os.chdir(os.path.dirname(os.path.abspath(__file__)))
+    if len(sys.argv) > 2 and sys.argv[1] == '--artifact':
+        sys.stdout.buffer.write((artifact(sys.argv[2]) + '\n').encode())
+        return
+    if len(sys.argv) < 2: fail('usage: stamp_sources.py <MeatMotion package directory> [defines]')
+    meat, defines = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ''
+    lines = []
+    try:
+        lock = json.load(open('Packages/packages-lock.json', encoding='utf-8'))['dependencies']['com.annulusgames.lit-motion']
+    except (OSError, KeyError, ValueError) as e:
+        fail('could not read LitMotion from Packages/packages-lock.json (%s): open the project once so Unity resolves the packages' % e)
+    manifest = open('Packages/manifest.json', encoding='utf-8').read()
+    m = re.search(r'"com\.annulusgames\.lit-motion"\s*:\s*"[^"]*#([0-9a-f]+)"', manifest)
+    want = m.group(1) if m else None
+    if not want or want != lock.get('hash'):
+        fail('Packages/manifest.json asks for LitMotion %s, the lock has %s: open the project so Unity resolves it' % (want, lock.get('hash')))
+    caches = [d for d in glob.glob('Library/PackageCache/com.annulusgames.lit-motion@*') if os.path.isdir(d)]
+    if len(caches) != 1: fail('expected one LitMotion in Library/PackageCache, found %s (build.ps1 resolves again)' % caches)
+    version = json.load(open(os.path.join(meat, 'package.json'), encoding='utf-8'))['version']
+    lines.append('meatmotion %s runtime %s' % (version, tree_hash(meat)))
+    lines.append('litmotion %s %s runtime %s' % (lock['version'], lock['hash'], tree_hash(caches[0])))
+    lines.append('harness ' + files_hash('Assets/Audit/*.cs'))
+    lines.append('buildscript ' + files_hash('Assets/Editor/*.cs'))
+    # The project settings without the two entries AuditBuild.Build writes for each player (the scripting backend,
+    # recorded on the backend line of sources.txt, and the define symbols, the defines line), in either form Unity
+    # writes them: a block of indented lines, or an inline map such as "scriptingBackend: {}".
+    s = read('ProjectSettings/ProjectSettings.asset').decode('utf-8').replace('\r\n', '\n')
+    s = re.sub(r'(?m)^  (scriptingBackend|scriptingDefineSymbols):.*\n(    .*\n)*', '', s)
+    lines.append('projectsettings ' + sha(s.encode()))
+    v = re.search(r'(?m)^m_EditorVersion:\s*(\S+)', read('ProjectSettings/ProjectVersion.txt').decode('utf-8'))
+    if not v: fail('no m_EditorVersion in ProjectSettings/ProjectVersion.txt')
+    lines.append('editor ' + v.group(1))
+    lines.append("defines '%s'" % defines)
+    sys.stdout.buffer.write(('\n'.join(lines) + '\n').encode())  # LF on Windows too
+
+
+main()

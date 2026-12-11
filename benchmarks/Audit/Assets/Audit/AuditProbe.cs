@@ -49,8 +49,30 @@ namespace Audit
 
         // ---------- measurement helpers ----------
         static string allocMode;
-        static long AllocNow() => allocMode == "thread" ? GC.GetAllocatedBytesForCurrentThread() :
+        // total: every managed thread's allocations (GC.GetTotalAllocatedBytes, precise; CoreCLR). thread: the main
+        // thread's only. monoused: the heap in use (Mono, IL2CPP), which moves in blocks (see SmallStepNow).
+        // GC.GetTotalAllocatedBytes is not in Unity's API profile: found by reflection where the runtime has it (CoreCLR),
+        // null elsewhere (the "total" mode then reads 0 and fails its check, so the next mode is used).
+        static readonly Func<bool, long> totalAllocated = (Func<bool, long>)typeof(GC).GetMethod("GetTotalAllocatedBytes", new[] { typeof(bool) })
+            ?.CreateDelegate(typeof(Func<bool, long>));
+        static long AllocNow() => allocMode == "total" ? (totalAllocated != null ? totalAllocated(true) : 0) : allocMode == "thread" ? GC.GetAllocatedBytesForCurrentThread() :
             allocMode == "monoused" ? Profiler.GetMonoUsedSizeLong() : 0;
+        // How many small objects the counter needs to see before it moves, now (-1: it did not move within 65,536,
+        // or nothing is counted). Run right after a counted window, it bounds what a 0 B result there can hide:
+        // fewer than that many objects' worth in the whole window (summarize.py records it with the gate).
+        static long SmallStepNow()
+        {
+            if (allocMode == "none") return -1;
+            var junk = new object[65536];
+            long s0 = AllocNow();
+            for (int i = 0; i < junk.Length; i++)
+            {
+                junk[i] = new object();
+                if (AllocNow() - s0 > 0) { keepSmall = junk; return i + 1; }
+            }
+            keepSmall = junk;
+            return -1;
+        }
         static byte[] keep;
         static object[] keepSmall;
         // Positive control: how many small objects (new object(), 16 B or more each) the chosen counter needs to see
@@ -60,7 +82,7 @@ namespace Audit
         static long smallObjects = -1, smallStep = -1;
         static void PickAllocMode()
         {
-            foreach (var mode in new[] { "thread", "monoused" })
+            foreach (var mode in new[] { "total", "thread", "monoused" })
             {
                 allocMode = mode;
                 try
@@ -129,7 +151,7 @@ namespace Audit
         static long Private()
         {
             var counters = new MemoryCounters { cb = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MemoryCounters>() };
-            return K32GetProcessMemoryInfo(GetCurrentProcess(), ref counters, counters.cb) ? (long)counters.PrivateUsage.ToUInt64() : 0;
+            return K32GetProcessMemoryInfo(GetCurrentProcess(), ref counters, counters.cb) ? (long)counters.PrivateUsage.ToUInt64() : -1;
         }
         static double Us(long ticks) => ticks * 1e6 / Stopwatch.Frequency;
         // MeatMotion's warm-up thread: the timestamp at which it finished, 0 while it runs, -1 if not found.
@@ -785,6 +807,9 @@ namespace Audit
         // AUDIT_LOOP: Stopwatch ticks of the library's own player-loop system (Update phase) in the last frame,
         // read through two systems placed right before and right after it.
         static long loopBegin, loopLast, loopCalls;
+        // With wantCycles (the cold creation's first update only): CPU cycles of the process over the same system.
+        static bool wantCycles;
+        static long loopCycBegin, loopCycLast;
         // The library's player-loop system in the frame that just ran. The setters-only floor has none: the
         // markers then surround MeatMotion's empty update, which is not part of the floor's work.
         static long TickSince(Lib lib, long calls) => lib is BaseLib || loopCalls <= calls ? 0 : loopLast;
@@ -799,8 +824,8 @@ namespace Audit
                 var list = new List<UnityEngine.LowLevel.PlayerLoopSystem>(entries[i].subSystemList);
                 int at = list.FindIndex(x => x.type == loopRunner);
                 if (at < 0) throw new InvalidOperationException("player-loop runner not found: " + loopRunner);
-                list.Insert(at + 1, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof(AuditLoopEnd), updateDelegate = () => { loopLast = Stopwatch.GetTimestamp() - loopBegin; loopCalls++; } });
-                list.Insert(at, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof(AuditLoopBegin), updateDelegate = () => loopBegin = Stopwatch.GetTimestamp() });
+                list.Insert(at + 1, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof(AuditLoopEnd), updateDelegate = () => { loopLast = Stopwatch.GetTimestamp() - loopBegin; if (wantCycles) loopCycLast = Cycles() - loopCycBegin; loopCalls++; } });
+                list.Insert(at, new UnityEngine.LowLevel.PlayerLoopSystem { type = typeof(AuditLoopBegin), updateDelegate = () => { if (wantCycles) loopCycBegin = Cycles(); loopBegin = Stopwatch.GetTimestamp(); } });
                 entries[i].subSystemList = list.ToArray();
             }
             UnityEngine.LowLevel.PlayerLoop.SetPlayerLoop(loop);
@@ -808,9 +833,9 @@ namespace Audit
         struct AuditLoopBegin { }
         struct AuditLoopEnd { }
 
-        void ReportOverlaps(Lib lib, Work w)
+        void ReportOverlaps(Lib lib, Work w, string metric = "overlaps")
         {
-            Row(w.Name, w.N, "overlaps", w.Overlaps);
+            Row(w.Name, w.N, metric, w.Overlaps);
             if (w.Overlaps > 0 && !(lib is BaseLib))
                 csv.Append("#error,").Append(w.Name).Append(' ').Append(w.N).Append(": ").Append(w.Overlaps).Append(" slots were recreated while their tween was still active\n");
             w.Overlaps = 0;
@@ -899,6 +924,30 @@ namespace Audit
                 probe.Dispose();
                 csv.Append("#nativeprobe,").Append(b - a).Append('\n');
             }
+            // The backend this player was built with, against the one the run says (a build copied to the wrong
+            // directory would otherwise write rows under the wrong backend).
+#if ENABLE_IL2CPP
+            const string built = "IL2CPP";
+#elif ENABLE_CORECLR
+            const string built = "CoreCLR";
+#else
+            const string built = "Mono2x";
+#endif
+            csv.Append("#built_backend,").Append(built).Append('\n');
+            if (backend != built) csv.Append("#error,the player was built for ").Append(built).Append(", the run says ").Append(backend).Append('\n');
+            // MeatMotion's warm-up thread starts in every player (its package is in every build). LitMotion and the
+            // floor wait for it to finish before anything is measured, so it does not compete with their work; so does
+            // every memory launch (its JIT and metadata would count as the library's memory). MeatMotion's own timing
+            // launches do not wait: the thread is part of its cold start. The state is written for summarize.py, which
+            // requires "finished" where the wait applies.
+            if (libName == "lit" || libName == "base" || Environment.GetEnvironmentVariable("AUDIT_MEMORY") != null)
+            {
+                long wt = Stopwatch.GetTimestamp(); int waited = 0;
+                while (WarmupFinishedAt() == 0 && Us(Stopwatch.GetTimestamp() - wt) < 10e6) { yield return null; waited++; }
+                long at = WarmupFinishedAt();
+                csv.Append("#warmup,").Append(at < 0 ? "unavailable" : at == 0 ? "timeout" : "finished").Append(",wait_frames=").Append(waited).Append('\n');
+            }
+            else csv.Append("#warmup,nowait,wait_frames=0\n");
             // Slots for the largest workload: 64,000, or the memory stage's N when it is larger (128,000). Made before
             // every baseline, so no row counts them.
             lib.Init(Environment.GetEnvironmentVariable("AUDIT_MEMORY") != null
@@ -1304,7 +1353,7 @@ namespace Audit
                     if (f == 0) { Row(w.Name, w.N, "first_update_us", Us(frameTicks)); Row(w.Name, w.N, "create_first_us", Us(t1 - t0 + frameTicks)); }
                     if (f == 1) Row(w.Name, w.N, "second_update_us", Us(frameTicks));
                 }
-                else if (f == 0) Row(w.Name, w.N, "second_update_us", Us(Lib.Loop ? TickSince(lib, c) : Stopwatch.GetTimestamp() - s0));
+                else if (f == 0) Row(w.Name, w.N, "second_update_us", Us(Lib.Loop ? TickSince(lib, c) : frameTicks));
             }
             double check30 = w.Check();
             Row(w.Name, w.N, "check30", check30);
@@ -1373,13 +1422,6 @@ namespace Audit
             var wall = new double[Frames];
             var steadyLib = new double[240];
             var steadyUpd = new double[240];
-            // MeatMotion's warm-up thread starts in every player (its package is in every build). lit and base wait for
-            // it to finish, so that it does not compete with their cold creation; meat's own launches do not wait.
-            if (libName == "lit" || libName == "base")
-            {
-                long wt = Stopwatch.GetTimestamp();
-                while (WarmupFinishedAt() == 0 && Us(Stopwatch.GetTimestamp() - wt) < 10e6) yield return null;
-            }
             long mBase = Managed(), pBase = Private();
             double unmoved = w.Check();
             long h0 = GC.GetTotalMemory(false); int c0 = GC.CollectionCount(0);
@@ -1387,13 +1429,19 @@ namespace Audit
             long t0 = Stopwatch.GetTimestamp();
             w.Create(lib);
             long t1 = Stopwatch.GetTimestamp();
+            long cyc1 = Cycles();
             long h1 = GC.GetTotalMemory(false); int c1 = GC.CollectionCount(0);
-            long firstTick;
+            long firstTick, firstUpdate, cycles = cyc0 < 0 || cyc1 < 0 ? -1 : cyc1 - cyc0;
             {
                 long c = loopCalls;
+                loopCycLast = -1;
+                wantCycles = true;
                 yield return null;
+                wantCycles = false;
                 if (loopCalls != c + 1) missedMarkers++;
-                firstTick = TickSince(lib, c);
+                firstTick = firstUpdate = TickSince(lib, c);
+                // The floor has no system of its own (its update is the workload's frame, below).
+                if (!(lib is BaseLib)) cycles = cycles < 0 || loopCycLast < 0 ? -1 : cycles + loopCycLast;
             }
             // Rows other than mix (which creates again below): the workload's first frame follows the first update, as
             // in every other phase, so the harness's clock does not fall a frame behind the library's. Its calls (and
@@ -1401,20 +1449,22 @@ namespace Audit
             int fo = 0;
             if (!(w is MixSeeded))
             {
-                long k0 = w.CallTicks, s = Stopwatch.GetTimestamp();
+                long k0 = w.CallTicks, q = Cycles(), s = Stopwatch.GetTimestamp();
                 w.Frame(lib, 0);
-                firstTick += w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s;
+                long e = Stopwatch.GetTimestamp(), q1 = Cycles();
+                firstTick += w.TimesCalls ? w.CallTicks - k0 : e - s;
+                cycles = cycles < 0 || q < 0 || q1 < 0 ? -1 : cycles + (q1 - q);
                 fo = 1;
             }
-            long cyc1 = Cycles();
             Row(w.Name, w.N, "create_cold_us", Us(t1 - t0));
             Row(w.Name, w.N, "heap_cold_per_tween_B", (double)(h1 - h0) / Math.Max(w.N, 1));
             Row(w.Name, w.N, "create_cold_gc0", c1 - c0);
             Row(w.Name, w.N, "first_update_us", Us(firstTick));
             Row(w.Name, w.N, "cold_create_first_us", Us(t1 - t0 + firstTick));
-            // CPU cycles of every thread of the process from the creation to the end of its first update (MeatMotion's
-            // warm-up thread included, if it was still running). Whether it was is recorded at the end of the launch.
-            Row(w.Name, w.N, "cold_cpu_cycles", cyc0 < 0 || cyc1 < 0 ? -1 : cyc1 - cyc0);
+            // CPU cycles of every thread of the process during the creation and during the library's first update
+            // (and the workload's first frame, as cold_create_first_us); MeatMotion's warm-up thread included if it was
+            // still running (recorded at the end of the launch). -1: a reading failed (summarize.py: not measured).
+            Row(w.Name, w.N, "cold_cpu_cycles", cycles);
             if (w is MixSeeded)
             {
                 w.Teardown(lib);
@@ -1431,7 +1481,10 @@ namespace Audit
             }
             long a0 = 0, a1;
             long prev = Stopwatch.GetTimestamp();
-            for (int f = 0; f < Frames; f++)
+            // A row that is not mix had its first update (and the workload's frame 0) above: that is frame 0 of the
+            // series, so every row's frame f is its (f+1)th update and the dumps fall at the same updates.
+            if (fo == 1) { lib_[0] = Us(firstTick); upd[0] = Us(firstUpdate); wall[0] = lib_[0]; }
+            for (int f = fo; f < Frames; f++)
             {
                 if (f == 60) a0 = AllocNow();
                 long c = loopCalls;
@@ -1440,7 +1493,7 @@ namespace Audit
                 long tick = TickSince(lib, c);
                 long k0 = w.CallTicks;
                 long s = Stopwatch.GetTimestamp();
-                w.Frame(lib, f + fo);
+                w.Frame(lib, f);
                 long e = Stopwatch.GetTimestamp();
                 lib_[f] = Us((w.TimesCalls ? w.CallTicks - k0 : e - s) + tick);
                 upd[f] = Us(tick);
@@ -1455,13 +1508,14 @@ namespace Audit
                 prev = Stopwatch.GetTimestamp(); // the next frame's wall time leaves out the checks above
             }
             a1 = AllocNow();
+            Row(w.Name, w.N, "alloc_step_objects", SmallStepNow());
             Row(w.Name, w.N, "check_end", w.Check());
             Dump(w, "end");
             // Steady state: time stands still (timeScale 0: the libraries update with a zero step and the workload
             // makes no calls) until 2 s after the cold creation, so CoreCLR has tiered the code up; then the run
             // goes on for 30 frames untimed and 240 timed: steady_frame_med_us, which gate U2 judges. Every library
             // reaches it after the same simulated frames (330). frame_med_us above is disclosed.
-            int fr = Frames + fo, paused = 0;
+            int fr = Frames, paused = 0;
             float scale = Time.timeScale;
             Time.timeScale = 0;
             while (Us(Stopwatch.GetTimestamp() - t0) < 2e6) { yield return null; paused++; }
@@ -1479,7 +1533,7 @@ namespace Audit
                 steadyLib[f] = Us((w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s) + tick);
                 steadyUpd[f] = Us(tick);
             }
-            Row(w.Name, w.N, "steady_frames_before", fr - 240 - fo);
+            Row(w.Name, w.N, "steady_frames_before", fr - 240);
             Row(w.Name, w.N, "steady_paused_frames", paused);
             Dump(w, "steady"); // every library is at the same simulated frame (570): compared like the others
             ReportOverlaps(lib, w);
@@ -1514,13 +1568,21 @@ namespace Audit
                 // storage (MeatMotion: pages, their arrays, a node per slot; LitMotion: its buffers): memory it keeps,
                 // which alloc_per_frame_B above (frames 60-299) counts too. 1,800 frames (30 s) after the steady
                 // creation, the next 240 frames are counted.
+                // The workload's frame 0 follows that first update, as in every other phase.
+                w.Frame(lib, 0);
                 int lf = 1;
                 for (; lf < 1800; lf++) { yield return null; w.Frame(lib, lf); }
                 long la0 = AllocNow();
                 for (int f = 0; f < 240; f++) { yield return null; w.Frame(lib, lf++); }
                 long la1 = AllocNow();
                 Row(w.Name, w.N, "alloc_late_per_frame_B", (double)(la1 - la0) / 240);
-                ReportOverlaps(lib, w);
+                Row(w.Name, w.N, "alloc_late_step_objects", SmallStepNow());
+                // How many tweens were running at the end of the window (mix50k-run's finite ones have ended by then:
+                // its 0 B gate is on frames 60-299, when all run; mix50k-recreate keeps them all running).
+                int active = 0;
+                for (int i = 0; i < w.N; i++) if (lib.Active(i)) active++;
+                Row(w.Name, w.N, "late_active", active);
+                ReportOverlaps(lib, w, "overlaps_late");
             }
             double Median(double[] x, int from, int count) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return t[count / 2]; }
             double Rank(double[] x, int from, int count, double q) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return t[Math.Max(0, (int)Math.Ceiling(count * q) - 1)]; }
@@ -1630,8 +1692,10 @@ namespace Audit
                 busy += d1;
                 samples.Add(Us(d1) / block);
             }
-            // Without the player loop the frames run back to back, so the wall time is the busy time.
-            long wall = Lib.Loop ? busy : Stopwatch.GetTimestamp() - m0;
+            // Without the player loop the frames run back to back, so the wall time is the busy time; a workload that
+            // times its calls (TimesCalls) counts the library's work only there too. cpu_us_per_frame (manual mode
+            // only, not in run.sh) is the whole process's: it includes the harness's own scan.
+            long wall = Lib.Loop || w.TimesCalls ? busy : Stopwatch.GetTimestamp() - m0;
             long cpu1 = CpuNow();
             long a1 = AllocNow();
             int measured = samples.Count * block;
@@ -1675,6 +1739,7 @@ namespace Audit
             double tmean = 0; for (int q = 0; q < kept; q++) tmean += sorted[q]; tmean /= kept;
             Row(w.Name, w.N, "frame_tmean_us", tmean);
             Row(w.Name, w.N, "alloc_per_frame_B", (double)(a1 - a0) / (samples.Count * block));
+            Row(w.Name, w.N, "alloc_step_objects", SmallStepNow());
             Row(w.Name, w.N, "frames", samples.Count * block);
             Row(w.Name, w.N, "block", block);
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(' ').Append(w.N).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
