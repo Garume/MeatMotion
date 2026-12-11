@@ -79,7 +79,7 @@ namespace MeatMotion.Bulk
         MotionValues<TValue>[] valuesArray = new MotionValues<TValue>[InitialCapacity];
         TOptions[] optionsArray = new TOptions[InitialCapacity];
         MotionBinding[] bindingArray = new MotionBinding[InitialCapacity];
-        // Callback data (OnComplete, OnCancel, OnLoopComplete, CancelOnError, SkipValuesDuringDelay) is allocated by
+        // Callback data (OnComplete, OnCancel, OnLoopComplete, CancelOnError) is allocated by
         // the first motion that has any: bulk motions mostly have none, and the column is 32 bytes a motion. Until
         // then a read gets noCallbacks, a cleared value.
         MotionCallbackData[] callbackArray;
@@ -177,7 +177,7 @@ namespace MeatMotion.Bulk
         }
 
         static bool HasCallbackData(in MotionCallbackData c) =>
-            c.CancelOnError || c.SkipValuesDuringDelay || c.OnLoopCompleteAction != null || c.OnCompleteAction != null ||
+            c.CancelOnError || c.OnLoopCompleteAction != null || c.OnCompleteAction != null ||
             c.OnCancelAction != null
 #if LITMOTION_DEBUG
             || c.DebugName != null
@@ -669,7 +669,9 @@ namespace MeatMotion.Bulk
             var applyValue = status is MotionStatus.Playing or MotionStatus.Completed;
             if (status == MotionStatus.Delayed)
             {
-                applyValue = !callbacks.SkipValuesDuringDelay;
+                // The core row's binding meta holds the flag too (a delay sets it by default, so the callback
+                // column, which may not exist, is not read for it).
+                applyValue = (coreArray[denseIndex].Parameters.BindingMeta & MotionBindingMeta.SkipValuesDuringDelay) == 0;
                 if (!applyValue && (state.IsInSequence || binding.State0 is MotionSequenceSource))
                 {
                     applyValue = time < data.Parameters.Delay && previousTime >= data.Parameters.Delay &&
@@ -754,7 +756,7 @@ namespace MeatMotion.Bulk
 
             ref var parameters = ref dataRef.Parameters;
             motionDuration = parameters.TotalDuration;
-            initialDelay = CallbacksOrNone(slot.DenseIndex).SkipValuesDuringDelay ? Math.Max(0f, parameters.Delay) : 0f;
+            initialDelay = (parameters.BindingMeta & MotionBindingMeta.SkipValuesDuringDelay) != 0 ? Math.Max(0f, parameters.Delay) : 0f;
             if (double.IsInfinity(motionDuration))
             {
                 throw new ArgumentException("Cannot add an infinitely looping motion to a sequence.");
