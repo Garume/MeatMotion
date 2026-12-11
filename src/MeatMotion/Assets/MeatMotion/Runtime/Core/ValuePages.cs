@@ -123,7 +123,7 @@ namespace MeatMotion
             // That page stays as it is.
             int head = world.Roots[begin];
             if (head < 0 || world.Data[head].Advance != MotionAdvance.Page || world.Data[head].State is not T) return false;
-            if (page >= world.Pages.Length) Array.Resize(ref world.Pages, 1 + (world.RootCount - 1) / MotionPage.Size);
+            if (page >= world.Pages.Length) world.GrowPages(Math.Max(page, (world.RootCount - 1) / MotionPage.Size));
             ref var block = ref world.Pages[page];
             // A worker may be reading this page's timelines and values.
             PagePrecompute.Leave(world, ref block);

@@ -186,22 +186,28 @@ namespace MeatMotion
 
             // Per root index, up to the end of the last page sampled (not the capacity of the world's
             // roots, which is often twice that), with an eighth more so that a few new pages do not make
-            // them again. Values and Ends serve only float pages (EnsureFloats), Components only value pages.
+            // them again; once they grow, by half again at least: tweens that end and are created again
+            // leave holes until Compact, so the roots in use creep up for a few seconds, and growing by an
+            // eighth (or to the exact page count) made them again many times on the way.
+            // Values and Ends serve only float pages (EnsureFloats), Components only value pages.
+            static int Grown(int need, int length) => Math.Max(need + need / 8, length + length / 2);
+
             public void Ensure(int roots, int pages)
             {
                 if (Loops.Length < roots)
                 {
-                    int length = roots + roots / 8;
+                    int length = Grown(roots, Loops.Length);
                     Loops = new int[length];
                     Stop = new byte[length];
                 }
                 if (Tasks.Length < pages)
                 {
-                    Tasks = new Task[pages];
-                    States = new int[pages * StateStride];
+                    int length = Grown(pages, Tasks.Length);
+                    Tasks = new Task[length];
+                    States = new int[length * StateStride];
                     // Up to three per page (curves and speeds, or timelines and both ends of a value page),
                     // and the arrays every tick pins (Start). What is pinned stays pinned.
-                    int places = PagePlace(pages);
+                    int places = PagePlace(length);
                     Array.Resize(ref Held, places);
                     Array.Resize(ref Addresses, places);
                     Array.Resize(ref Seen, places);
@@ -214,7 +220,7 @@ namespace MeatMotion
             {
                 if (Values.Length < roots)
                 {
-                    int length = roots + roots / 8;
+                    int length = Grown(roots, Values.Length);
                     Values = new float[length];
                     Ends = new int[length];
                 }
@@ -222,7 +228,7 @@ namespace MeatMotion
 
             public void EnsureComponents(int roots)
             {
-                if (Components.Length < roots * 4) Components = new float[(roots + roots / 8) * 4];
+                if (Components.Length < roots * 4) Components = new float[Grown(roots, Components.Length / 4) * 4];
             }
 
             internal static int PagePlace(int page, int k = 0) => 16 + 3 * page + k;

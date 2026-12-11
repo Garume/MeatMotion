@@ -622,7 +622,7 @@ namespace MeatMotion
         static bool Build(MotionWorld world, int begin, int end)
         {
             int page = begin / MotionPage.Size;
-            if (page >= world.Pages.Length) Array.Resize(ref world.Pages, 1 + (world.RootCount - 1) / MotionPage.Size);
+            if (page >= world.Pages.Length) world.GrowPages(Math.Max(page, (world.RootCount - 1) / MotionPage.Size));
             ref var block = ref world.Pages[page];
             // A worker may be reading this page's channels.
             PagePrecompute.Leave(world, ref block);

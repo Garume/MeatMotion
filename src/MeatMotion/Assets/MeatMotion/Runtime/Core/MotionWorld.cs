@@ -546,6 +546,16 @@ namespace MeatMotion
             if (Tracks.Length > 0) Array.Resize(ref Tracks, capacity);
         }
 
+        // Makes room for page. Pages grow by half again, up to the pages the roots can fill: tweens that end and
+        // are created again leave holes until Compact, so the roots in use creep up over a few seconds, and
+        // growing to the exact page each time made the page array again for each new page.
+        internal void GrowPages(int page)
+        {
+            int need = page + 1;
+            int most = (Roots.Length + MotionPage.Size - 1) / MotionPage.Size;
+            Array.Resize(ref Pages, Math.Max(need, Math.Min(Pages.Length + Pages.Length / 2, most)));
+        }
+
         void ResizeRoots(int capacity)
         {
             Array.Resize(ref Roots, capacity);
