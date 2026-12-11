@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the audit (Git Bash on Windows) as it was run for the published results. Players come from build.ps1
-# (Build-<backend>/Audit.exe next to this script).
+# The audit as it was run up to v116 (manual, loop and w2 modes; main, validation, odd and small sets). Kept to
+# reproduce those results; run.sh is the current plan. Players come from build.ps1 (Build-<backend>/Audit.exe).
 #   ./run.sh [out-dir]          then: python summarize.py <out-dir>
 # Every launch is listed in <out-dir>/plan.txt before the first one starts; summarize.py fails on any launch,
 # row or value dump that is missing, and on any launch that did not exit with 0.

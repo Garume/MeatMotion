@@ -55,7 +55,7 @@
     "com.unity.modules.video": "1.0.0",
     "com.unity.modules.wind": "1.0.0",
     "com.unity.modules.xr": "1.0.0",
-    "com.annulusgames.lit-motion": "https://github.com/annulusgames/LitMotion.git?path=src/LitMotion/Assets/LitMotion#a0bc456d33f6c8324c461bbc5599cb392a504d6d",
+    "com.annulusgames.lit-motion": "https://github.com/annulusgames/LitMotion.git?path=src/LitMotion/Assets/LitMotion#d200bd6fc4091d822c4b992faad1cc1212de675c",
     "com.garume.meat-motion": "file:../../../src/MeatMotion/Assets/MeatMotion"
   }
 }

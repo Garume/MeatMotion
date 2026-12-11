@@ -54,5 +54,48 @@ namespace Audit
         public virtual void Vec3(int slot, VTarget target, float duration, int ease, float delay, bool yoyo) => throw new System.NotSupportedException();
         public virtual void Col(int slot, VTarget target, float duration, int ease, float delay, bool yoyo) => throw new System.NotSupportedException();
         public virtual void Pos(int slot, Transform target, float duration, int ease, float delay, bool yoyo) => throw new System.NotSupportedException();
+
+        // Whether the slot's tween is still active (a check of the harness, not timed).
+        public virtual bool Active(int slot) => false;
+
+        // ---------- mix set: one tween of a seeded type and shape (MixSpec), as a game mixes them ----------
+        public virtual void Mix(int slot, MixTarget target, in MixSpec spec) => throw new System.NotSupportedException();
+
+        // ---------- ui set: real uGUI components through each library's own binding extensions ----------
+        // Eases by index into MixEaseNames. The callbacks are made once per slot by the workload, as a UI
+        // component makes its own once, so passing them allocates nothing.
+        // A CanvasGroup fade with WithOnComplete(onComplete).
+        public virtual void UiFade(int slot, CanvasGroup group, float from, float to, float duration, int ease, System.Action onComplete) => throw new System.NotSupportedException();
+        // An anchoredPosition move awaited by an async method, which then calls onDone (not when it was cancelled).
+        public virtual void UiMove(int slot, RectTransform rect, Vector2 from, Vector2 to, float duration, int ease, float delay, System.Action onDone) => throw new System.NotSupportedException();
+        // An endless yoyo of an Image's color (kind 0) or a Transform's localScale (kind 1).
+        public virtual void UiPulse(int slot, Component target, int kind, float duration, int ease, float delay) => throw new System.NotSupportedException();
+        // One of a screen transition's three tweens: alpha (kind 0), anchoredPosition (1) or localScale (2).
+        public virtual void UiScreen(int slot, Component target, int kind, bool show, float duration, int ease) => throw new System.NotSupportedException();
+
+        // The eases of the mix set by name: both libraries' Ease enums have these members.
+        public static readonly string[] MixEaseNames =
+        {
+            "Linear", "InSine", "OutSine", "InOutSine", "InQuad", "OutQuad", "InOutQuad", "InCubic", "OutCubic", "InOutCubic",
+            "InQuart", "OutQuart", "InOutQuart", "InQuint", "OutQuint", "InOutQuint", "InExpo", "OutExpo", "InOutExpo",
+            "InCirc", "OutCirc", "InOutCirc", "InElastic", "OutElastic", "InOutElastic", "InBack", "OutBack", "InOutBack",
+            "InBounce", "OutBounce", "InOutBounce",
+        };
+    }
+
+    // Every value type of the mix set has its own field; a tween writes the field of its type.
+    public sealed class MixTarget { public float F; public Vector2 V2; public Vector3 V3; public Vector4 V4; public Color C; public Quaternion Q; }
+
+    // One row of the mix set's seeded table. Type: 0 float, 1 Vector2, 2 Vector3, 3 Vector4, 4 Color, 5 Quaternion.
+    // Loops -1 is endless. LoopType: 0 Restart, 1 Flip, 2 Incremental, 3 Yoyo. From and To hold the components
+    // (a Quaternion's are normalized, a Color's are 0-1).
+    public struct MixSpec
+    {
+        public byte Type, Ease, LoopType;
+        public int Loops;
+        public float Duration, Delay;
+        public Vector4 From, To;
+        // Seconds until the tween ends (endless: +infinity).
+        public double Length => Loops < 0 ? double.PositiveInfinity : Delay + (double)Duration * Loops;
     }
 }

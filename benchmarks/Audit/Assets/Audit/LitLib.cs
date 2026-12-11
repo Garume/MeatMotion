@@ -3,6 +3,7 @@ using LitMotion;
 using LitMotion.Adapters;
 using LitMotion.Extensions;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace Audit
 {
@@ -12,19 +13,12 @@ namespace Audit
         static readonly Ease[] Eases = { Ease.Linear, Ease.OutQuad, Ease.InOutCubic, Ease.OutBack, Ease.OutElastic, Ease.InOutSine };
         ManualMotionDispatcher dispatcher;
         MotionHandle[] handles = new MotionHandle[0];
-        Action<MotionBuilder<double, NoOptions, DoubleMotionAdapter>> sequenceSettings;
 
         public override string Name => "lit";
 
         public override void Init(int capacity)
         {
-            if (dispatcher == null)
-            {
-                dispatcher = new ManualMotionDispatcher();
-                var scheduler = dispatcher.Scheduler;
-                if (Loop) sequenceSettings = b => b.WithLoops(-1);
-                else sequenceSettings = b => b.WithLoops(-1).WithScheduler(scheduler);
-            }
+            if (dispatcher == null) dispatcher = new ManualMotionDispatcher();
             if (handles.Length < capacity) handles = new MotionHandle[capacity];
         }
 
@@ -141,7 +135,10 @@ namespace Audit
                 if (!Loop) child = child.WithScheduler(Sched);
                 s = s.Append(child.Bind(targets[offset + c], Set));
             }
-            handles[slot] = s.Run(sequenceSettings);
+            // LitMotion a20496a (#343) removed Run(configure): the sequence's own settings are chained.
+            s = s.WithLoops(-1);
+            if (!Loop) s = s.WithScheduler(Sched);
+            handles[slot] = s.Run();
         }
 
         public override void Seek(int slot, double time)
@@ -153,6 +150,154 @@ namespace Audit
         public override void Speed(int slot, float speed) => handles[slot].PlaybackSpeed = speed;
 
         public override void Cancel(int slot) => handles[slot].TryCancel();
+
+        public override bool Active(int slot) => handles[slot].IsActive();
+
+        // ---------- mix set ----------
+        static readonly Ease[] MixEases = Array.ConvertAll(MixEaseNames, n => (Ease)Enum.Parse(typeof(Ease), n));
+        static readonly Action<float, MixTarget> MixF = (v, t) => t.F = v;
+        static readonly Action<Vector2, MixTarget> MixV2 = (v, t) => t.V2 = v;
+        static readonly Action<Vector3, MixTarget> MixV3 = (v, t) => t.V3 = v;
+        static readonly Action<Vector4, MixTarget> MixV4 = (v, t) => t.V4 = v;
+        static readonly Action<Color, MixTarget> MixC = (v, t) => t.C = v;
+        static readonly Action<Quaternion, MixTarget> MixQ = (v, t) => t.Q = v;
+
+        // Each type written out as user code does: Create, WithEase, WithDelay when there is one, WithLoops
+        // when it loops, Bind. The same text in MeatLib and LitLib.
+        public override void Mix(int slot, MixTarget t, in MixSpec s)
+        {
+            var e = MixEases[s.Ease];
+            var lt = (LoopType)s.LoopType;
+            switch (s.Type)
+            {
+                case 0:
+                {
+                    var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixF);
+                    break;
+                }
+                case 1:
+                {
+                    var b = LMotion.Create((Vector2)s.From, (Vector2)s.To, s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixV2);
+                    break;
+                }
+                case 2:
+                {
+                    var b = LMotion.Create((Vector3)s.From, (Vector3)s.To, s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixV3);
+                    break;
+                }
+                case 3:
+                {
+                    var b = LMotion.Create(s.From, s.To, s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixV4);
+                    break;
+                }
+                case 4:
+                {
+                    var b = LMotion.Create((Color)s.From, (Color)s.To, s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixC);
+                    break;
+                }
+                default:
+                {
+                    var b = LMotion.Create(new Quaternion(s.From.x, s.From.y, s.From.z, s.From.w), new Quaternion(s.To.x, s.To.y, s.To.z, s.To.w), s.Duration).WithEase(e);
+                    if (!Loop) b = b.WithScheduler(Sched);
+                    if (s.Delay > 0) b = b.WithDelay(s.Delay);
+                    if (s.Loops != 1) b = b.WithLoops(s.Loops, lt);
+                    handles[slot] = b.Bind(t, MixQ);
+                    break;
+                }
+            }
+        }
+
+        // ---------- ui set: each library's own binding extensions ----------
+        public override void UiFade(int slot, CanvasGroup group, float from, float to, float duration, int ease, Action onComplete)
+        {
+            var b = LMotion.Create(from, to, duration).WithEase(MixEases[ease]).WithOnComplete(onComplete);
+            if (!Loop) b = b.WithScheduler(Sched);
+            handles[slot] = b.BindToAlpha(group);
+        }
+
+        public override void UiMove(int slot, RectTransform rect, Vector2 from, Vector2 to, float duration, int ease, float delay, Action onDone)
+        {
+            var b = LMotion.Create(from, to, duration).WithEase(MixEases[ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
+            if (delay > 0) b = b.WithDelay(delay);
+            var h = b.BindToAnchoredPosition(rect);
+            handles[slot] = h;
+            AwaitThen(h, onDone);
+        }
+
+        // As a UI script awaits a move and then starts the next (the async method's state machine is the
+        // compiler's, in both libraries).
+        static async void AwaitThen(MotionHandle handle, Action onDone)
+        {
+            await handle;
+            onDone();
+        }
+
+        static readonly Color PulseFrom = new Color(1f, 1f, 1f, 1f), PulseTo = new Color(1f, .8f, .4f, .7f);
+        static readonly Vector3 ScaleFrom = Vector3.one, ScaleTo = new Vector3(1.1f, 1.1f, 1f);
+
+        public override void UiPulse(int slot, Component target, int kind, float duration, int ease, float delay)
+        {
+            if (kind == 0)
+            {
+                var b = LMotion.Create(PulseFrom, PulseTo, duration).WithEase(MixEases[ease]).WithLoops(-1, LoopType.Yoyo);
+                if (!Loop) b = b.WithScheduler(Sched);
+                if (delay > 0) b = b.WithDelay(delay);
+                handles[slot] = b.BindToColor((Image)target);
+            }
+            else
+            {
+                var b = LMotion.Create(ScaleFrom, ScaleTo, duration).WithEase(MixEases[ease]).WithLoops(-1, LoopType.Yoyo);
+                if (!Loop) b = b.WithScheduler(Sched);
+                if (delay > 0) b = b.WithDelay(delay);
+                handles[slot] = b.BindToLocalScale((Transform)target);
+            }
+        }
+
+        static readonly Vector2 ScreenHidden = new Vector2(0f, -40f), ScreenShown = Vector2.zero;
+        static readonly Vector3 ScreenSmall = new Vector3(.9f, .9f, 1f);
+
+        public override void UiScreen(int slot, Component target, int kind, bool show, float duration, int ease)
+        {
+            if (kind == 0)
+            {
+                var b = LMotion.Create(show ? 0f : 1f, show ? 1f : 0f, duration).WithEase(MixEases[ease]);
+                if (!Loop) b = b.WithScheduler(Sched);
+                handles[slot] = b.BindToAlpha((CanvasGroup)target);
+            }
+            else if (kind == 1)
+            {
+                var b = LMotion.Create(show ? ScreenHidden : ScreenShown, show ? ScreenShown : ScreenHidden, duration).WithEase(MixEases[ease]);
+                if (!Loop) b = b.WithScheduler(Sched);
+                handles[slot] = b.BindToAnchoredPosition((RectTransform)target);
+            }
+            else
+            {
+                var b = LMotion.Create(show ? ScreenSmall : ScaleFrom, show ? ScaleFrom : ScreenSmall, duration).WithEase(MixEases[ease]);
+                if (!Loop) b = b.WithScheduler(Sched);
+                handles[slot] = b.BindToLocalScale((Transform)target);
+            }
+        }
 
         // AUDIT_SCHEDPROBE: creation through a ManualMotionDispatcher (what the workloads use; every
         // creation looks its runner up in a Dictionary<Type,...>) against MotionScheduler.Update (a

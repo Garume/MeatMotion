@@ -22,6 +22,10 @@ namespace MeatMotion
     {
         static int started;
 
+        // The Stopwatch timestamp at which the thread finished, 0 until then. Read by the audit harness
+        // (benchmarks/Audit), which records whether a cold creation raced the thread.
+        internal static long FinishedAt;
+
         internal static void Start()
         {
 #if !UNITY_EDITOR && !UNITY_WEBGL // Web players have no managed threads.
@@ -220,8 +224,12 @@ namespace MeatMotion
         // of tweens with their own durations or easings: all the thread does in IL2CPP players.
         static void Touch()
         {
-            TouchKernels();
-            TouchPrecompute();
+            try
+            {
+                TouchKernels();
+                TouchPrecompute();
+            }
+            finally { Volatile.Write(ref FinishedAt, System.Diagnostics.Stopwatch.GetTimestamp()); }
         }
 
         // Makes the page workers' buffers once and drops them: the first tick with workers made them
@@ -391,6 +399,7 @@ namespace MeatMotion
             // Nothing here may end the player: whatever is not compiled now is compiled on first use.
             try { Run(); }
             catch (Exception) { }
+            Volatile.Write(ref FinishedAt, System.Diagnostics.Stopwatch.GetTimestamp());
         }
     }
 }
