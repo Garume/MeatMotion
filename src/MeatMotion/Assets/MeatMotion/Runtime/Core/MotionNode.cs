@@ -10,7 +10,6 @@ namespace MeatMotion
         internal int RootIndex { get => World.RootOf(Slot); set => World.RootOf(Slot) = value; }
         internal int Version;
         internal bool Valid;
-        internal int NextRetiredSlot;
         internal string DebugName;
         internal int TrackingIndex = -1;
         internal MotionDebugger.TrackingState Tracking;
@@ -19,11 +18,10 @@ namespace MeatMotion
         internal float Speed;
         internal ref MotionData Data => ref World.GetData(Slot);
         internal double Duration => Data.Duration;
-        internal double Time => World.GetTime(Slot);
+        internal double Time => World.Elapsed(Slot);
         internal bool Started => Data.Started;
         internal Action OnComplete, OnCancel;
         internal MotionTiming Timing;
-        internal ValueTrack CachedTrack;
         internal int CompletedLoops;
         bool statusChanged, advancedLoop, lastSeekDelayed;
         internal SequenceItem[] Children;
@@ -42,7 +40,7 @@ namespace MeatMotion
             MotionObserver.Forget(this);
             Data.Clear();
             Timing = default;
-            CachedTrack?.Clear();
+            World.Tracks[Slot]?.Clear();
             OnComplete = null;
             OnCancel = null;
             Children = null;
@@ -55,7 +53,7 @@ namespace MeatMotion
             int generation = Version;
             ref var data = ref Data;
             data.Started = true;
-            World.GetTime(Slot) = time;
+            World.SetTime(Slot, time);
             if (!data.Timed && !Ended && time >= 0 && time < data.Duration)
             {
                 // An in-progress seek cannot cross a loop or terminal boundary.
@@ -105,6 +103,26 @@ namespace MeatMotion
             else if (statusChanged) NotifyTerminal(Tracking == null ? OnComplete : Tracking.OriginalOnCompleteCallback, true);
         }
 
+        // A page ends a motion that has nothing hooked to it (MotionWorld.EndsPlain) in two steps
+        // around its last write, setting what Seek sets for a motion that reaches its end. Only
+        // writes reach the node unless the write ran user code that changed the world.
+        internal void BeginPlainEnd()
+        {
+            Ended = true;
+            CompletedLoops = 1;
+            statusChanged = advancedLoop = true;
+            lastSeekDelayed = false;
+        }
+
+        // The rest of Seek after a last write that failed or changed the world.
+        internal void FinishPlainEnd(bool failed)
+        {
+            if (failed && Active && Data.CancelOnError) Release(false);
+            if (!Active || !Ended) return;
+            if (!Owned && !Preserved) Release(true);
+            else if (statusChanged) NotifyTerminal(Tracking == null ? OnComplete : Tracking.OriginalOnCompleteCallback, true);
+        }
+
         // A sequence resamples every child, including clips already at their endpoint.
         // Keep repeat samples on the short path while still invoking every setter in order.
         internal void SeekChild(double time)
@@ -119,7 +137,7 @@ namespace MeatMotion
 
             int generation = Version;
             data.Started = true;
-            World.GetTime(Slot) = time;
+            World.SetTime(Slot, time);
             statusChanged = advancedLoop = lastSeekDelayed = false;
             float t = ended ? 1f : time <= 0 ? 0f : (float)(time / data.Duration);
             try
@@ -178,7 +196,7 @@ namespace MeatMotion
             var children = Children;
             var action = completed ? OnComplete : OnCancel;
             Data.Retire();
-            CachedTrack?.Clear();
+            World.Tracks[Slot]?.Clear();
             Timing.OnLoop = null;
             if (children == null && action == null && Observers == null)
             {

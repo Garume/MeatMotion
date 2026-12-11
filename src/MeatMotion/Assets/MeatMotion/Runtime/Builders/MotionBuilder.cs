@@ -102,19 +102,20 @@ namespace MeatMotion
             pool = buffer;
         }
 
-        Settings Take()
+        // Readies the float clock for binding where it lies in the pooled buffer, which it then
+        // leaves: copying the clock out (about a hundred bytes, several times over) took a large part
+        // of creating a float motion on Mono. The caller binds it and then calls Recycle(taken).
+        ref FloatMotionBuilder TakeFloatClockInPlace(MotionWorld world, MotionTimeKind kind, out Buffer taken)
         {
-            var settings = Active.Settings;
-            Dispose();
-            return settings;
-        }
-
-        FloatMotionBuilder TakeFloatClock(MotionWorld world, MotionTimeKind kind)
-        {
-            var settings = Take();
-            settings.Clock.TimeKind = kind;
-            return settings.Clock.WithRange(UnsafeUtility.As<TValue, float>(ref settings.From),
-                UnsafeUtility.As<TValue, float>(ref settings.To)).ResolveScheduler(world, settings.Scheduler);
+            taken = Active;
+            // Invalid from here on, as after Take: callbacks that run while binding cannot use it.
+            taken.Generation++;
+            ref var settings = ref taken.Settings;
+            ref var clock = ref settings.Clock;
+            clock.TimeKind = kind;
+            clock.Prepare(UnsafeUtility.As<TValue, float>(ref settings.From), UnsafeUtility.As<TValue, float>(ref settings.To),
+                world, settings.Scheduler);
+            return ref clock;
         }
 
         public MotionBuilder<TValue, TOptions, TAdapter> WithScheduler(MotionWorld world)
@@ -205,7 +206,11 @@ namespace MeatMotion
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
             if (NativeFloat && TryResolve(out var world, out var kind))
-                return TakeFloatClock(world, kind).Bind((Action<float>)(object)action);
+            {
+                ref var clock = ref TakeFloatClockInPlace(world, kind, out var taken);
+                try { return clock.Bind((Action<float>)(object)action); }
+                finally { Recycle(taken); }
+            }
             return Schedule(new Sink0<TValue> { Setter = action }, true);
         }
 
@@ -214,7 +219,11 @@ namespace MeatMotion
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
             if (NativeFloat && TryResolve(out var world, out var kind))
-                return TakeFloatClock(world, kind).Bind(state, (Action<float, T1>)(object)action);
+            {
+                ref var clock = ref TakeFloatClockInPlace(world, kind, out var taken);
+                try { return clock.Bind(state, (Action<float, T1>)(object)action); }
+                finally { Recycle(taken); }
+            }
             return Schedule(new SinkObj<TValue> { State = state, Setter = UnsafeUtility.As<Action<TValue, T1>, Action<TValue, object>>(ref action) }, true);
         }
 
@@ -244,7 +253,11 @@ namespace MeatMotion
         public MotionHandle RunWithoutBinding()
         {
             if (NativeFloat && TryResolve(out var world, out var kind))
-                return TakeFloatClock(world, kind).RunWithoutBinding();
+            {
+                ref var clock = ref TakeFloatClockInPlace(world, kind, out var taken);
+                try { return clock.RunWithoutBinding(); }
+                finally { Recycle(taken); }
+            }
             return Schedule(new EmptySink<TValue>(), false);
         }
 
@@ -328,22 +341,31 @@ namespace MeatMotion
                 settings.To = end;
                 settings.Options = parameters;
             }
-            var node = clock.CreateNode(world, snapshot);
-            var track = node.CachedTrack as ValueTrack<TValue, TOptions, TAdapter, TSink>;
-            if (track == null)
-                node.CachedTrack = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
+            // Reaches the slot's data and track through the world's arrays: the node of a reused slot
+            // and its track are rarely in the cache, and this only writes them.
+            var node = clock.CreateNode(world, snapshot, out int slot);
+            world.Hook(slot);
+            var tracks = world.Tracks;
+            ValueTrack<TValue, TOptions, TAdapter, TSink> track;
+            if (world.TrackKinds[slot] == ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId)
+                track = UnsafeUtility.As<ValueTrack, ValueTrack<TValue, TOptions, TAdapter, TSink>>(ref tracks[slot]);
+            else
+            {
+                tracks[slot] = track = new ValueTrack<TValue, TOptions, TAdapter, TSink>();
+                world.TrackKinds[slot] = ValueTrack<TValue, TOptions, TAdapter, TSink>.KindId;
+            }
             track.Node = node;
             track.From = settings.From;
             track.To = settings.To;
             track.Options = settings.Options;
             track.Sink = sink;
-            ref var data = ref node.Data;
+            ref var data = ref world.Data[slot];
             data.State = track;
             data.Setter = ValueTrack<TValue, TOptions, TAdapter, TSink>.Write;
             // Stateful custom adapters must also evaluate during skipped delay intervals.
             if (!data.Timed || ValueTrack<TValue, TOptions, TAdapter, TSink>.Pure)
                 data.Advance = ValueTrack<TValue, TOptions, TAdapter, TSink>.Paged ? MotionAdvance.Page : MotionAdvance.Float;
-            return MotionDebugger.Scheduled(node, settings.Scheduler);
+            return MotionDebugger.Scheduled(world, slot, settings.Scheduler);
         }
     }
 }

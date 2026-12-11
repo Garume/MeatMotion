@@ -28,53 +28,6 @@ namespace MeatMotion
     [BurstCompile]
     internal static unsafe class FloatCurveKernel
     {
-        // Advances each binding along its own timeline. loops receives the completed loop count,
-        // with the sign bit set while a delay withholds the value. Returns how many bindings
-        // precede the first one that ends; the scheduler ends that one in order.
-        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
-        internal static int EvaluateTimelines([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
-            [NoAlias] double* clock, [NoAlias] float* output, [NoAlias] int* loops, int count, double dt)
-        {
-            for (int i = 0; i < count; i++)
-            {
-                int slot = order[i];
-                if (slot < 0)
-                {
-                    clock[i] = 0;
-                    output[i] = 0;
-                    loops[i] = 0;
-                    continue;
-                }
-                double time = stamps[slot] + dt;
-                ref var curve = ref curves[i];
-                if (!(time >= 0 && time < curve.Duration)) return i;
-                clock[i] = time;
-                float t;
-                int completed = 0;
-                bool withheld = false;
-                if (curve.Timed == 0) t = EaseUtility.Evaluate((float)(time / curve.Duration), curve.Ease);
-                else if (curve.Timed == 2)
-                {
-                    // TimelineMath.Sample for one Restart pass: no completed loop, so its cycle is 0.
-                    double elapsed = time - curve.Delay;
-                    float length = curve.Length;
-                    if (length > 0 ? elapsed >= length : elapsed > 0) return i;
-                    t = EaseUtility.Evaluate(length > 0 ? (float)System.Math.Max(0, System.Math.Min(1, elapsed / length)) : 0, curve.Ease);
-                    withheld = elapsed < 0 && curve.SkipDelay != 0;
-                }
-                else
-                {
-                    t = TimelineMath.Sample(time, false, curve.Length, curve.Delay, curve.Loops, curve.DelayType, curve.LoopType,
-                        ref curve, out completed, out bool delayed, out bool ended);
-                    if (ended) return i;
-                    withheld = delayed && curve.SkipDelay != 0;
-                }
-                loops[i] = withheld ? completed | int.MinValue : completed;
-                output[i] = t == 1f ? curve.To : curve.From + (curve.To - curve.From) * t;
-            }
-            return count;
-        }
-
         // Called only for in-progress curves. Endpoints and sequence events use the scheduler.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
         internal static void Evaluate([NoAlias] FloatCurve* curves, [NoAlias] float* output, int count,
@@ -107,28 +60,79 @@ namespace MeatMotion
             }
         }
 
-        // Advances each binding from its own time. Returns how many bindings precede the first
-        // one that leaves its in-progress range.
+        // Samples every binding of a page run from its own time, with its own delay and loops. A binding
+        // that leaves its range is marked in stop and has no sample: the page ends it (Seek) in order.
+        // Called on the main thread and by PagePrecompute's workers.
         [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
-        internal static int EvaluateStaggered([NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
-            [NoAlias] double* clock, [NoAlias] float* output, int count, double dt)
+        // speeds, when not null, holds each binding's playback speed.
+        internal static void EvaluateTimelinesAll([NoAlias] TimelineCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
+            [NoAlias] float* speeds, [NoAlias] float* output, [NoAlias] int* loops, [NoAlias] byte* stop, int count, double dt)
         {
             for (int i = 0; i < count; i++)
             {
                 int slot = order[i];
+                stop[i] = 0;
                 if (slot < 0)
                 {
-                    clock[i] = 0;
+                    output[i] = 0;
+                    loops[i] = 0;
+                    continue;
+                }
+                double time = stamps[slot] + (speeds == null ? dt : dt * speeds[i]);
+                ref var curve = ref curves[i];
+                if (!(time >= 0 && time < curve.Duration)) { stop[i] = 1; continue; }
+                float t;
+                int completed = 0;
+                bool withheld = false;
+                if (curve.Timed == 0) t = EaseUtility.Evaluate((float)(time / curve.Duration), curve.Ease);
+                else if (curve.Timed == 2)
+                {
+                    double elapsed = time - curve.Delay;
+                    float length = curve.Length;
+                    if (length > 0 ? elapsed >= length : elapsed > 0) { stop[i] = 1; continue; }
+                    t = EaseUtility.Evaluate(length > 0 ? (float)System.Math.Max(0, System.Math.Min(1, elapsed / length)) : 0, curve.Ease);
+                    withheld = elapsed < 0 && curve.SkipDelay != 0;
+                }
+                else
+                {
+                    t = TimelineMath.Sample(time, false, curve.Length, curve.Delay, curve.Loops, curve.DelayType, curve.LoopType,
+                        ref curve, out completed, out bool delayed, out bool ended);
+                    if (ended) { stop[i] = 1; continue; }
+                    withheld = delayed && curve.SkipDelay != 0;
+                }
+                loops[i] = withheld ? completed | int.MinValue : completed;
+                output[i] = t == 1f ? curve.To : curve.From + (curve.To - curve.From) * t;
+            }
+        }
+
+        // Samples every binding of a page run from its own time, marking the ones that leave their range.
+        [BurstCompile(CompileSynchronously = true, FloatMode = FloatMode.Strict)]
+        // Also lists the ones that leave their range in ends, by their position in this run, and
+        // returns how many there are.
+        internal static int EvaluateStaggeredAll([NoAlias] FloatCurve* curves, [NoAlias] int* order, [NoAlias] double* stamps,
+            [NoAlias] float* speeds, [NoAlias] float* output, [NoAlias] byte* stop, [NoAlias] int* ends, int count, double dt)
+        {
+            int ending = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int slot = order[i];
+                stop[i] = 0;
+                if (slot < 0)
+                {
                     output[i] = 0;
                     continue;
                 }
-                double time = stamps[slot] + dt;
+                double time = stamps[slot] + (speeds == null ? dt : dt * speeds[i]);
                 var curve = curves[i];
-                if (!(time >= 0 && time < curve.Duration)) return i;
-                clock[i] = time;
+                if (!(time >= 0 && time < curve.Duration))
+                {
+                    stop[i] = 1;
+                    ends[ending++] = i;
+                    continue;
+                }
                 output[i] = Lerp(curve, curve.Progress(time));
             }
-            return count;
+            return ending;
         }
 
         // Each property advances from its own time by dt. Returns how many precede the first one that ends.
