@@ -115,8 +115,11 @@ namespace MeatMotion.Bulk
         }
 
         public MotionStorage<TValue, TOptions, TAdapter> Storage => storage;
-        bool RequiresScheduling(int count) => count > JobBatchSize &&
-            (!IsFloatOrVector4Adapter || count > FloatAndVector4RunThreshold || storage.HasCustomEase);
+        // BulkExperiments.RunThreshold >= 0: every type runs on the main thread up to that many rows (custom eases
+        // included), instead of the rule above.
+        bool RequiresScheduling(int count) => BulkExperiments.RunThreshold >= 0
+            ? count > BulkExperiments.RunThreshold && count > JobBatchSize
+            : count > JobBatchSize && (!IsFloatOrVector4Adapter || count > FloatAndVector4RunThreshold || storage.HasCustomEase);
 
         public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame)
         {
@@ -146,7 +149,7 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
-            batchJob = job.Schedule(count, JobBatchSize);
+            batchJob = job.Schedule(count, BulkExperiments.JobBatchSize);
             return batchJob;
         }
 
@@ -235,7 +238,7 @@ namespace MeatMotion.Bulk
                 job.ValuesPtr = valuesPtr;
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
-                if (schedule) job.Schedule(count, JobBatchSize).Complete();
+                if (schedule) job.Schedule(count, BulkExperiments.JobBatchSize).Complete();
                 else job.Run(count);
             }
 

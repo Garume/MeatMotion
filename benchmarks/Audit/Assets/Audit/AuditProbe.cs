@@ -1557,6 +1557,49 @@ namespace Audit
             Dump(w, "steady"); // every library is at the same simulated frame (570): compared like the others
             ReportOverlaps(lib, w);
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
+            // AUDIT_AB=knobs (fork only): a bulk experiment against the fork itself in this process. After the steady
+            // frames, 160 blocks of 8 frames with MeatMotion.Bulk.BulkExperiments at its defaults (A) and at
+            // AUDIT_AB_THRESHOLD / AUDIT_AB_BATCH (B), in the order ABBA, so a drift over the run counts the same for
+            // both; each block's first frame is not timed (the knobs are read when an update starts).
+            if (libName == "fork" && Environment.GetEnvironmentVariable("AUDIT_AB") == "knobs")
+            {
+                int threshold0 = MeatMotion.Bulk.BulkExperiments.RunThreshold, batch0 = MeatMotion.Bulk.BulkExperiments.JobBatchSize;
+                int thresholdB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                int batchB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                csv.Append("#ab,threshold=").Append(thresholdB).Append(",batch=").Append(batchB).Append('\n');
+                var ta = new List<double>();
+                var tb = new List<double>();
+                for (int bi = 0; bi < 160; bi++)
+                {
+                    bool on = bi % 4 == 1 || bi % 4 == 2;
+                    MeatMotion.Bulk.BulkExperiments.RunThreshold = on ? thresholdB : threshold0;
+                    MeatMotion.Bulk.BulkExperiments.JobBatchSize = on ? batchB : batch0;
+                    for (int f = 0; f < 8; f++)
+                    {
+                        long c = loopCalls;
+                        yield return null;
+                        if (loopCalls != c + 1) missedMarkers++;
+                        long tick = TickSince(lib, c);
+                        long k0 = w.CallTicks;
+                        long s = Stopwatch.GetTimestamp();
+                        w.Frame(lib, fr++);
+                        if (f == 0) continue;
+                        (on ? tb : ta).Add(Us((w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s) + tick));
+                    }
+                }
+                MeatMotion.Bulk.BulkExperiments.RunThreshold = threshold0;
+                MeatMotion.Bulk.BulkExperiments.JobBatchSize = batch0;
+                if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in the A/B frames (").Append(missedMarkers).Append(")\n"); missedMarkers = 0; }
+                ta.Sort();
+                tb.Sort();
+                double ma = MedianOf(ta.ToArray()), mb = MedianOf(tb.ToArray());
+                Row(w.Name, w.N, "ab_A_med_us", ma);
+                Row(w.Name, w.N, "ab_B_med_us", mb);
+                Row(w.Name, w.N, "ab_A_p95_us", ta[(int)Math.Ceiling(ta.Count * 0.95) - 1]);
+                Row(w.Name, w.N, "ab_B_p95_us", tb[(int)Math.Ceiling(tb.Count * 0.95) - 1]);
+                Row(w.Name, w.N, "ab_B_over_A", mb / ma);
+                Dump(w, "ab");
+            }
             Row(w.Name, w.N, "running_managed_B", Managed() - mBase);
             Row(w.Name, w.N, "running_private_B", Private() - pBase);
             // Mix rows: one more creation of the same table now that the code is warm (CoreCLR has tiered it up),
