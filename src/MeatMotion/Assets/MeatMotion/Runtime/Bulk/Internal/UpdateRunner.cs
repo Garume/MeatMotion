@@ -87,12 +87,7 @@ namespace MeatMotion.Bulk
     {
         const int MinBatchSize = 16;
         static readonly InlineEvaluation.Kind Adapter = InlineEvaluation.Identify(typeof(MotionUpdateJob<TValue, TOptions, TAdapter>));
-        static readonly int InlineLimit = Adapter switch
-        {
-            InlineEvaluation.Kind.Other => MinBatchSize,
-            InlineEvaluation.Kind.Float or InlineEvaluation.Kind.Vector4 => 1024,
-            _ => 512
-        };
+        static readonly int InlineLimit = Adapter == InlineEvaluation.Kind.Other ? MinBatchSize : 1024;
 
         readonly MotionStorage<TValue, TOptions, TAdapter> storage;
 
