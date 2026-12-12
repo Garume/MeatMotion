@@ -343,7 +343,7 @@ namespace MeatMotion.Bulk
                 var flagsArray = storage.DispatchFlagsArray;
                 var bindings = storage.BindingArray;
                 // Made with a dispatch version change, so a nested creation that makes or grows it ends this pass.
-                var extras = storage.BindingExtraArray;
+                var extras = storage.BindingColumns;
                 int dispatchVersion = storage.DispatchVersion;
                 byte flags = 0;
 
@@ -384,13 +384,11 @@ namespace MeatMotion.Bulk
                                 MotionUnsafe.As<object, Action<TValue>>(ref binding.UpdateAction).Invoke(*valuePtr);
                                 break;
                             case MotionDispatchFlags.InvokeSetter | 2:
-                                MotionUnsafe.As<object, Action<TValue, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, extras[i].State1);
+                                MotionUnsafe.As<object, Action<TValue, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, extras.Second[i].Value);
                                 break;
                             case MotionDispatchFlags.InvokeSetter | 3:
-                                {
-                                    ref var extra = ref extras[i];
-                                    MotionUnsafe.As<object, Action<TValue, object, object, object>>(ref binding.UpdateAction).Invoke(*valuePtr, binding.State0, extra.State1, extra.State2);
-                                }
+                                MotionUnsafe.As<object, Action<TValue, object, object, object>>(ref binding.UpdateAction).Invoke(
+                                    *valuePtr, binding.State0, extras.Second[i].Value, extras.Third[i].Value);
                                 break;
                         }
 
@@ -436,7 +434,7 @@ namespace MeatMotion.Bulk
             {
                 try
                 {
-                    storage.BindingArray[index].UpdateUnsafe((byte)(flags & MotionDispatchFlags.StateCountMask), in outputPtr[index], storage.BindingExtraArray, index);
+                    storage.BindingArray[index].UpdateUnsafe((byte)(flags & MotionDispatchFlags.StateCountMask), in outputPtr[index], storage.BindingColumns, index);
                 }
                 catch (Exception ex)
                 {

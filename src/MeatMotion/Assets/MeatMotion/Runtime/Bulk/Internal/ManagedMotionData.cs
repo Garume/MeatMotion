@@ -116,7 +116,7 @@ namespace MeatMotion.Bulk
     }
 
     // The setter and its first state: what the update reads for every motion (16 bytes). A second and third state
-    // (Bind with two or three states, rare) are in MotionBindingExtra, a column made by the first such motion.
+    // use separate columns, each allocated on first use by a multi-state binding.
     [StructLayout(LayoutKind.Sequential)]
     internal struct MotionBinding
     {
@@ -124,7 +124,7 @@ namespace MeatMotion.Bulk
         public object State0;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void UpdateUnsafe<TValue>(byte stateCount, in TValue value, MotionBindingExtra[] extras, int index) where TValue : unmanaged
+        public void UpdateUnsafe<TValue>(byte stateCount, in TValue value, in MotionBindingColumns extras, int index) where TValue : unmanaged
         {
             switch (stateCount)
             {
@@ -135,13 +135,25 @@ namespace MeatMotion.Bulk
                     UnsafeUtility.As<object, Action<TValue, object>>(ref UpdateAction)?.Invoke(value, State0);
                     break;
                 case 2:
-                    UnsafeUtility.As<object, Action<TValue, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras[index].State1);
+                    UnsafeUtility.As<object, Action<TValue, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras.Second[index].Value);
                     break;
                 case 3:
-                    UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras[index].State1, extras[index].State2);
+                    UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref UpdateAction)?.Invoke(value, State0, extras.Second[index].Value, extras.Third[index].Value);
                     break;
             }
         }
+    }
+
+    internal struct MotionBindingColumns
+    {
+        // Store references in value-type slots so writes need no array covariance check.
+        internal struct Slot
+        {
+            public object Value;
+        }
+
+        public Slot[] Second;
+        public Slot[] Third;
     }
 
     internal struct MotionBindingExtra

@@ -1,3 +1,4 @@
+using MeatMotion.Bulk.Adapters;
 using NUnit.Framework;
 
 namespace MeatMotion.Bulk.Tests.Runtime
@@ -6,6 +7,50 @@ namespace MeatMotion.Bulk.Tests.Runtime
     public class BindingExtraTests
     {
         sealed class Box { public float V; public int Calls; }
+
+        [Test]
+        public void EachAdditionalColumnIsLazyAndReleasesReferencesAfterRemoval()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            try
+            {
+                var storage = dispatcher.GetOrCreateRunner<float, NoOptions, FloatMotionAdapter>().Storage;
+                var builder = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler).WithImmediateBind(false);
+                var a = new Box();
+                var b = new Box();
+                var c = new Box();
+                var first = builder.Bind(a, static (v, x) => x.V = v);
+                Assert.That(storage.BindingColumns.Second, Is.Null);
+                Assert.That(storage.BindingColumns.Third, Is.Null);
+
+                var pair = builder.Bind(a, b, static (v, x, y) => y.V = v);
+                Assert.That(storage.BindingColumns.Second[1].Value, Is.SameAs(b));
+                Assert.That(storage.BindingColumns.Third, Is.Null);
+                for (int i = 0; i < 520; ++i)
+                    builder.Bind(a, b, static (v, x, y) => y.V = v);
+                Assert.That(storage.BindingColumns.Third, Is.Null);
+
+                var triple = builder.Bind(a, b, c, static (v, x, y, z) => z.V = v);
+                var last = storage.Count - 1;
+                first.Cancel();
+                dispatcher.Update(0.25);
+                Assert.That(c.V, Is.EqualTo(0.25f));
+                Assert.That(storage.GetBindingExtra(triple).State2, Is.SameAs(c));
+                Assert.That(storage.GetBindingExtra(pair).State2, Is.Null);
+                Assert.That(storage.BindingColumns.Second[last].Value, Is.Null);
+                Assert.That(storage.BindingColumns.Third[last].Value, Is.Null);
+
+                triple.Cancel();
+                dispatcher.Update(0.25);
+                Assert.That(c.V, Is.EqualTo(0.25f));
+                Assert.That(b.V, Is.EqualTo(0.5f));
+                Assert.That(storage.BindingColumns.Third[0].Value, Is.Null);
+                dispatcher.Reset();
+                foreach (var entry in storage.BindingColumns.Second) Assert.That(entry.Value, Is.Null);
+                foreach (var entry in storage.BindingColumns.Third) Assert.That(entry.Value, Is.Null);
+            }
+            finally { dispatcher.Reset(); }
+        }
 
         [Test]
         public void CreatingTheFirstThreeStateBindingInsideASetterRefreshesTheColumns()

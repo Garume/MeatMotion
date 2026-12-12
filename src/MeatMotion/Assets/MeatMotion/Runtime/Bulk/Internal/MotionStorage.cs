@@ -65,7 +65,7 @@ namespace MeatMotion.Bulk
         internal MotionValues<TValue>[] ValuesArray => valuesArray;
         internal TOptions[] OptionsArray => optionsArray;
         internal MotionBinding[] BindingArray => bindingArray;
-        internal MotionBindingExtra[] BindingExtraArray => bindingExtraArray;
+        internal MotionBindingColumns BindingColumns => bindingColumns;
         internal byte[] DispatchFlagsArray => dispatchFlagsArray;
         internal int DispatchVersion => dispatchVersion;
 
@@ -76,7 +76,7 @@ namespace MeatMotion.Bulk
         TOptions[] optionsArray = new TOptions[InitialCapacity];
         MotionBinding[] bindingArray = new MotionBinding[InitialCapacity];
         // State1 and State2 of bindings with two or three states, made by the first such motion.
-        MotionBindingExtra[] bindingExtraArray;
+        MotionBindingColumns bindingColumns;
         // Callback data (OnComplete, OnCancel, OnLoopComplete, CancelOnError) is allocated by
         // the first motion that has any: bulk motions mostly have none, and the column is 32 bytes a motion. Until
         // then a read gets noCallbacks, a cleared value.
@@ -178,20 +178,21 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        void AllocateBindingExtras()
+        void AllocateBindingExtras(byte stateCount)
         {
             layoutVersion++;
             dispatchVersion++;
-            bindingExtraArray = new MotionBindingExtra[bindingArray.Length];
+            bindingColumns.Second ??= new MotionBindingColumns.Slot[bindingArray.Length];
+            if (stateCount == 3) bindingColumns.Third = new MotionBindingColumns.Slot[bindingArray.Length];
         }
 
         void SetBindingExtra(int index, byte stateCount, object state1, object state2)
         {
             if (stateCount < 2) return;
-            if (bindingExtraArray == null) AllocateBindingExtras();
-            ref var extra = ref bindingExtraArray[index];
-            extra.State1 = state1;
-            extra.State2 = state2;
+            if (bindingColumns.Second == null || (stateCount == 3 && bindingColumns.Third == null))
+                AllocateBindingExtras(stateCount);
+            bindingColumns.Second[index].Value = state1;
+            if (stateCount == 3) bindingColumns.Third[index].Value = state2;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -224,7 +225,8 @@ namespace MeatMotion.Bulk
             ArrayHelper.EnsureCapacity(ref optionsArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref bindingArray, minimumCapacity);
             if (callbackArray != null) ArrayHelper.EnsureCapacity(ref callbackArray, minimumCapacity);
-            if (bindingExtraArray != null) ArrayHelper.EnsureCapacity(ref bindingExtraArray, minimumCapacity);
+            if (bindingColumns.Second != null) ArrayHelper.EnsureCapacity(ref bindingColumns.Second, minimumCapacity);
+            if (bindingColumns.Third != null) ArrayHelper.EnsureCapacity(ref bindingColumns.Third, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref dispatchFlagsArray, minimumCapacity);
         }
 
@@ -423,10 +425,15 @@ namespace MeatMotion.Bulk
             optionsArray[tail] = default;
             bindingArray[denseIndex] = bindingArray[tail];
             bindingArray[tail] = default;
-            if (bindingExtraArray != null)
+            if (bindingColumns.Second != null)
             {
-                bindingExtraArray[denseIndex] = bindingExtraArray[tail];
-                bindingExtraArray[tail] = default;
+                bindingColumns.Second[denseIndex] = bindingColumns.Second[tail];
+                bindingColumns.Second[tail] = default;
+            }
+            if (bindingColumns.Third != null)
+            {
+                bindingColumns.Third[denseIndex] = bindingColumns.Third[tail];
+                bindingColumns.Third[tail] = default;
             }
             if (callbackArray != null)
             {
@@ -623,7 +630,7 @@ namespace MeatMotion.Bulk
                 var layoutBeforeSetter = layoutVersion;
                 try
                 {
-                    bindingArray[denseIndex].UpdateUnsafe((byte)(parameters.BindingMeta & MotionBindingMeta.StateCountMask), in result, bindingExtraArray, denseIndex);
+                    bindingArray[denseIndex].UpdateUnsafe((byte)(parameters.BindingMeta & MotionBindingMeta.StateCountMask), in result, bindingColumns, denseIndex);
                 }
                 catch (Exception ex)
                 {
@@ -724,7 +731,7 @@ namespace MeatMotion.Bulk
                 {
                     try
                     {
-                        binding.UpdateUnsafe((byte)(bindingMeta & MotionBindingMeta.StateCountMask), in result, bindingExtraArray, denseIndex);
+                        binding.UpdateUnsafe((byte)(bindingMeta & MotionBindingMeta.StateCountMask), in result, bindingColumns, denseIndex);
                     }
                     catch (Exception ex)
                     {
@@ -811,7 +818,11 @@ namespace MeatMotion.Bulk
         public MotionBindingExtra GetBindingExtra(MotionHandle handle)
         {
             ref var slot = ref GetSlotWithVarify(handle, false);
-            return bindingExtraArray != null ? bindingExtraArray[slot.DenseIndex] : default;
+            return new MotionBindingExtra
+            {
+                State1 = bindingColumns.Second == null ? null : bindingColumns.Second[slot.DenseIndex].Value,
+                State2 = bindingColumns.Third == null ? null : bindingColumns.Third[slot.DenseIndex].Value,
+            };
         }
 
         public ref MotionBinding GetBindingRef(MotionHandle handle, bool checkIsInSequence = true)
@@ -883,7 +894,8 @@ namespace MeatMotion.Bulk
             valuesArray.AsSpan(0, tail).Clear();
             optionsArray.AsSpan(0, tail).Clear();
             bindingArray.AsSpan(0, tail).Clear();
-            bindingExtraArray?.AsSpan(0, tail).Clear();
+            bindingColumns.Second?.AsSpan(0, tail).Clear();
+            bindingColumns.Third?.AsSpan(0, tail).Clear();
             callbackArray?.AsSpan(0, tail).Clear();
             dispatchFlagsArray.AsSpan(0, tail).Clear();
             tail = 0;
