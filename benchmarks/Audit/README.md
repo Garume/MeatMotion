@@ -1,5 +1,8 @@
 # MeatMotion and LitMotion audit
 
+For the separate `MeatMotion.Bulk` comparison against LitMotion `61a1992`, see the [reproduction guide](RUN-BULK.md).
+The historical measurements below use the original `MeatMotion.MMotion` engine.
+
 This project times MeatMotion against LitMotion with the same public API on both sides: `Create`, `WithEase`, `WithDelay`, `WithLoops`, `WithOnComplete`, `WithOnLoopComplete`, `Bind(target, Action<T, TTarget>)` with the same static setters, `Bind(Action<T>)` closures, `BindToPosition`, sequences, `Time`, `PlaybackSpeed`, `TryCancel` and `await`. Neither library reserves capacity. Both run in the same Release player. The library adapters are [`MeatLib.cs`](Assets/Audit/MeatLib.cs) and [`LitLib.cs`](Assets/Audit/LitLib.cs); the workloads and the timing are in [`AuditProbe.cs`](Assets/Audit/AuditProbe.cs).
 
 The results below are from **one machine**: AMD Ryzen AI 9 HX 370 (12 cores, 24 threads), Windows 11, 64 GB, a desktop that was also running other applications. Unity 6000.7.0b11, Windows x64 Release players for Mono, IL2CPP and CoreCLR. LitMotion `a0bc456` (2.0.2), MeatMotion at commit `20f5c81`. The exact sources are hashed in [`results/meta.txt`](results/meta.txt). Other machines, especially ones with fewer cores, can rank the libraries differently: LitMotion spreads its update over every job worker (23 here), MeatMotion uses at most 8.

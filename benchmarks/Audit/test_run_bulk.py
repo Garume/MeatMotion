@@ -3,6 +3,7 @@ from argparse import Namespace
 import json
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,6 +12,29 @@ import run_bulk as audit
 
 
 class BulkAuditTests(unittest.TestCase):
+    @patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True)
+    def test_timeout_keeps_failed_artifacts_and_retries_only_if_no_data(self):
+        with tempfile.TemporaryDirectory() as dest:
+            root = Path(dest)
+            dump = root / "D-compare"
+            dump.mkdir()
+            for lib in ("lit", "fork"):
+                (dump / f"{lib}_row.bin").write_bytes(b"partial")
+            args = dict(LIB="fork", DUMP=str(dump), CSV=str(root / "fork.csv"))
+            stalled = subprocess.TimeoutExpired("test", audit.PLAYER_TIMEOUT)
+            done = subprocess.CompletedProcess("test", 0)
+            with patch.object(subprocess, "run", side_effect=[stalled, done]) as runner, patch("builtins.print"):
+                audit.launch(root / "Audit.exe", root, "fork", args)
+                self.assertEqual(runner.call_args_list[0], runner.call_args_list[1])
+            self.assertTrue((dump / "lit_row.bin").is_file())
+            self.assertFalse((dump / "fork_row.bin").exists())
+            self.assertTrue((root / "timeouts/fork/fork_row.bin").is_file())
+            (root / "fork.csv").write_text("#error,bad frame\n", encoding="utf-8")
+            with patch.object(subprocess, "run", side_effect=stalled) as runner:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    audit.launch(root / "Audit.exe", root, "fork", args)
+                self.assertEqual(runner.call_count, 1)
+
     def test_raw_frames_include_outliers_and_match_creation_pairs(self):
         raw = dict(samples_frame_us=[2] * 60 + [4] * 239 + [100], samples_update_us=[2] * 300,
                    samples_steady_frame_us=[4] * 228 + [5] * 12, samples_steady_update_us=[2] * 240,

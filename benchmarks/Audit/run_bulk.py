@@ -28,6 +28,7 @@ MIX = {
     "curve": "mix-curves", "churn": "mix50k-recreate", "s2": "mix-states-2", "s3": "mix-states-3",
 }
 PAIR_FIELDS = ("frame", "mean", "p95", "create", "first")
+PLAYER_TIMEOUT = 240
 
 
 def require(condition, message):
@@ -147,16 +148,46 @@ def scenarios(a):
             yield group, (be, workers, alias, seed), calls
 
 
+def save_timeout(out, stem, params, record):
+    # subprocess.run has already killed and waited for this child. Keep its files,
+    # including partial snapshots, without disturbing the other side of the pair.
+    folder = out / "timeouts" / stem
+    require(folder.resolve().is_relative_to(out.resolve()) and re.fullmatch("[a-zA-Z0-9_-]+", stem),
+            "invalid timeout directory")
+    folder.mkdir(parents=True)
+    (folder / "attempt.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    paths = [out / (stem + suffix) for suffix in (".csv", ".log")]
+    if "DUMP" in params:
+        paths.extend(Path(params["DUMP"]).glob(params["LIB"] + "_*.bin"))
+    for path in paths:
+        if path.is_file():
+            require(path.resolve().is_relative_to(out.resolve()) and not path.is_symlink(), "unexpected output")
+            path.rename(folder / path.name)
+
+
 def launch(exe, out, stem, params):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("AUDIT_")}
     env.update({"AUDIT_" + k: v for k, v in params.items()})
     cmd = [str(exe), "-batchmode", "-nographics", "-logFile", str(out / (stem + ".log"))]
+    for attempt in range(2):
+        record = dict(name=stem, env=params, exe=str(exe), at=time.time())
+        start = time.monotonic()
+        try:
+            result = subprocess.run(cmd, env=env, cwd=exe.parent, timeout=PLAYER_TIMEOUT,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+            break
+        except subprocess.TimeoutExpired:
+            path = out / (stem + ".csv")
+            # Never replace a completed timing or retry a correctness failure.
+            if attempt or (path.is_file() and path.stat().st_size):
+                (out / "failed.json").write_text(json.dumps(dict(record, timeout=PLAYER_TIMEOUT)) + "\n",
+                                                 encoding="utf-8")
+                raise
+            save_timeout(out, stem, params, dict(record, timeout=PLAYER_TIMEOUT))
+            print(f"TIMEOUT {stem} without CSV, retrying once with identical arguments", flush=True)
     with (out / "runs.jsonl").open("a", encoding="utf-8") as f:
-        f.write(json.dumps(dict(name=stem, env=params, exe=str(exe), at=time.time())) + "\n")
-    start = time.monotonic()
-    result = subprocess.run(cmd, env=env, cwd=exe.parent, timeout=240,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        f.write(json.dumps(record) + "\n")
     require(result.returncode == 0, f"{stem} exited {result.returncode}, see its log and CSV")
     with (out / "progress.txt").open("a", encoding="utf-8") as f:
         f.write(f"{time.strftime('%H:%M:%S')} {stem} {time.monotonic() - start:.2f}s\n")
@@ -174,6 +205,12 @@ def check_trace(a):
             build = "Build-" + params["BACKEND"] + ("-" + a.tag if a.tag else "")
             require(actual["name"] == stem and exe.parent.name == build and exe.name == "Audit.exe",
                     f"unexpected player or launch order at {stem}")
+            previous = a.output / "timeouts" / stem / "attempt.json"
+            if previous.exists():
+                stopped = json.loads(previous.read_text(encoding="utf-8"))
+                require(all(stopped[key] == actual[key] for key in ("name", "exe", "env"))
+                        and stopped["timeout"] == PLAYER_TIMEOUT and stopped["at"] <= actual["at"],
+                        f"mismatched retry for {stem}")
             inputs = actual["env"]
             # The raw directory may have moved to a different machine for verification.
             for key in ("CSV", "DUMP"):
@@ -412,6 +449,7 @@ def fingerprints(directory):
     paths = [directory / "plan.json", directory / "runs.jsonl"]
     for pattern in ("sources-*.txt", "*.csv", "*.tsv", "D-*/*.bin"):
         paths.extend(directory.glob(pattern))
+    paths.extend(path for path in (directory / "timeouts").rglob("*") if path.is_file())
     for path in sorted(paths):
         yield [hashlib.sha256(path.read_bytes()).hexdigest(), path.relative_to(directory).as_posix()]
 
@@ -446,7 +484,9 @@ def main():
                "ratio", "min_ratio", "max_ratio", "faster", "equal"]
     save(out / "summary.csv", columns, summarize(rows), a.verify)
     save(out / "checksums.txt", ["sha256", "file"], fingerprints(out), a.verify, "\t")
-    print(f"PASS {out.name}, {sum(len(c) for _, _, c in scenarios(a))} launches, {len(checks)} snapshot pairs")
+    timeouts = len(list((out / "timeouts").glob("*/attempt.json")))
+    print(f"PASS {out.name}, {sum(len(c) for _, _, c in scenarios(a))} completed launches, "
+          f"{len(checks)} snapshot pairs, {timeouts} timeouts")
 
 
 if __name__ == "__main__":
