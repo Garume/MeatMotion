@@ -83,7 +83,28 @@ def arguments():
     return a
 
 
+def verify_calls(folder):
+    """Only namespace imports, the class name and the output label may differ."""
+    def source(name):
+        return (folder / name).read_text(encoding="utf-8-sig").splitlines()
+
+    def code(lines):
+        return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("//")]
+
+    expected = code(source("LitLib.cs"))
+    fork = code(source("ForkLib.cs"))
+    rename = {
+        "public sealed class ForkLib : Lib": "public sealed class LitLib : Lib",
+        'public override string Name => "fork";': 'public override string Name => "lit";',
+    }
+    actual = [re.sub(r"^using MeatMotion\.Bulk(?=[.;])", "using LitMotion", rename.get(line, line))
+              for line in fork]
+    require(all(line in fork for line in rename) and actual == expected,
+            "ForkLib and LitLib no longer make identical API calls")
+
+
 def stamp(project, tag, backend, out):
+    verify_calls(project / "Assets" / "Audit")
     build = project / (f"Build-{backend}" + ("-" + tag if tag else ""))
     text = (build / "sources.txt").read_text(encoding="utf-8")
     require(f"backend {backend}\n" in text and f"{PIN} runtime {REFERENCE}\n" in text,
@@ -412,17 +433,20 @@ def collect(a, players):
     return rows, samples, verified
 
 
+def matched(ref, test):
+    require(ref and len(ref) == len(test), "replicate counts differ")
+    ratios = [y / x for x, y in zip(ref, test) if x > 0 and y >= 0]
+    # A zero reference timer or negative memory delta has no useful ratio.
+    ratio = statistics.median(ratios) if len(ratios) == len(ref) else None
+    return statistics.median(ref), statistics.median(test), ratio
+
+
 def summarize(rows):
     # First match repeats in one process, then give each independent input equal weight.
     groups = {}
     for (be, workers, alias, seed, n, metric), libs in rows.items():
-        ref, test = libs["lit"], libs["fork"]
-        require(len(ref) == len(test), "replicate counts differ")
-        ratios = [y / x for x, y in zip(ref, test) if x > 0 and y >= 0]
-        # A zero reference timer or negative memory delta has no useful ratio.
-        ratio = statistics.median(ratios) if len(ratios) == len(ref) else None
-        groups.setdefault((be, workers, alias, int(n), metric), []).append(
-            (statistics.median(ref), statistics.median(test), ratio))
+        observation = matched(libs["lit"], libs["fork"])
+        groups.setdefault((be, workers, alias, int(n), metric), []).append(observation)
     for key, values in sorted(groups.items()):
         a, b, ratios = zip(*values)
         valid = [x for x in ratios if x is not None]

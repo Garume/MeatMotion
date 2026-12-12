@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>MeatMotion.Bulk と LitMotion | 実測データ</title>
+<style>
+:root{--ink:#182138;--mid:#53617a;--line:#dce2ec;--faint:#f4f7fc;--blue:#174ec5;--pale:#e9f1ff;--base:61%}
+*{box-sizing:border-box}
+body{margin:0;background:#fcfdff;color:var(--ink);font:14px/1.6 "Segoe UI","Yu Gothic UI","Hiragino Sans",sans-serif;font-variant-numeric:tabular-nums}
+main,header,footer{margin:auto;width:min(1320px,92%)}
+header{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:26px 0}
+.brand{font-size:21px;letter-spacing:-.6px;font-weight:700}
+.brand i{display:inline-block;width:21px;height:18px;vertical-align:-1px;background:var(--blue);clip-path:polygon(0% 100%,0 0,26% 0,50% 47%,75% 0,100% 0,100% 100%,74% 100%,74% 47%,50% 91%,26% 47%,26% 100%);margin-right:10px}
+.brand small{color:var(--mid);font-size:15px;font-weight:500;letter-spacing:.1px;margin-left:10px}
+nav{display:flex;flex-wrap:wrap;gap:0 28px;box-shadow:inset 0 -1px var(--line)}
+button,select{font:inherit;color:inherit;cursor:pointer;background:none;border:0;border-radius:0}
+button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+nav button{font-weight:600;padding:10px 0 13px;color:var(--mid);position:relative}
+nav button:after{content:"";position:absolute;bottom:0;height:3px;left:0;right:0;background:var(--blue);transform:scaleX(0);transition:transform .16s}
+nav button[aria-pressed=true],button:hover,a:hover,summary:hover{color:var(--blue)}
+nav button[aria-pressed=true]:after{transform:scaleX(1)}
+#filters, .toolbar, .heading{display:flex;align-items:end;flex-wrap:wrap;gap:14px;justify-content:space-between}
+#filters{padding:21px 0 15px;gap:12px;justify-content:start}
+#filters label{display:grid;gap:4px;color:var(--mid);font-weight:500;font-size:12px}
+select,#download{border:1px solid #c7d0df;border-radius:6px;background:white;padding:7px 12px;color:var(--ink);font-size:14px;max-width:100%;min-height:39px}
+select:hover,#download:hover{border-color:var(--blue);color:var(--blue)}
+#download{white-space:nowrap;display:inline-flex;gap:8px;align-items:center;color:var(--blue);font-weight:600}
+#download svg{width:16px;height:16px;stroke:currentColor;stroke-width:1.7;fill:none}
+label[hidden],[hidden]{display:none!important}
+option{color:var(--ink)}
+.heading{margin:18px 0 10px;align-items:center}
+h1{font-size:clamp(19px,2.2vw,28px);line-height:1.4;letter-spacing:-.03em;margin:0}
+h2{font-size:16px;margin:0 0 8px}
+p{margin:6px 0}
+p,#key,.note,footer,aside{color:var(--mid);font-size:13px}
+.switch{background:#edf1f7;border-radius:7px;padding:3px;display:inline-flex;gap:2px}
+.switch button{padding:5px 13px;color:var(--mid);border-radius:5px;font-size:13px;line-height:22px}
+.switch button[aria-pressed=true]{background:#fff;box-shadow:0 1px 3px #13254c25;color:var(--blue);font-weight:600}
+.toolbar{align-items:center;gap:10px;margin:4px 0 14px}
+#key{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#key i{width:8px;height:8px;background:var(--blue);border-radius:50%;display:inline-block}
+#key b{width:24px;margin-left:8px;border-top:2px solid #8299c9}
+.toggle{display:inline-flex;align-items:center;color:var(--mid);cursor:pointer;gap:4px;font-size:13px}
+input{accent-color:var(--blue);height:15px;width:15px}
+.scroll{overflow-x:auto}
+table{width:100%;border-spacing:0;text-align:right;white-space:nowrap;font-size:14px}
+th,td{padding:12px 13px;border-bottom:1px solid var(--line);vertical-align:middle}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;background:#f0f4fa;color:var(--mid);font-size:12px;padding-block:11px}
+th.plot,td.plot{padding-inline:18px;width:44%}
+tbody tr.main{transition:background .15s;cursor:pointer}
+tbody tr.main:is(:hover,:focus-within,.open){background:var(--pale)}
+.main button{font-weight:600;padding:0;width:100%;text-align:left;line-height:25px}
+.main button:before{content:"";width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;display:inline-block;margin:0 13px 2px 0;transform:rotate(-45deg);transition:transform .16s}
+.main.open button:before{transform:rotate(45deg)}
+td.bulk,td.ratio{color:var(--blue);font-weight:650}
+tr.slower td.ratio{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+td.ratio{font-size:15px}
+td.hit{color:var(--mid);font-size:13px}
+.axis,.range{position:relative;height:20px;min-width:190px}
+.axis span{position:absolute;top:0;color:var(--mid)}
+.axis span:first-child{left:0}
+.axis span:nth-child(2){left:var(--base);transform:translateX(-50%);color:var(--ink)}
+.axis span:last-child{right:0}
+.range:before{content:"";position:absolute;top:-15px;bottom:-15px;left:var(--base);border-left:1px dashed #8391aa}
+.range:after{content:"";position:absolute;top:9px;left:0;right:0;border-top:1px solid var(--line);z-index:0}
+.bar,.whisker,.point{position:absolute;top:50%;z-index:1}
+.bar{left:0;height:8px;margin-top:-4px;background:#c7dafe;border-radius:1px;transform-origin:left;animation:grow .23s ease-out}
+.whisker{height:2px;margin-top:-1px;background:#8299c9}
+.point{background:var(--blue);width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;outline:1.5px solid white;transition:transform .15s}
+.main:hover .point,.open .point{transform:scale(1.35)}
+.slower .point{background:var(--ink)}
+.slower .bar{background:#d4dbe6}
+.details>td{background:var(--faint);padding:16px 28px;white-space:normal}
+.details .inner{display:flex;align-items:start;gap:30px;justify-content:space-between;animation:reveal .18s ease-out}
+.inner table{width:min(620px,70%);font-size:13px}
+.inner :is(td,th){background:none;padding:5px 8px}
+.inner aside{max-width:320px}
+.note{margin:14px 0 24px;max-width:92ch}
+details{padding:17px 0;border-top:1px solid var(--line)}
+summary{font-weight:600;cursor:pointer}
+details p{margin:12px 0}
+code{overflow-wrap:anywhere;font:12px Consolas,monospace}
+footer{display:flex;gap:16px;justify-content:space-between;padding:15px 0 40px;border-top:1px solid var(--line);flex-wrap:wrap}
+#empty{text-align:center;padding:34px 0;background:var(--faint)}
+@keyframes grow{from{transform:scaleX(0)}}
+@keyframes reveal{from{opacity:.45;transform:translateY(-4px)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:860px){
+th,td{padding:10px 8px}
+#filters label{flex:auto;min-width:118px}
+#filters label select{width:100%}
+.brand small{display:block;margin-left:32px;font-size:12px}
+nav{gap:0 20px}
+.details .inner{flex-direction:column;gap:10px}
+.inner table{width:100%}
+.inner table :is(th,td){padding-inline:4px}
+.inner aside{max-width:none}
+}
+@media(max-width:660px){
+#filters{gap:10px;padding-bottom:8px}
+header{padding:17px 0}
+.brand{font-size:18px}
+#download{font-size:12px;padding:7px 9px}
+#mainTable:not(.absolute) > :is(thead,tbody)>tr:not(.details){display:grid;grid-template-columns:minmax(130px,1.9fr) 1fr 1fr 1fr;min-width:332px}
+#mainTable:not(.absolute) > :is(thead,tbody)>tr:not(.details)>:is(th,td){padding:8px 4px;font-size:12px;white-space:normal;line-height:18px;align-content:center}
+#mainTable:not(.absolute) > :is(thead,tbody)>tr:not(.details)>td:not(.plot){border:0}
+#mainTable:not(.absolute) :is(.plot){grid-column:1/-1;grid-row:2;width:100%}
+#mainTable:not(.absolute) .plot>div{margin:0 7px}
+#mainTable:not(.absolute) .hit{display:none}
+#mainTable:not(.absolute)>:is(thead,tbody),#mainTable:not(.absolute) :is(.details,.details>td){display:block}
+#mainTable:not(.absolute){display:block}
+#mainTable .details>td{padding:12px}
+.range:before{top:-5px;bottom:-8px}
+.main button{line-height:1.4}
+.main button:before{margin-right:7px}
+.heading{gap:10px}
+nav{gap:0 15px}
+nav button{font-size:13px}
+#key{font-size:12px}
+}
+@media(max-width:470px){
+#filters{display:grid;grid-template-columns:minmax(135px,1.2fr) minmax(100px,1fr)}
+#filters label:nth-child(3){grid-column:1/-1;grid-row:2}
+#filters label:last-child{grid-column:1/-1;grid-row:3}
+#filters select{min-width:0}
+.switch{order:1}
+.heading h1{order:2;flex-basis:100%}
+nav{gap:0 12px}
+nav button{padding-bottom:10px}
+#filters{padding-top:14px}
+}
+</style>
+<header>
+  <div class="brand"><i aria-hidden="true"></i>MeatMotion.Bulk<small>LitMotion との実測比較</small></div>
+  <button type="button" id="download"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2V13M5 8l5 5 5-5M3 13v4h14v-4"/></svg>CSV を保存</button>
+</header>
+<main>
+  <nav id="modes" aria-label="測定の種類"></nav>
+  <div id="filters">
+    <label>実行環境<select id="engine"></select></label>
+    <label>ワーカー数<select id="workers"></select></label>
+    <label>比較する指標<select id="metric"></select></label>
+    <label><span id="pivotLabel"></span><select id="pivot"></select></label>
+  </div>
+  <div class="heading">
+    <h1 id="title"></h1>
+    <div class="switch" id="split" role="group" aria-label="一覧の切り替え">
+      <button type="button" value="alias">負荷別</button><button type="button" value="count">件数別</button>
+    </div>
+  </div>
+  <div class="toolbar">
+    <div id="key"><i></i> 比の中央値 <b></b> 最小値から最大値</div>
+    <label class="toggle"><input type="checkbox" id="slow">Bulk が遅い条件を一覧</label>
+  </div>
+  <div class="scroll">
+    <table id="mainTable" aria-labelledby="title"><thead></thead><tbody></tbody></table>
+  </div>
+  <p id="empty" hidden></p>
+  <p id="note" class="note"></p>
+  <details><summary>測定と読み方</summary>
+  <p id="explain"></p>
+  <p>PlayerLoop、手動更新、割り当てではシードに応じて入力データが変わります。実例と操作、メモリでは同じシナリオを繰り返し、シードで起動の順番を変えています。</p>
+  <p>同じ入力で測った Bulk の値を LitMotion の値で割り、入力間の中央値を求めました。1倍未満なら Bulk の方が小さい値です。各実装の絶対値はそれぞれの中央値です。そのため、両列の値を割った結果と比の中央値が異なる場合があります。分母が0の値や負の差分がある場合は比を表示しません。</p>
+  <p>表の行を開くと、入力ごとの測定値を確認できます。CSV には画面に表示している条件を保存します。すべての集計は同じフォルダーの <code>summary.csv</code> にあります。</p>
+  </details>
+  <details><summary>実行記録とビルドの識別情報</summary><div id="records"></div></details>
+  <noscript>内訳の表示には JavaScript が必要です。集計は同梱の summary.csv で確認できます。</noscript>
+</main>
+<footer><span id="coverage"></span><span id="version"></span></footer>
+<script type="application/json" id="data">__REPORT_DATA__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const byId = id => document.getElementById(id);
+const el = (name, value, cls) => {
+  const node = document.createElement(name);
+  if (value != null) node.textContent = value;
+  if (cls) node.className = cls;
+  return node;
+};
+const distinct = items => Array.from(new Set(items));
+const integer = number => number.toLocaleString("ja-JP");
+const cases = n => integer(Number(n)) + "件";
+const numeric = (a, b) => a - b;
+const fixed = n => n == null ? "—" : n.toLocaleString("ja-JP", {maximumFractionDigits: 3});
+function ratioText(n) {
+  if (n == null) return "—";
+  const s = n.toFixed(3);
+  if (n < 1 && s === "1.000") return "<1.000";
+  if (n > 1 && s === "1.000") return ">1.000";
+  if (n > 0 && s === "0.000") return "<0.001";
+  return s;
+}
+const categories = new Map([
+  ["mix", ["PlayerLoop", "各実装を別々のプロセスで起動し、起動順を入れ替えました。定常更新は330フレームを進めた後の240フレームです。再生成を含む場合は更新に加えてライブラリの呼び出し時間も含めています。"]],
+  ["component", ["実例と操作", "実際の Unity コンポーネントを使った処理と、終了処理やシークなどの操作を測りました。各行のシナリオで、両実装に同じ処理をさせています。件数はシナリオの入力数です。画面遷移では1件につき3つの Tween を作成します。"]],
+  ["pairs", ["手動更新", "同一プロセスの手動更新です。先に動かす実装を交互に入れ替え、各ペアの比の中央値をその入力の代表値としました。PlayerLoop の集計には含みません。"]],
+  ["mem", ["メモリ", "大量に作成したときの1件当たりの増分と、終了後に残った増分を別々に測りました。ネイティブメモリとプライベートバイトにはプロセス内の別の処理も影響します。"]],
+  ["alloc", ["割り当て", "1フレーム当たりの割り当て量です。CoreCLR は累積割り当て量の差、IL2CPP は手動 GC でのヒープ使用量の差です。IL2CPP の 0 B は検出限界未満の可能性を含みます。"]]
+].filter(([key]) => data.rows.some(r => r.mode === key)));
+const aliases = new Map([
+  ["run","6型混合"], ["t3","3型混合"], ["t1","float"], ["churn","終了と再生成"],
+  ["s2","2状態のバインド"], ["s3","3状態のバインド"], ["2","Vector3"], ["5","Quaternion"],
+  ["0000012345","float が半数"], ["222234","Vector3 が約67%"], ["455","Quaternion が約67%"],
+  ["curve","カスタムカーブ"], ["partial","カーブが約12.5%"],
+  ["ui-fade","CanvasGroup"], ["ui-move","RectTransform"], ["ui-pulse","画像と拡縮の反復"],
+  ["ui-screen","画面遷移"], ["ui-mixed","UI 混合"], ["transform-roots","独立した Transform"],
+  ["transform-shared","親を共有する Transform"], ["transform-mixed","Transform 混合"],
+  ["delay-loop-cancel","遅延とループの取消"], ["interactive","個別操作"], ["uniform","同一条件"],
+  ["seek","シーク"], ["natural-end","自然終了"], ["natural-oncomplete","完了通知"],
+  ["natural-closure","完了時のクロージャ"], ["natural-await","await"], ["natural-asyncawait","async と await"],
+  ["ui-closure","UI のクロージャ"], ["ui-loopcallback","UI のループ通知"],
+  ["v3-natural","Vector3 の自然終了"], ["color-mixed","Color 混合"],
+  ["type-natural","複数型の自然終了"], ["sequence","シーケンス"], ["v3-ui","Vector3"]
+]);
+const label = key => aliases.get(key) ?? key;
+const sortKey = key => aliases.has(key) ? [...aliases.keys()].indexOf(key) : aliases.size;
+const byAlias = (a,b) => sortKey(a)-sortKey(b) || a.localeCompare(b);
+const byRow = (a,b) => byAlias(a.alias,b.alias) || a.count-b.count || a.run.localeCompare(b.run);
+const engine = byId("engine"), workers = byId("workers"), metric = byId("metric"), pivot = byId("pivot");
+const slow = byId("slow"), mainTable = byId("mainTable"), modes = byId("modes"), split = byId("split");
+let mode = categories.keys().next().value, view = "alias";
+let focusN = "1000", focusTest = "run", visible = [];
+function options(select, values, text, preferred) {
+  const previous = preferred ?? select.value;
+  select.replaceChildren(...values.map(v => new Option(text(v), v)));
+  if (values.includes(previous)) select.value = previous;
+}
+function press(group, value) {
+  for (const b of group.children) b.setAttribute("aria-pressed", String(b.value === value));
+}
+function unitFor(k) {
+  if (k.endsWith("per_frame_B")) return "B / frame";
+  if (k.endsWith("per_tween_B")) return "B / 件";
+  if (k.endsWith("_B")) return "B";
+  if (k.endsWith("_cycles")) return "cycles";
+  return "µs";
+}
+function chooseFilters() {
+  press(modes, mode);
+  press(split, view);
+  const scope = data.rows.filter(row => row.mode === mode);
+  options(engine, distinct(scope.map(r=>r.be)).sort((a,b)=>["IL2CPP","CoreCLR","Mono2x"].indexOf(a)-["IL2CPP","CoreCLR","Mono2x"].indexOf(b)), x=>x);
+  const platform = scope.filter(r => r.be === engine.value);
+  const pools = distinct(platform.map(r => r.workers)).sort((a,b) => a === "default" ? -1 : b === "default" ? 1 : a-b);
+  options(workers, pools, x => x === "default" ? "既定" : x);
+  const pool = platform.filter(r=>r.workers === workers.value);
+  const fields = Object.keys(data.metrics[mode]).filter(k=>pool.some(r=>k in r.values));
+  options(metric, fields, k=>data.metrics[mode][k]);
+  const rows = pool.filter(r => metric.value in r.values);
+  const compare = view === "alias";
+  byId("pivotLabel").textContent = compare ? (mode === "component" ? "対象件数" : "同時実行数") : "負荷";
+  if (compare) {
+    options(pivot, distinct(rows.map(row=>String(row.count))).sort(numeric), cases, focusN);
+  } else {
+    options(pivot, distinct(rows.map(row=>row.alias)).sort(byAlias), label, focusTest);
+  }
+  pivot.disabled = slow.checked;
+  for (const b of split.children) b.disabled = slow.checked;
+  const metricLabel = data.metrics[mode][metric.value];
+  const unit = unitFor(metric.value);
+  const slower = unit === "µs" ? "遅い" : "大きい";
+  slow.parentNode.lastChild.textContent = "Bulk が" + slower + "条件を一覧";
+  let title;
+  if (slow.checked) {
+    visible = rows.filter(row => {
+      const [a,b,r] = row.values[metric.value];
+      return r == null ? b > a : r > 1;
+    });
+    title = "Bulk が" + slower + "条件";
+  } else if (compare) {
+    visible = rows.filter(r=>r.count === Number(pivot.value));
+    title = cases(pivot.value);
+  } else {
+    visible = rows.filter(r=>r.alias === pivot.value);
+    title = label(pivot.value);
+  }
+  visible.sort(byRow);
+  byId("title").textContent = title + "の" + metricLabel;
+  byId("explain").textContent = categories.get(mode)[1];
+  byId("download").disabled = visible.length === 0;
+  byId("empty").hidden = visible.length !== 0;
+  byId("empty").textContent = "この実行環境と指標で、該当する条件はありません。";
+  mainTable.hidden = visible.length === 0;
+  if (visible.length) draw(unit);
+  else { byId("note").textContent = ""; byId("key").hidden = true; }
+}
+function axis(max) {
+  const root = el("div", null, "axis");
+  root.append(el("span",max > 8 ? "" : "0"), el("span","1×"), el("span",fixed(max) + "×"));
+  return root;
+}
+function chart(s, max) {
+  const root = el("div", null, "range");
+  root.setAttribute("aria-hidden","true");
+  if (s[2] == null) return root;
+  const percent = n => (100*n/max) + "%";
+  const bar = el("span",null,"bar"), range = el("span",null,"whisker"), dot = el("span",null,"point");
+  bar.style.width = percent(s[2]);
+  range.style.left = percent(s[3]);
+  range.style.width = percent(s[4]-s[3]);
+  dot.style.left = percent(s[2]);
+  root.append(bar, range, dot);
+  root.title = ratioText(s[3]) + " ～ " + ratioText(s[4]);
+  return root;
+}
+function headings(labels) {
+  const tr = el("tr");
+  for (const name of labels) {
+    const th = el("th", name);
+    th.scope = "col";
+    tr.append(th);
+  }
+  return tr;
+}
+function details(row, values, unit) {
+  const plan = data.plans[row.run];
+  const wrap = el("div", null, "inner");
+  const t = el("table");
+  t.createTHead().append(headings(["シード", "LitMotion", "Bulk", "比"]));
+  const body = t.createTBody();
+  for (const [seed,a,b,r] of values[7]) {
+    const tr = el("tr");
+    tr.append(el("td",seed),el("td",fixed(a)),el("td",fixed(b)),el("td",ratioText(r)));
+    body.append(tr);
+  }
+  const aside = el("aside");
+  aside.append(el("h2",label(row.alias) + "　" + cases(row.count)));
+  aside.append(el("p",data.metrics[mode][metric.value] + "（" + unit + "）"));
+  const [a,b,r,lo,hi,faster,same,samples] = values;
+  if (r != null) aside.append(el("p","比の範囲　" + ratioText(lo) + " 〜 " + ratioText(hi)));
+  aside.append(el("p","小さい " + faster + "　同じ " + same + "　大きい " + (samples.length - same - faster)));
+  if (mode === "pairs") aside.append(el("p","入力ごとに " + plan.repeats + " 組を手動で更新"));
+  aside.append(el("code", [row.run, plan.mode, row.alias, metric.value].join(" / ")));
+  wrap.append(t,aside);
+  return wrap;
+}
+function draw(unit) {
+  const field = metric.value;
+  const sample = r=>r.values[field];
+  const high = Math.max(0, ...visible.map(r=>sample(r)[4] ?? 0));
+  const maximum = Math.max(1.25, Math.ceil(high * 4) / 4);
+  mainTable.style.setProperty("--base", (100 / maximum) + "%");
+  const graph = visible.some(r=>sample(r)[2] != null);
+  mainTable.classList.toggle("absolute", !graph);
+  byId("key").hidden = !graph;
+  const columns = slow.checked ? "負荷と件数" : view === "alias" ? "負荷" : "件数";
+  const head = headings([columns, "LitMotion", "Bulk", "", "比", unit === "µs" ? "Bulk が速い回数" : "Bulk が小さい回数"]);
+  head.children[3].className = "plot";
+  if (graph) head.children[3].append(axis(maximum));
+  else head.children[3].hidden = true;
+  head.children[5].className = "hit";
+  head.firstChild.append(el("span","（" + unit + "）"));
+  mainTable.tHead.replaceChildren(head);
+  const body = mainTable.tBodies[0];
+  body.replaceChildren();
+  const titleFor = r=>slow.checked ? label(r.alias) + "　" + cases(r.count) : view === "alias" ? label(r.alias) : cases(r.count);
+  const freq = new Map();
+  for (const row of visible) freq.set(titleFor(row), (freq.get(titleFor(row)) || 0) + 1);
+  visible.forEach((row,i) => {
+    const values = sample(row);
+    const [a,b,r,,,faster,,observations] = values;
+    const tr = el("tr",null,"main");
+    tr.classList.toggle("slower",r == null ? b > a : r > 1);
+    const name = titleFor(row);
+    const button = el("button", name + (freq.get(name)>1 ? "　" + row.run : ""));
+    const td = el("td");
+    td.append(button);
+    const plot = el("td",null,"plot");
+    if (graph) plot.append(chart(values,maximum));
+    else plot.hidden = true;
+    tr.append(td,el("td",fixed(a)),el("td",fixed(b),"bulk"),plot,el("td",ratioText(r),"ratio"),el("td",faster+" / "+observations.length,"hit"));
+    const more = el("tr",null,"details");
+    more.id = "detail-" + i;
+    more.hidden = true;
+    button.setAttribute("aria-expanded","false");
+    button.setAttribute("aria-controls",more.id);
+    tr.onclick = () => {
+      if (!more.firstChild) {
+        const cell = el("td");
+        cell.colSpan = graph ? 6 : 5;
+        cell.append(details(row,values,unit));
+        more.append(cell);
+      }
+      more.hidden = !more.hidden;
+      tr.classList.toggle("open",!more.hidden);
+      button.setAttribute("aria-expanded",String(!more.hidden));
+    };
+    body.append(tr,more);
+  });
+  const small = mode === "pairs" ? "手動更新です。連続して更新するため、PlayerLoop と待ち時間が異なります。" :
+                mode === "alloc" || mode === "mem" ? categories.get(mode)[1] : "";
+  byId("note").textContent = "単位は " + unit + " です。比は Bulk ÷ LitMotion で、1未満なら Bulk の方が小さい値です。行を開くと入力別の内訳を確認できます。" + small;
+}
+function download() {
+  const field = metric.value;
+  const header = ["run","mode","be","workers","alias","count","metric","unit","lit","fork","ratio","min_ratio","max_ratio","faster","equal","seeds"];
+  const list = visible.map(r => [r.run,data.plans[r.run].mode,r.be,r.workers,r.alias,r.count,field,unitFor(field),...r.values[field].slice(0,7),r.values[field][7].length]);
+  const file = [header,...list].map(row=>row.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
+  const href = URL.createObjectURL(new Blob(["\uFEFF",file], {type:"text/csv;charset=utf-8;"}));
+  const link = el("a");
+  link.href = href;
+  link.download = [mode,engine.value,workers.value,field].join("-") + ".csv";
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(href), 1500);
+}
+for (const [key, [name]] of categories) {
+  const button = el("button",name);
+  button.value = key;
+  button.onclick = () => {
+    if (mode === key) return;
+    mode = key;
+    slow.checked = false;
+    metric.selectedIndex = -1;
+    chooseFilters();
+  };
+  modes.append(button);
+}
+for (const b of split.children) b.onclick = () => { view = b.value; chooseFilters(); };
+for (const control of [engine,workers,metric,slow]) control.onchange = chooseFilters;
+pivot.onchange = () => {
+  if (view === "alias") focusN = pivot.value;
+  else focusTest = pivot.value;
+  chooseFilters();
+};
+byId("download").onclick = download;
+const records = byId("records");
+let launches = 0, images = 0;
+for (const [be, info] of Object.entries(data.players)) {
+  records.append(el("p",be));
+  for (const s of info) records.append(el("code",s),el("br"));
+}
+for (const [run,p] of Object.entries(data.plans)) {
+  launches += p.launches;
+  images += p.snapshots;
+  records.append(el("p",[run,p.mode,p.tag,integer(p.launches)+"起動","再試行 "+p.timeouts+"回"].join("　")));
+  records.append(el("code","checksums.txt　SHA-256　"+p.sha256));
+}
+byId("coverage").textContent = [integer(launches)+"起動",integer(images)+"組の出力を照合",integer(data.rows.length)+"条件"].join("　");
+byId("version").textContent = "LitMotion " + data.pin.slice(0,10) + "　Bulk " + data.runtime.slice(0,10);
+chooseFilters();
+</script>
+</html>

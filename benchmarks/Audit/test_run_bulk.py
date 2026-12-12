@@ -9,9 +9,36 @@ import unittest
 from unittest.mock import patch
 
 import run_bulk as audit
+import report_bulk as report
 
 
 class BulkAuditTests(unittest.TestCase):
+    def test_adapters_issue_identical_calls(self):
+        folder = audit.PROJECT / "Assets" / "Audit"
+        audit.verify_calls(folder)
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            for name in ("LitLib.cs", "ForkLib.cs"):
+                (dest / name).write_bytes((folder / name).read_bytes())
+            path = dest / "ForkLib.cs"
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace("h.Time = time;", "h.Time = time / 2;"), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                audit.verify_calls(dest)
+
+    def test_report_shows_all_inputs_and_paired_measurements(self):
+        data = {
+            72: dict(lit=[8, 10, 1], fork=[2, 3, 2]),
+            35: dict(lit=[1], fork=[2]),
+            46: dict(lit=[0, 1], fork=[1, 2]),
+        }
+        self.assertEqual(report.paired_details(data), [
+            [72, 8, 2, 0.3], [35, 1, 2, 2], [46, 0.5, 1.5, None],
+        ])
+        data[46]["lit"].pop()
+        with self.assertRaises(ValueError):
+            report.paired_details(data)
+
     @patch.object(subprocess, "CREATE_NO_WINDOW", 0, create=True)
     def test_timeout_keeps_failed_artifacts_and_retries_only_if_no_data(self):
         with tempfile.TemporaryDirectory() as dest:
