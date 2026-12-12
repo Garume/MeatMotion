@@ -67,7 +67,8 @@ namespace MeatMotion.Bulk
         internal MotionBinding[] BindingArray => bindingArray;
         internal MotionBindingColumns BindingColumns => bindingColumns;
         internal byte[] DispatchFlagsArray => dispatchFlagsArray;
-        internal int DispatchVersion => dispatchVersion;
+        internal ref readonly int DispatchVersion => ref dispatchVersion;
+        internal PropertyWriter<TValue> UniformWriter { get; private set; }
 
         readonly SparseSetCore sparseSetCore = new(InitialCapacity);
         // All columns share the same dense index.
@@ -385,6 +386,52 @@ namespace MeatMotion.Bulk
             return Register(index);
         }
 
+        // Built-in property tweens can capture the complete numeric configuration
+        // without copying a general-purpose builder through every fluent call.
+        internal MotionHandle CreateProperty<TTarget, TWriter>(TTarget target, TValue from, TValue to,
+            in TweenTiming timing, MotionTimeKind timeKind, Action onComplete)
+            where TTarget : class
+            where TWriter : struct, ITweenWriter<TTarget, TValue>
+        {
+            var parameters = new MotionData.MotionParameters
+            {
+                Duration = timing.Duration,
+                Ease = timing.Ease,
+                Delay = timing.Delay,
+                Loops = timing.Loops,
+                LoopType = timing.LoopType,
+                DelayType = timing.DelayType,
+                TimeKind = timeKind,
+                PlaybackSpeed = 1f,
+                BindingMeta = MotionBindingMeta.HasUpdateAction | 1
+            };
+            if (timing.SkipValuesDuringDelay) parameters.BindingMeta |= MotionBindingMeta.SkipValuesDuringDelay;
+            var values = new MotionValues<TValue> { Start = from, End = to };
+            var options = default(TOptions);
+            if (timing.ImmediateBind)
+            {
+                var value = default(TAdapter).Evaluate(ref values.Start, ref values.End, ref options,
+                    new MotionEvaluationContext { Progress = EaseStartValues.Get(parameters.Ease) });
+                default(TWriter).Write(target, value);
+            }
+
+            // The initial write can reset storage or schedule other tweens.
+            int index = tail;
+            EnsureCapacity(index + 1);
+            coreArray[index].State.Status = MotionStatus.Scheduled;
+            coreArray[index].Parameters = parameters;
+            valuesArray[index] = values;
+            optionsArray[index] = options;
+            bindingArray[index].UpdateAction = PropertyWriter<TTarget, TValue, TWriter>.Setter;
+            bindingArray[index].State0 = target;
+            if (onComplete != null)
+            {
+                if (callbackArray == null) AllocateCallbacks();
+                callbackArray[index].OnCompleteAction = onComplete;
+            }
+            return Register(index, PropertyWriter<TTarget, TValue, TWriter>.Instance);
+        }
+
         static void InvokeImmediate(byte stateCount, object action, object state0, object state1, object state2,
             ref MotionValues<TValue> values, ref TOptions options, float progress)
         {
@@ -394,8 +441,12 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        MotionHandle Register(int index)
+        MotionHandle Register(int index, PropertyWriter<TValue> writer = null)
         {
+            // One writer can handle the whole group only while every row agrees.
+            // On a mix, fall back to ordinary per-row bindings until the group empties.
+            if (index == 0) UniformWriter = writer;
+            else if (UniformWriter != null && UniformWriter != writer) UniformWriter = null;
             var sparseIndex = sparseSetCore.Alloc(index);
             tail = index + 1;
             return new MotionHandle
@@ -899,6 +950,7 @@ namespace MeatMotion.Bulk
             callbackArray?.AsSpan(0, tail).Clear();
             dispatchFlagsArray.AsSpan(0, tail).Clear();
             tail = 0;
+            UniformWriter = null;
             customEaseCount = 0;
             freeCurves = default;
             if (HasCurveAllocator) allocator.Allocator.Rewind();

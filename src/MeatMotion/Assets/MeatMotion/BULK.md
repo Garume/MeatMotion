@@ -63,6 +63,57 @@ LMotion.Create(0f, 1f, 0.2f)
     .AddTo(group);
 ```
 
+## プロパティ専用の Play を生成する
+
+同じフィールドやプロパティを繰り返しアニメーションさせる場合は、書き込み先を宣言しておくと、Unity がコンパイルするときに専用の `Play` メソッドが生成されます。
+パッケージには Roslyn のソースジェネレーターが入っています。
+
+たとえば、`MeatMotion.Bulk` を参照するアセンブリに次の `ScaleTween.cs` を置きます。
+
+```csharp
+using MeatMotion.Bulk;
+using UnityEngine;
+
+[GenerateTween(typeof(Transform), nameof(Transform.localScale))]
+public readonly partial struct ScaleTween { }
+```
+
+`MonoBehaviour` のメソッドから呼び出すと、0.2秒で元の大きさに戻ります。
+
+```csharp
+MotionHandle handle = ScaleTween.Play(
+    transform, Vector3.one * 0.9f, Vector3.one, 0.2f, Ease.OutCubic);
+```
+
+戻り値は `Bind` と同じ `MotionHandle` です。
+`handle.TryCancel()` で中止でき、非同期メソッドでは `await handle` で完了を待てます。
+初期値は `Play` の呼び出し中に反映されます。
+次の例では、0.1秒待ってから1.2倍に拡大し、元の大きさに戻ったときに `Done` を出力します。
+
+```csharp
+var timing = new TweenTiming(0.2f, Ease.OutCubic, delay: 0.1f,
+    loops: 2, loopType: LoopType.Yoyo);
+var handle = ScaleTween.Play(transform, Vector3.one, Vector3.one * 1.2f,
+    in timing, onComplete: () => Debug.Log("Done"));
+```
+
+`TweenTiming` の `immediateBind: false` で初期値の即時反映を止められます。
+`Play` の `scheduler` に `ManualMotionDispatcher` の `Scheduler` を渡せば、コードから再生時間を進められます。
+
+対象には参照型のインスタンスを使います。プロパティの setter またはフィールドに、宣言した構造体からアクセスできる必要があります。
+値の型は `float`、`double`、`int`、`long`、`Vector2`、`Vector3`、`Vector4`、`Quaternion`、`Color`、`Rect` です。
+色の各成分を組み合わせたい場合や、`AnimationCurve`、独自のアダプター、ループごとの通知を使う場合は `LMotion.Create` と `Bind` を使います。
+
+同じ時計・値の型・アダプターで書き込み先の宣言がそろっていると、グループ全体にその書き込み処理を使えます。
+別の宣言や通常の `Bind` を混ぜた場合は、グループが空になるまで各 Tween の書き込み処理を呼び出します。
+いずれの場合もハンドルはそのまま使えます。
+
+| コンパイル時の診断 | 確認する箇所 |
+| --- | --- |
+| `MMT001` | 他の型の外側で、型引数のない `partial struct` を宣言します。`Play` と `GeneratedWriter` は生成するコードで使います。 |
+| `MMT002` | 対象のクラスと、書き込み可能なインスタンスメンバーの名前やアクセス範囲を確認します。 |
+| `MMT003` | 書き込み先の値が対応する型か確認します。 |
+
 ## 既存コードとの関係
 
 従来の `MeatMotion.MMotion` も引き続き使えます。
@@ -80,6 +131,12 @@ The `ScaleIn.cs` example above works with Unity 6.3 or later.
 Reference `MeatMotion.Bulk` from your assembly definition and add `MeatMotion.Bulk.UI` for the optional uGUI bindings.
 The runtime chooses how to schedule each group automatically.
 The existing `MeatMotion.MMotion` API has its own handles and sequences.
+
+To generate a property-specific `Play` method, add the `ScaleTween.cs` declaration above to an assembly referencing `MeatMotion.Bulk`.
+The package includes the compiler extension.
+A generated call accepts the target, start and end values and either a duration or a `TweenTiming`.
+It returns a normal `MotionHandle` and supports cancellation, seeking, completion callbacks and `await`.
+Use the builder for custom curves, adapters or loop callbacks.
 
 ## Licenses
 

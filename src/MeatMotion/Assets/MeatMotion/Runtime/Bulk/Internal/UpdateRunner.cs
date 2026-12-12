@@ -255,7 +255,9 @@ namespace MeatMotion.Bulk
             if (order != currentUpdate || !batchOutput.IsCreated) return;
             var output = batchOutput;
             batchOutput = default;
-            InvokeDelegates(output, order);
+            var writer = storage.UniformWriter;
+            if (writer != null) InvokePropertyWriter(writer, output, order);
+            else InvokeDelegates(output, order);
         }
 
         public void DiscardUpdate(ulong order)
@@ -328,6 +330,33 @@ namespace MeatMotion.Bulk
             }
 
             if (completedIndices.Length > 0) storage.RemoveAll(completedIndices);
+        }
+
+        unsafe void InvokePropertyWriter(PropertyWriter<TValue> writer, NativeArray<TValue> output, ulong order)
+        {
+            var values = (TValue*)output.GetUnsafePtr();
+            int count = storage.Count;
+            int index = 0;
+            while (index < count && currentUpdate == order)
+            {
+                int version = storage.DispatchVersion;
+                try
+                {
+                    writer.Write(storage.BindingArray, storage.DispatchFlagsArray, values,
+                        ref index, count, in storage.DispatchVersion);
+                }
+                catch (Exception ex)
+                {
+                    HandleUpdateException(index, order, ex);
+                    index++;
+                    continue;
+                }
+
+                if (index == count || currentUpdate != order) return;
+                if (storage.DispatchVersion != version) continue;
+                InvokeWithEvents(index, storage.DispatchFlagsArray[index], values, order);
+                index++;
+            }
         }
 
         unsafe void InvokeDelegates(NativeArray<TValue> output, ulong order)
