@@ -103,6 +103,7 @@ const string Valid = """
     """;
 var actual = Run(Valid, 3);
 if (actual != Run(Valid, 3) || !actual.Contains("target.@event = value") ||
+    !actual.Contains("MethodImplOptions.AggressiveInlining") ||
     !actual.Contains("IntegerOptions") || !actual.Contains("target.@Inherited = value"))
     throw new InvalidOperationException("Unexpected writer or unstable output.");
 

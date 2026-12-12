@@ -186,6 +186,7 @@ namespace MeatMotion.Generator
 {{
     private readonly struct GeneratedWriter : {Bulk}ITweenWriter<{target}, {value}>
     {{
+        [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Write({target} target, {value} value) => target.@{member} = value;
     }}
 
