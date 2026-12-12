@@ -32,6 +32,11 @@ namespace MeatMotion.Bulk.Tests.Runtime
                 data.Parameters.Loops = loops;
                 data.Parameters.LoopType = kind;
                 data.Parameters.Ease = ease;
+                int states = (int)ease % 4;
+                bool bound = (int)ease % 5 != 0;
+                bool skip = (int)ease % 3 == 0;
+                data.Parameters.BindingMeta = (byte)((bound ? MotionBindingMeta.HasUpdateAction | states : 0) |
+                    (skip ? MotionBindingMeta.SkipValuesDuringDelay : 0));
                 foreach (double time in times)
                 {
                     var elapsed = time - delay;
@@ -51,7 +56,13 @@ namespace MeatMotion.Bulk.Tests.Runtime
                     }
 
                     var previous = data.State;
-                    data.Update(time, out float actual);
+                    bool write = bound && (!skip || status != MotionStatus.Delayed);
+                    int events = write ? MotionDispatchFlags.InvokeSetter | states : 0;
+                    if (completed > previous.CompletedLoops) events |= MotionDispatchFlags.NotifyLoop;
+                    if (done && status != previous.Status) events |= MotionDispatchFlags.NotifyComplete;
+                    var flags = data.Update(time, out float actual);
+                    if (flags != events)
+                        Assert.Fail($"t={time:R}, {loops} {kind} {ease}: expected flags {events}, got {flags}");
                     if (BitConverter.SingleToInt32Bits(actual) != BitConverter.SingleToInt32Bits(expected) ||
                         data.State.Status != status || data.State.CompletedLoops != completed ||
                         data.State.Time != time || data.State.PrevStatus != previous.Status ||

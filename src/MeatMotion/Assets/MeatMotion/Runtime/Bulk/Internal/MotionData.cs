@@ -102,13 +102,16 @@ namespace MeatMotion.Bulk
             return false;
         }
 
-        public void Update(double time, out float progress)
+        // The setter bits can be returned unchanged while playing the first loop.
+        // Only the full timeline path needs delay suppression and event detection.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public byte Update(double time, out float progress)
         {
             State.PrevCompletedLoops = State.CompletedLoops;
             State.PrevStatus = State.Status;
 
             State.Time = time;
-            time = math.max(time, 0.0);
+            byte flags = (byte)(Parameters.BindingMeta & MotionDispatchFlags.SetterMask);
 
             double timeSinceStart = TimeSinceStart;
             float duration = Parameters.Duration;
@@ -122,9 +125,16 @@ namespace MeatMotion.Bulk
                 State.Status = MotionStatus.Playing;
                 var first = EaseUtility.Evaluate((float)(timeSinceStart / duration), Parameters.Ease);
                 progress = Parameters.LoopType == LoopType.Incremental ? 0f + first : first;
-                return;
+                return flags;
             }
 
+            return UpdateWithLoops(flags, out progress);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        byte UpdateWithLoops(byte flags, out float progress)
+        {
+            double time = math.max(State.Time, 0.0);
             double t;
             bool isCompleted;
             bool isDelayed;
@@ -223,15 +233,19 @@ namespace MeatMotion.Bulk
             if (isCompleted)
             {
                 State.Status = MotionStatus.Completed;
+                if (State.WasStatusChanged) flags |= MotionDispatchFlags.NotifyComplete;
             }
             else if (isDelayed || State.Time < 0)
             {
                 State.Status = MotionStatus.Delayed;
+                if ((Parameters.BindingMeta & MotionBindingMeta.SkipValuesDuringDelay) != 0) flags = 0;
             }
             else
             {
                 State.Status = MotionStatus.Playing;
             }
+            if (State.WasLoopCompleted) flags |= MotionDispatchFlags.NotifyLoop;
+            return flags;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

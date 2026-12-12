@@ -53,27 +53,13 @@ namespace MeatMotion.Bulk
                 };
 
                 var time = state.Time + deltaTime * parameters.PlaybackSpeed;
-                data.Update(time, out var progress);
-
-                var status = state.Status;
-                var meta = parameters.BindingMeta;
-                bool invokeSetter = (meta & MotionBindingMeta.HasUpdateAction) != 0 &&
-                    (status != MotionStatus.Delayed || (meta & MotionBindingMeta.SkipValuesDuringDelay) == 0);
-
-                if (Hint.Likely(invokeSetter))
+                var flags = data.Update(time, out var progress);
+                if (Hint.Likely((flags & MotionDispatchFlags.InvokeSetter) != 0))
                 {
                     ref var values = ref ValuesPtr[index];
                     Output[index] = default(TAdapter).Evaluate(ref values.Start, ref values.End, ref OptionsPtr[index],
                         new MotionEvaluationContext { Progress = progress, Time = time });
                 }
-
-                byte flags = invokeSetter
-                    ? (byte)(MotionDispatchFlags.InvokeSetter | (meta & MotionBindingMeta.StateCountMask))
-                    : (byte)0;
-                if (Hint.Unlikely(state.WasLoopCompleted))
-                    flags |= MotionDispatchFlags.NotifyLoop;
-                if (Hint.Unlikely(status == MotionStatus.Completed && state.WasStatusChanged))
-                    flags |= MotionDispatchFlags.NotifyComplete;
 
                 DispatchFlagsPtr[index] = flags;
             }

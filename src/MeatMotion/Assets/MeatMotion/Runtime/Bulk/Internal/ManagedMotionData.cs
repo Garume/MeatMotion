@@ -107,8 +107,9 @@ namespace MeatMotion.Bulk
 
     internal static class MotionDispatchFlags
     {
-        public const byte StateCountMask = 0x03;
-        public const byte InvokeSetter = 0x04;
+        public const byte StateCountMask = MotionBindingMeta.StateCountMask;
+        public const byte InvokeSetter = MotionBindingMeta.HasUpdateAction;
+        public const byte SetterMask = InvokeSetter | StateCountMask;
         public const byte NotifyLoop = 0x08;
         public const byte NotifyComplete = 0x10;
         public const byte EventMask = NotifyLoop | NotifyComplete;
