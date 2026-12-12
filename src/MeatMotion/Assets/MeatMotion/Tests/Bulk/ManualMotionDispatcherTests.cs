@@ -33,6 +33,23 @@ namespace MeatMotion.Bulk.Tests.Runtime
         }
 
         [Test]
+        public void NewRunnerStartsAtTheDispatchersCurrentTime()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            try
+            {
+                dispatcher.Update(60);
+                double value = 0;
+                var handle = LMotion.Create(0d, 2d, 1f)
+                    .WithScheduler(dispatcher.Scheduler).Bind(x => value = x);
+                dispatcher.Update(0.25);
+                Assert.That(handle.Time, Is.EqualTo(0.25));
+                Assert.That(value, Is.EqualTo(0.5));
+            }
+            finally { dispatcher.Reset(); }
+        }
+
+        [Test]
         public void Test_UpdateAfterStorageBecomesEmpty()
         {
             var dispatcher = new ManualMotionDispatcher();
