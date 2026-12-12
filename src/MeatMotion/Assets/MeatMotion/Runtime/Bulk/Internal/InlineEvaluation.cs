@@ -182,9 +182,6 @@ namespace MeatMotion.Bulk
             int perWorker = total / workers;
             int minimum = math.clamp(perWorker, 32, cap / 2);
             int chunkSize = math.clamp(perWorker / 4, minimum, cap);
-#if MEATMOTION_BULK_DIAGNOSTICS
-            if (BulkExperiments.JobBatchSize > 0) chunkSize = BulkExperiments.JobBatchSize;
-#endif
             var job = new EvaluateChunks { Entries = Entries, Length = Length, ChunkSize = chunkSize };
             return job.Schedule(1 + (total - 1) / chunkSize, 1);
         }

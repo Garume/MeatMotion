@@ -17,6 +17,9 @@ namespace Audit
     [GenerateTween(typeof(MixTarget), nameof(MixTarget.F))]
     internal readonly partial struct FloatTween { }
 
+    [GenerateTween(typeof(MixTarget), nameof(MixTarget.Second))]
+    internal readonly partial struct SecondTween { }
+
     [GenerateTween(typeof(MixTarget), nameof(MixTarget.V2))]
     internal readonly partial struct Vector2Tween { }
 
@@ -67,6 +70,24 @@ namespace Audit
                     new Quaternion(s.To.x, s.To.y, s.To.z, s.To.w), in timing, scheduler),
                 _ => throw new ArgumentOutOfRangeException(nameof(s))
             };
+        }
+
+        public override void MixComplete(int slot, MixTarget target, in MixSpec s, Action completed)
+        {
+            var timing = new TweenTiming(s.Duration, MixEases[s.Ease], s.Delay, skipValuesDuringDelay: s.Delay > 0);
+            handles[slot] = FloatTween.Play(target, s.From.x, s.To.x, in timing, Loop ? null : Sched, completed);
+        }
+
+        public override void MixSecond(int slot, MixTarget target, in MixSpec s, bool bind)
+        {
+            if (bind)
+            {
+                base.MixSecond(slot, target, in s, true);
+                return;
+            }
+            var timing = new TweenTiming(s.Duration, MixEases[s.Ease], s.Delay > 0 ? s.Delay : 0f, s.Loops,
+                s.Loops == 1 ? LoopType.Restart : (LoopType)s.LoopType, skipValuesDuringDelay: s.Delay > 0);
+            handles[slot] = SecondTween.Play(target, s.From.x, s.To.x, in timing, Loop ? null : Sched);
         }
 
         static TweenTiming StandardTiming(float duration, int ease, float delay, bool yoyo)

@@ -18,18 +18,34 @@ if (!$bash) { throw "Git Bash not found (bin\bash.exe next to git's directory)" 
 # the lock is not for that commit, or when the cache holds more than one LitMotion; then require exactly that: one
 # LitMotion in the cache and a lock for the manifest's commit. stamp.sh reads both. (The cache's directory does
 # not name its commit: a copy edited by hand under a matching lock is not detected.)
-function Get-LitCaches { @(Get-ChildItem "$project/Library/PackageCache" -Directory -Filter 'com.annulusgames.lit-motion@*' -ErrorAction SilentlyContinue) }
+$cacheRoot = [IO.Path]::GetFullPath((Join-Path $project "Library/PackageCache"))
+function Get-LitCaches { @(Get-ChildItem -LiteralPath $cacheRoot -Directory -Filter 'com.annulusgames.lit-motion@*' -ErrorAction SilentlyContinue) }
 function Get-LitLocked { if (Test-Path "$project/Packages/packages-lock.json") { (Get-Content "$project/Packages/packages-lock.json" -Raw | ConvertFrom-Json).dependencies.'com.annulusgames.lit-motion'.hash } }
 $want = [regex]::Match((Get-Content "$project/Packages/manifest.json" -Raw), '"com\.annulusgames\.lit-motion"\s*:\s*"[^"]*#([0-9a-f]+)"').Groups[1].Value
 if (!$want) { throw "Packages/manifest.json does not ask for a LitMotion commit (...#<commit>)" }
-$caches = Get-LitCaches
+$caches = @(Get-LitCaches)
 if ($caches.Count -ne 1 -or (Get-LitLocked) -ne $want) {
-    $caches | Remove-Item -Recurse -Force
-    Remove-Item "$project/Packages/packages-lock.json" -Force -ErrorAction SilentlyContinue
+    # A first import can have no Library at all. Only reset a cache under this project.
+    foreach ($path in @("$project/Library", $cacheRoot, "$project/Packages") + $caches.FullName) {
+        if ($path -and (Test-Path -LiteralPath $path) -and
+            ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Unexpected link in package path: $path"
+        }
+    }
+    foreach ($cache in $caches) {
+        $absolute = (Resolve-Path -LiteralPath $cache.FullName).ProviderPath
+        if ([IO.Path]::GetDirectoryName($absolute) -ne $cacheRoot -or
+            [IO.Path]::GetFileName($absolute) -notlike 'com.annulusgames.lit-motion@*') {
+            throw "Unexpected package cache: $absolute"
+        }
+        Remove-Item -LiteralPath $absolute -Recurse -Force
+    }
+    $lockPath = Join-Path $project "Packages/packages-lock.json"
+    if (Test-Path -LiteralPath $lockPath -PathType Leaf) { Remove-Item -LiteralPath $lockPath -Force }
     $p = Start-Process $Editor -WindowStyle Hidden -ArgumentList "-batchmode -nographics -quit -projectPath `"$project`" -logFile `"$project/resolve.log`"" -PassThru
     $p.WaitForExit()
     if ($p.ExitCode -ne 0) { throw "Unity could not open the project to resolve packages. See $project/resolve.log" }
-    if ((Get-LitCaches).Count -ne 1 -or (Get-LitLocked) -ne $want) { throw "after resolving, the cache or the lock is not LitMotion $want. See $project/resolve.log" }
+    if (@(Get-LitCaches).Count -ne 1 -or (Get-LitLocked) -ne $want) { throw "after resolving, the cache or the lock is not LitMotion $want. See $project/resolve.log" }
 }
 foreach ($backend in $Backends) {
     $env:MEAT_BACKEND = $backend

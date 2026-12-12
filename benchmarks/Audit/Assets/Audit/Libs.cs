@@ -60,6 +60,8 @@ namespace Audit
 
         // ---------- mix set: one tween of a seeded type and shape (MixSpec), as a game mixes them ----------
         public virtual void Mix(int slot, MixTarget target, in MixSpec spec) => throw new System.NotSupportedException();
+        public virtual void MixSecond(int slot, MixTarget target, in MixSpec spec, bool bind) => throw new System.NotSupportedException();
+        public virtual void MixComplete(int slot, MixTarget target, in MixSpec spec, System.Action completed) => throw new System.NotSupportedException();
         public virtual void MixCurve(int slot, MixTarget target, AnimationCurve curve, in MixSpec spec) => throw new System.NotSupportedException();
         public virtual void MixState(int slot, MixTarget target, Target scale, Target offset, in MixSpec spec) => throw new System.NotSupportedException();
 
@@ -86,7 +88,19 @@ namespace Audit
     }
 
     // Every value type of the mix set has its own field; a tween writes the field of its type.
-    public sealed class MixTarget { public float F; public Vector2 V2; public Vector3 V3; public Vector4 V4; public Color C; public Quaternion Q; }
+    public sealed class MixTarget
+    {
+        public float F;
+        public Vector2 V2;
+        public Vector3 V3;
+        public Vector4 V4;
+        public Color C;
+        public Quaternion Q;
+
+        // The two-property float comparisons have no Vector2 tweens. Keep the other
+        // scalar in the existing snapshot so every store is verified bit-for-bit.
+        public float Second { get => V2.x; set => V2.x = value; }
+    }
 
     // One row of the mix set's seeded table. Type: 0 float, 1 Vector2, 2 Vector3, 3 Vector4, 4 Color, 5 Quaternion.
     // Loops -1 is endless. LoopType: 0 Restart, 1 Flip, 2 Incremental, 3 Yoyo. From and To hold the components

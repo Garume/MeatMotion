@@ -7,12 +7,58 @@ namespace Audit
 {
     public sealed partial class AuditProbe
     {
-        // A separate run with no performance measurements. Check the effects of
-        // individual calls too, not only the values left at the end of a run.
+        // Run separately from all timings. Exercise the pinning scopes with
+        // collections requested by a second thread during the manual updates.
         IEnumerator RunAgreement(Lib candidate)
         {
-            if (Lib.Loop || !(candidate is ForkLib) || MixSeeded.DrawTypes != null)
-                throw new InvalidOperationException("Use manual fork with the standard type sets.");
+            var frames = CompareFrames(candidate);
+            if (Environment.GetEnvironmentVariable("AUDIT_GC_STRESS") != "1")
+            {
+                while (frames.MoveNext()) yield return frames.Current;
+                yield break;
+            }
+
+#if ENABLE_CORECLR
+            using var stop = new System.Threading.ManualResetEventSlim();
+            int before = GC.CollectionCount(GC.MaxGeneration);
+            int requested = 0;
+            Exception failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    do
+                    {
+                        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+                        ++requested;
+                    } while (!stop.Wait(12));
+                }
+                catch (Exception ex) { failure = ex; }
+            }) { IsBackground = true };
+            thread.Start();
+            try
+            {
+                while (frames.MoveNext()) yield return frames.Current;
+            }
+            finally
+            {
+                stop.Set();
+                thread.Join();
+            }
+            if (failure != null) throw new InvalidOperationException("Collection failed.", failure);
+            csv.Append("#gc_stress,").Append(requested).Append(',')
+                .Append(GC.CollectionCount(GC.MaxGeneration) - before).Append('\n');
+#else
+            throw new InvalidOperationException("GC stress requires CoreCLR.");
+#endif
+        }
+
+        // A separate run with no performance measurements. Check the effects of
+        // individual calls too, not only the values left at the end of a run.
+        IEnumerator CompareFrames(Lib candidate)
+        {
+            if (!(candidate is ForkLib) || MixSeeded.DrawTypes != null)
+                throw new InvalidOperationException("Use fork with the standard type sets.");
 
             var reference = new LitLib();
             string[] names = Environment.GetEnvironmentVariable("AUDIT_ROWS").Split(',');
@@ -28,7 +74,8 @@ namespace Audit
                 candidate.Reset();
                 var left = CreatePairWork(names[i], counts[i]);
                 var right = CreatePairWork(names[i], counts[i]);
-                if (left.Recreate)
+                if (Lib.Loop) yield return null; // drain previous cancellations before creating a new workload
+                if (!Lib.Loop && left.Recreate)
                 {
                     left.PrepareReplacementTypes(reference);
                     right.PrepareReplacementTypes(candidate);
@@ -52,10 +99,16 @@ namespace Audit
                         }
                         CheckFrame(reference, left, candidate, right, frame);
                     }
+                    if (Lib.Loop)
+                    {
+                        long before = loopCalls;
+                        yield return null; // both libraries use the real default Update scheduler
+                        if (loopCalls != before + 1) throw new InvalidOperationException("Missed PlayerLoop update");
+                    }
                     left.Frame(reference, frame);
                     right.Frame(candidate, frame);
                     active = CheckFrame(reference, left, candidate, right, frame);
-                    if (frame % 128 == 127) yield return null;
+                    if (!Lib.Loop && frame % 128 == 127) yield return null;
                 }
                 csv.Append("#agreement,").Append(names[i]).Append(',').Append(counts[i])
                     .Append(',').Append(MixSeeded.InputSeed).Append(',').Append(measureFrames)
@@ -65,7 +118,7 @@ namespace Audit
                 left.Cleanup();
                 right.Cleanup();
             }
-            CheckLateRegistration();
+            if (!Lib.Loop) CheckLateRegistration();
         }
 
         static void Change(Lib lib, int slot, int op)
@@ -82,6 +135,8 @@ namespace Audit
 
         static int CheckFrame(Lib a, MixSeeded left, Lib b, MixSeeded right, int frame)
         {
+            if (left is Variation x && right is Variation y && x.Completed != y.Completed)
+                throw new InvalidOperationException($"Completion count mismatch at {left.Name}/{left.N}/{frame}");
             if (left.Overlaps != 0 || right.Overlaps != 0)
                 throw new InvalidOperationException($"Overlapping replacements at {left.Name}/{left.N}/{frame}");
 

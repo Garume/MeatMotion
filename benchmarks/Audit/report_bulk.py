@@ -20,6 +20,10 @@ METRICS = {
         "create_first_steady_us": "定常後の作成と初回更新（1回）", "cold_create_first_us": "起動直後の作成と初回更新",
         "create_repeat_med_us": "作成だけの中央値", "first_repeat_med_us": "初回更新だけの中央値",
         "cold_frame_us": "最初の60フレームの中央値", "frame_med_us": "60〜299フレーム目の中央値",
+        "frame_p95_us": "60〜299フレーム目の95パーセンタイル",
+        "steady_wall_med_us": "定常時のプレイヤー全体の中央値",
+        "steady_wall_p95_us": "定常時のプレイヤー全体の95パーセンタイル",
+        "steady_process_cycles": "定常時の全スレッドのCPUサイクル（240フレーム）",
         "running_managed_B": "動作中のマネージドメモリ", "cold_cpu_cycles": "起動直後のCPUサイクル",
     },
     "pairs": {"frame": "更新時間の中央値", "mean": "更新時間の平均", "p95": "更新時間の95パーセンタイル",
@@ -76,6 +80,29 @@ def memory_changes(samples):
                        seed=seed, lit=lit, fork=fork, ratio=ratio)
 
 
+def allocation_windows(base, settings):
+    """Include calibration, actual frame counts and live handles with the measured deltas."""
+    args = argparse.Namespace(**settings, output=base)
+    for _, (be, workers, alias, seed), calls in run_bulk.scenarios(args):
+        for stem, params in calls.items():
+            path = base / (stem + ".csv")
+            rows, _ = run_bulk.parse(path, params)
+            values = rows[params["LIB"], params["ONLY"], params["N"]]
+            with path.open(encoding="utf-8-sig", newline="") as f:
+                runtime = next(line for line in csv.reader(f) if line and line[0] == "#runtime")
+            control = dict(item.split("=", 1) for item in runtime if "=" in item)
+            yield dict(run=base.name, binding=settings.get("binding", "standard"), be=be, workers=workers,
+                       alias=alias, count=int(params["N"]), seed=int(seed), lib=params["LIB"],
+                       counter=control["alloc"], step_B=int(control["alloc_small_step"]),
+                       small_objects=int(control["alloc_small_objects"]), early_frames=240,
+                       early_B_per_frame=values["alloc_per_frame_B"],
+                       early_step_objects=int(values["alloc_step_objects"]),
+                       late_frames=settings.get("alloc_frames", 240),
+                       late_B_per_frame=values["alloc_late_per_frame_B"],
+                       late_step_objects=int(values["alloc_late_step_objects"]),
+                       late_active=int(values["late_active"]))
+
+
 def binding_for(plans):
     bindings = {plan.get("binding", "standard") for plan in plans.values()}
     run_bulk.require(len(bindings) == 1 and bindings <= {"standard", "generated"},
@@ -90,6 +117,7 @@ def export(runs, dest):
     runtime = None
     plain = []
     slopes = []
+    allocation = []
     for base in runs:
         run_bulk.require(re.fullmatch("[a-zA-Z0-9_][a-zA-Z0-9_.-]*", base.name), "invalid run name")
         run_bulk.require(base.name not in plan, "duplicate run name")
@@ -118,7 +146,9 @@ def export(runs, dest):
             slopes.extend(dict(run=base.name, binding=binding, **r) for r in memory_changes(samples))
         with (base / "summary.csv").open(encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f):
-                plain.append(dict(run=base.name, binding=binding, mode=mode, **r))
+                plain.append(dict(run=base.name, binding=binding, mode=mode,
+                                  settle=(settings.get("settle") or "legacy") if mode in ("mix", "alloc") else "",
+                                  fork_first=int(settings.get("fork_first", False)), **r))
                 field = r["metric"]
                 if field not in metrics:
                     continue
@@ -129,6 +159,13 @@ def export(runs, dest):
                 run_bulk.require(len(pairs) == int(r["seeds"]), "wrong replicate count")
                 nums = [float(r[k]) if r[k] else None for k in ("lit", "fork", "ratio", "min_ratio", "max_ratio")]
                 item["values"][field] = [*nums, int(r["faster"]), int(r["equal"]), pairs]
+        if category == "alloc":
+            for window in allocation_windows(base, settings):
+                allocation.append(window)
+                key = base.name, window["be"], window["workers"], window["alias"], window["count"]
+                active = rows[key].setdefault("active", {})
+                n = window["late_active"]
+                run_bulk.require(active.setdefault(window["seed"], n) == n, "live count differs")
         run_bulk.require(len(rows) > before, "no supported measurements for " + base.name)
     run_bulk.require(rows and plain, "no rows to display")
     payload = json.dumps(dict(plans=plan, metrics=METRICS, rows=list(rows.values()), players=players,
@@ -147,6 +184,11 @@ def export(runs, dest):
             writer = csv.DictWriter(out, list(slopes[0]))
             writer.writeheader()
             writer.writerows(slopes)
+    if allocation:
+        with (dest / "allocation-windows.csv").open("x", encoding="utf-8-sig", newline="") as out:
+            writer = csv.DictWriter(out, list(allocation[0]))
+            writer.writeheader()
+            writer.writerows(allocation)
     (dest / "runs.json").write_text(json.dumps(dict(plans=plan, players=players), indent=2) + "\n", encoding="utf-8")
     print(f"Exported {len(rows)} conditions from {len(plan)} verified runs into {dest}")
 

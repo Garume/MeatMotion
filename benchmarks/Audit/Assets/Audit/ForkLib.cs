@@ -160,6 +160,25 @@ namespace Audit
         static readonly Action<float, MixTarget, Target> Scale = (v, t, s) => t.F = v * s.Value;
         static readonly Action<float, MixTarget, Target, Target> ScaleOffset = (v, t, s, o) => t.F = v * s.Value + o.Value;
 
+        static readonly Action<float, MixTarget> SetSecond = (v, t) => t.Second = v;
+
+        public override void MixSecond(int slot, MixTarget target, in MixSpec s, bool bind)
+        {
+            var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(MixEases[s.Ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
+            if (s.Delay > 0) b = b.WithDelay(s.Delay);
+            if (s.Loops != 1) b = b.WithLoops(s.Loops, (LoopType)s.LoopType);
+            handles[slot] = b.Bind(target, SetSecond);
+        }
+
+        public override void MixComplete(int slot, MixTarget target, in MixSpec s, Action completed)
+        {
+            var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(MixEases[s.Ease]);
+            if (!Loop) b = b.WithScheduler(Sched);
+            if (s.Delay > 0) b = b.WithDelay(s.Delay);
+            handles[slot] = b.WithOnComplete(completed).Bind(target, MixF);
+        }
+
         public override void MixCurve(int slot, MixTarget target, AnimationCurve curve, in MixSpec s)
         {
             var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(curve);

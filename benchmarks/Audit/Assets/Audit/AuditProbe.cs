@@ -705,6 +705,57 @@ namespace Audit
             public override void Restart() { foreach (var t in M) { t.F = 0; t.V2 = default; t.V3 = default; t.V4 = default; t.C = default; t.Q = default; } }
         }
 
+        // Counterexamples to a single, uniform setter with 31 equally likely eases.
+        // The normal mixed and churn workloads still use their original input table.
+        sealed class Variation : MixSeeded
+        {
+            readonly Callbacks callbacks = new Callbacks();
+            public int Completed => callbacks.Completed;
+
+            public override void Prepare()
+            {
+                Types = Name == "mix-repeated-loops" ? 6 : 1;
+                base.Prepare();
+                if (DrawTypes != null) throw new ArgumentException("Variants have fixed type sets.");
+                for (int i = 0; i < N; i++)
+                {
+                    ref var s = ref table[i];
+                    if (Name == "mix-three-eases")
+                        s.Ease = (byte)((s.Ease % 3) switch { 0 => 0, 1 => 6, _ => 8 }); // Linear, InOutQuad, OutCubic
+                    if (Name == "mix-repeated-loops")
+                    {
+                        if (s.Loops == 1) s.Duration = 0.5f + (s.Duration - 20f) * 0.625f;
+                        s.Loops = -1;
+                    }
+                    if (Name == "mix-sparse-completion" && i % 100 == 0)
+                    {
+                        // Every registered callback fires after the update timing window and
+                        // before the allocation window. Count actual completions in RunSeries.
+                        s.Loops = 1;
+                        if (s.Duration < 20f) s.Duration += 20f;
+                    }
+                }
+            }
+
+            public override void Create(Lib lib)
+            {
+                callbacks.Clear();
+                bool sparse = Name == "mix-sparse-completion", hybrid = Name == "mix-play-and-bind";
+                bool two = Name == "mix-two-properties" || hybrid;
+                if (!sparse && !two)
+                {
+                    base.Create(lib);
+                    return;
+                }
+                for (int i = 0; i < N; i++)
+                {
+                    if (sparse && i % 100 == 0) lib.MixComplete(i, M[i], in table[i], callbacks.OnComplete);
+                    else if (two && (i & 1) != 0) lib.MixSecond(i, M[i], in table[i], hybrid);
+                    else lib.Mix(i, M[i], in table[i]);
+                }
+            }
+        }
+
         sealed class CurveMix : MixSeeded
         {
             AnimationCurve[] curves;
@@ -1180,10 +1231,31 @@ namespace Audit
                 // reset, so that what a library allocates once (job setup, static tables, first pages)
                 // is not counted per tween. Then N tweens are created and run for 30 frames.
                 int n = int.Parse(Environment.GetEnvironmentVariable("AUDIT_N") ?? "64000", CultureInfo.InvariantCulture);
-                // v3-ui (Vector3 values, gate U3), ui-mixed (floats) or uniform. With AUDIT_LOOP the frames are the
-                // player loop's.
-                Work Make(int count) { Work w = memoryWork == "ui-mixed" ? new UiMixed() : memoryWork == "v3-ui" ? new ValueUi { Kind = 0 } : (Work)new Uniform(); w.Name = memoryWork; w.N = count; w.Prepare(); return w; }
+                // Prepare the input table and targets before taking the baseline.
+                Work Make(int count)
+                {
+                    Work w = memoryWork switch
+                    {
+                        "ui-mixed" => new UiMixed(),
+                        "v3-ui" => new ValueUi { Kind = 0 },
+                        "uniform" => new Uniform(),
+                        "run" => new MixSeeded { Types = 6 },
+                        "t3" => new MixSeeded { Types = 3 },
+                        "t1" => new MixSeeded { Types = 1 },
+                        "s2" => new StateMix { States = 2 },
+                        "s3" => new StateMix { States = 3 },
+                        "curve" => new CurveMix(),
+                        "partial" => new CurveMix { Sparse = true },
+                        _ => throw new ArgumentException("Unsupported memory input: " + memoryWork)
+                    };
+                    w.Name = memoryWork;
+                    w.N = count;
+                    w.Prepare();
+                    return w;
+                }
                 var warmup = Make(64);
+                if (warmup is MixSeeded)
+                    csv.Append("#mix,seed=").Append(MixSeeded.InputSeed).Append(",types=default\n");
                 warmup.Create(lib);
                 for (int f = 0; f < 30; f++) { warmup.Frame(lib, f); if (Lib.Loop) yield return null; }
                 warmup.Teardown(lib);
@@ -1197,7 +1269,8 @@ namespace Audit
                 w.Create(lib);
                 for (int f = 0; f < 30; f++) { if (Lib.Loop) yield return null; w.Frame(lib, f); }
                 long n1 = Native(), m1 = Managed(), r1 = Profiler.GetTotalReservedMemoryLong(), p1 = Private();
-                if (w.Check() == unmovedMem) csv.Append("#error,").Append(w.Name).Append(" did not move in 30 frames (memory run)").Append('\n');
+                double check30 = w.Check();
+                if (check30 == unmovedMem) csv.Append("#error,").Append(w.Name).Append(" did not move in 30 frames (memory run)").Append('\n');
                 Row(w.Name, n, "mem_managed_per_tween_B", (double)(m1 - m0) / n);
                 Row(w.Name, n, "mem_native_per_tween_B", (double)(n1 - n0) / n);
                 Row(w.Name, n, "mem_reserved_per_tween_B", (double)(r1 - r0) / n);
@@ -1210,6 +1283,7 @@ namespace Audit
                 Row(w.Name, n, "retained_private_B", Private() - p0);
                 Row(w.Name, n, "session_managed_B", Managed() - baseManaged);
                 Row(w.Name, n, "session_native_B", Native() - baseNative);
+                Row(w.Name, n, "check30", check30);
                 yield break;
             }
 
@@ -1289,6 +1363,11 @@ namespace Audit
                 Add(new StateMix { States = 3 }, "mix-states-3", mixN);
                 Add(new CurveMix(), "mix-curves", mixN);
                 Add(new CurveMix { Sparse = true }, "mix-partial-curves", mixN);
+                Add(new Variation(), "mix-three-eases", mixN);
+                Add(new Variation(), "mix-repeated-loops", mixN);
+                Add(new Variation(), "mix-sparse-completion", mixN);
+                Add(new Variation(), "mix-two-properties", mixN);
+                Add(new Variation(), "mix-play-and-bind", mixN);
                 // Disclosed only (not in run.sh): the recreating row with one type (float) or three (float, Vector3,
                 // Color), to tell which types a cost of the recreating row comes from.
                 Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", mixN);
@@ -1611,6 +1690,7 @@ namespace Audit
             var wall = new double[Frames];
             var steadyLib = new double[240];
             var steadyUpd = new double[240];
+            var steadyWall = new double[240];
             long mBase = Managed(), pBase = Private();
             double unmoved = w.Check();
             long h0 = GC.GetTotalMemory(false); int c0 = GC.CollectionCount(0);
@@ -1669,6 +1749,7 @@ namespace Audit
                 Row(w.Name, w.N, "create_warm_gc0", gc1 - gc0);
             }
             long a0 = 0, a1, at0 = 0;
+            long seriesStart = loopCalls - fo;
             long prev = Stopwatch.GetTimestamp();
             // A row that is not mix had its first update (and the workload's frame 0) above: that is frame 0 of the
             // series, so every row's frame f is its (f+1)th update and the dumps fall at the same updates.
@@ -1702,17 +1783,47 @@ namespace Audit
             Row(w.Name, w.N, "alloc_warmup_overlap", WarmOverlap(at0));
             Row(w.Name, w.N, "check_end", w.Check());
             Dump(w, "end");
-            // Steady state: time stands still (timeScale 0: the libraries update with a zero step and the workload
-            // makes no calls) until 2 s after the cold creation, so CoreCLR has tiered the code up; then the run
-            // goes on for 30 frames untimed and 240 timed: steady_frame_med_us, which gate U2 judges. Every library
-            // reaches it after the same simulated frames (330). frame_med_us above is disclosed.
+            // Keep the first 300 simulated frames as a separate timing window. Give background
+            // compilation the same minimum elapsed time without doing extra zero-delta updates.
+            // "continuous" runs straight through. Older launchers and the small-engine control
+            // use the historical timeScale=0 loop, whose update count varies with performance.
             int fr = Frames, paused = 0;
-            float scale = Time.timeScale;
-            Time.timeScale = 0;
-            while (Us(Stopwatch.GetTimestamp() - t0) < 2e6) { yield return null; paused++; }
-            Time.timeScale = scale;
+            string settle = Environment.GetEnvironmentVariable("AUDIT_SETTLE");
+            if (settle != null) csv.Append("#settle,").Append(settle).Append('\n');
+            switch (settle)
+            {
+                case "continuous":
+                    break;
+                case "fixed":
+                case "paced":
+                    double left;
+                    while ((left = 2e6 - Us(Stopwatch.GetTimestamp() - t0)) > 0)
+                        System.Threading.Thread.Sleep((int)Math.Ceiling(left / 1000));
+                    break;
+                case null:
+                case "legacy":
+                    float scale = Time.timeScale;
+                    Time.timeScale = 0;
+                    while (Us(Stopwatch.GetTimestamp() - t0) < 2e6) { yield return null; paused++; }
+                    Time.timeScale = scale;
+                    break;
+                default:
+                    throw new ArgumentException("Unknown AUDIT_SETTLE");
+            }
+            bool paced = settle == "paced";
+            long ticksBefore = 0, wallBefore = 0, cycleStart = -1;
             for (int f = -30; f < 240; f++)
             {
+                if (f == 0)
+                {
+                    ticksBefore = loopCalls - seriesStart;
+                    wallBefore = Stopwatch.GetTimestamp() - t0;
+                    cycleStart = Cycles();
+                    prev = Stopwatch.GetTimestamp();
+                }
+                // Optional frame spacing. Sleep outside the Update markers and count
+                // the gap only in the whole-player wall time. Simulation dt stays fixed.
+                if (paced) System.Threading.Thread.Sleep(16);
                 long c = loopCalls;
                 yield return null;
                 if (loopCalls != c + 1) missedMarkers++;
@@ -1721,74 +1832,25 @@ namespace Audit
                 long s = Stopwatch.GetTimestamp();
                 w.Frame(lib, fr++);
                 if (f < 0) continue;
-                steadyLib[f] = Us((w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s) + tick);
+                long e = Stopwatch.GetTimestamp();
+                steadyLib[f] = Us((w.TimesCalls ? w.CallTicks - k0 : e - s) + tick);
                 steadyUpd[f] = Us(tick);
+                steadyWall[f] = Us(e - prev);
+                prev = e;
             }
+            long cycleEnd = Cycles();
+            // These include the rest of the headless player and worker threads. Never attribute
+            // their entire cost to a library, or subtract a separate process as a baseline.
+            Row(w.Name, w.N, "steady_process_cycles", cycleStart < 0 || cycleEnd < cycleStart ? -1 : cycleEnd - cycleStart);
+            Row(w.Name, w.N, "steady_ticks_before", ticksBefore);
+            Row(w.Name, w.N, "steady_wall_before_us", Us(wallBefore));
             Row(w.Name, w.N, "steady_frames_before", fr - 240);
             Row(w.Name, w.N, "steady_paused_frames", paused);
             Dump(w, "steady"); // every library is at the same simulated frame (570): compared like the others
             ReportOverlaps(lib, w);
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
-            // AUDIT_AB=knobs (fork only): a bulk experiment against the fork itself in this process. After the steady
-            // frames, 64 blocks of 8 frames. Even the last frame precedes the first 20s completion in a
-            // non-recreating mix (570 + 512 frames at 60 Hz). Use the configured baseline (A) and
-            // AUDIT_AB_THRESHOLD / AUDIT_AB_BATCH (B), in the order ABBA, so a drift over the run counts the same for
-            // both; each block's first frame is not timed (the knobs are read when an update starts).
-            if (libName == "fork" && Environment.GetEnvironmentVariable("AUDIT_AB") == "knobs")
-            {
-#if MEATMOTION_BULK_DIAGNOSTICS
-                int threshold0 = MeatMotion.Bulk.BulkExperiments.RunThreshold, batch0 = MeatMotion.Bulk.BulkExperiments.JobBatchSize;
-                int thresholdA = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BASE_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                int thresholdB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                bool group0 = MeatMotion.Bulk.BulkExperiments.GroupJobs;
-                bool groupA = Environment.GetEnvironmentVariable("AUDIT_AB_GROUP_A") != "0";
-                bool groupB = Environment.GetEnvironmentVariable("AUDIT_AB_GROUP_B") != "0";
-                int batchA = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BASE_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                int batchB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                csv.Append("#ab,threshold=").Append(thresholdB).Append(",batch=").Append(batchB)
-                    .Append(",base_threshold=").Append(thresholdA).Append(",base_batch=").Append(batchA)
-                    .Append(",group_a=").Append(groupA ? 1 : 0).Append(",group_b=").Append(groupB ? 1 : 0).Append(",blocks=64\n");
-                var ta = new List<double>();
-                var tb = new List<double>();
-                for (int bi = 0; bi < 64; bi++)
-                {
-                    bool on = bi % 4 == 1 || bi % 4 == 2;
-                    MeatMotion.Bulk.BulkExperiments.RunThreshold = on ? thresholdB : thresholdA;
-                    MeatMotion.Bulk.BulkExperiments.JobBatchSize = on ? batchB : batchA;
-                    MeatMotion.Bulk.BulkExperiments.GroupJobs = on ? groupB : groupA;
-                    for (int f = 0; f < 8; f++)
-                    {
-                        long c = loopCalls;
-                        yield return null;
-                        if (loopCalls != c + 1) missedMarkers++;
-                        long tick = TickSince(lib, c);
-                        long k0 = w.CallTicks;
-                        long s = Stopwatch.GetTimestamp();
-                        w.Frame(lib, fr++);
-                        if (f == 0) continue;
-                        (on ? tb : ta).Add(Us((w.TimesCalls ? w.CallTicks - k0 : Stopwatch.GetTimestamp() - s) + tick));
-                    }
-                }
-                MeatMotion.Bulk.BulkExperiments.RunThreshold = threshold0;
-                MeatMotion.Bulk.BulkExperiments.JobBatchSize = batch0;
-                MeatMotion.Bulk.BulkExperiments.GroupJobs = group0;
-                if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in the A/B frames (").Append(missedMarkers).Append(")\n"); missedMarkers = 0; }
-                ta.Sort();
-                tb.Sort();
-                double ma = MedianOf(ta.ToArray()), mb = MedianOf(tb.ToArray());
-                Row(w.Name, w.N, "ab_A_med_us", ma);
-                Row(w.Name, w.N, "ab_B_med_us", mb);
-                Row(w.Name, w.N, "ab_A_p95_us", ta[(int)Math.Ceiling(ta.Count * 0.95) - 1]);
-                Row(w.Name, w.N, "ab_B_p95_us", tb[(int)Math.Ceiling(tb.Count * 0.95) - 1]);
-                Row(w.Name, w.N, "ab_B_over_A", mb / ma);
-                int abActive = 0;
-                for (int i = 0; i < w.N; i++) if (lib.Active(i)) abActive++;
-                Row(w.Name, w.N, "ab_active", abActive);
-                Dump(w, "ab");
-#else
-                throw new InvalidOperationException("Scheduling experiments require MEATMOTION_BULK_DIAGNOSTICS.");
-#endif
-            }
+            if (Environment.GetEnvironmentVariable("AUDIT_AB") != null)
+                throw new InvalidOperationException("Scheduling overrides are unavailable in the standard player.");
             Row(w.Name, w.N, "running_managed_B", Managed() - mBase);
             Row(w.Name, w.N, "running_private_B", Private() - pBase);
             // Mix rows: one more creation of the same table now that the code is warm (CoreCLR has tiered it up),
@@ -1818,22 +1880,35 @@ namespace Audit
                 // until they are compacted, so for some seconds the roots in use creep up and a library grows its
                 // storage (MeatMotion: pages, their arrays, a node per slot; LitMotion: its buffers): memory it keeps,
                 // which alloc_per_frame_B above (frames 60-299) counts too. 1,800 frames (30 s) after the steady
-                // creation, the next 240 frames are counted.
+                // creation, count another 240 frames by default. Long allocation checks can extend the window.
                 // The workload's frame 0 follows that first update, as in every other phase.
                 w.Frame(lib, 0);
+                string requested = Environment.GetEnvironmentVariable("AUDIT_ALLOC_FRAMES");
+                int lateFrames = requested == null ? 240 : int.Parse(requested, CultureInfo.InvariantCulture);
+                if (lateFrames < 1 || lateFrames > int.MaxValue - 1800)
+                    throw new ArgumentOutOfRangeException("AUDIT_ALLOC_FRAMES");
                 int lf = 1;
                 for (; lf < 1800; lf++) { yield return null; w.Frame(lib, lf); }
+                long startCalls = loopCalls;
                 long la0 = AllocNow(), lt0 = Stopwatch.GetTimestamp();
-                for (int f = 0; f < 240; f++) { yield return null; w.Frame(lib, lf++); }
+                for (int f = 0; f < lateFrames; f++) { yield return null; w.Frame(lib, lf++); }
                 long la1 = AllocNow();
-                Row(w.Name, w.N, "alloc_late_per_frame_B", (double)(la1 - la0) / 240);
+                if (loopCalls - startCalls != lateFrames) throw new InvalidOperationException("Missed allocation frames");
                 Row(w.Name, w.N, "alloc_late_step_objects", SmallStepNow());
+                Row(w.Name, w.N, "alloc_late_frames", lateFrames);
+                Row(w.Name, w.N, "alloc_late_per_frame_B", (double)(la1 - la0) / lateFrames);
                 Row(w.Name, w.N, "alloc_late_warmup_overlap", WarmOverlap(lt0));
                 // How many tweens were running at the end of the window (mix50k-run's finite ones have ended by then:
                 // its 0 B gate is on frames 60-299, when all run; mix50k-recreate keeps them all running).
                 int active = 0;
                 for (int i = 0; i < w.N; i++) if (lib.Active(i)) active++;
                 Row(w.Name, w.N, "late_active", active);
+                if (w is Variation variant && w.Name == "mix-sparse-completion")
+                {
+                    Row(w.Name, w.N, "callback_count", variant.Completed);
+                    if (variant.Completed != 1 + (w.N - 1) / 100)
+                        throw new InvalidOperationException("Missing completion notification");
+                }
                 ReportOverlaps(lib, w, "overlaps_late");
             }
             double Median(double[] x, int from, int count) { var t = new double[count]; Array.Copy(x, from, t, 0, count); Array.Sort(t); return MedianOf(t); }
@@ -1847,6 +1922,8 @@ namespace Audit
             Row(w.Name, w.N, "steady_frame_med_us", Median(steadyLib, 0, 240));
             Row(w.Name, w.N, "steady_frame_p95_us", Rank(steadyLib, 0, 240, 0.95));
             Row(w.Name, w.N, "steady_update_med_us", Median(steadyUpd, 0, 240));
+            Row(w.Name, w.N, "steady_wall_med_us", Median(steadyWall, 0, 240));
+            Row(w.Name, w.N, "steady_wall_p95_us", Rank(steadyWall, 0, 240, 0.95));
             Row(w.Name, w.N, "alloc_per_frame_B", (double)(a1 - a0) / (Frames - 60));
             double steady = Median(lib_, Frames - 60, 60);
             int settled = 0;
@@ -1915,6 +1992,7 @@ namespace Audit
                 Samples("update_us", upd);
                 Samples("steady_frame_us", steadyLib);
                 Samples("steady_update_us", steadyUpd);
+                Samples("steady_wall_us", steadyWall);
             }
             w.Cleanup();
         }

@@ -6,6 +6,7 @@ if anything cannot be read: a partial stamp is never written.
   py stamp_sources.py --artifact <build directory>     the sha256 of every file of a build but sources.txt
 """
 import glob, hashlib, json, os, re, sys
+from pathlib import Path
 
 
 def fail(message):
@@ -27,6 +28,38 @@ def tree_hash(root):
     files = sorted(os.path.relpath(p, root).replace(os.sep, '/') for p in glob.glob(os.path.join(root, 'Runtime', '**', '*.cs'), recursive=True))
     if not files: fail('no Runtime/**/*.cs under ' + root)
     return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
+
+
+def runtime_manifest(root):
+    """Canonical list for comparing Git blobs with the Unity package cache on Windows."""
+    paths = sorted(p for p in Path(root, "Runtime").rglob("*") if p.is_file())
+    if not paths: fail("empty runtime under " + str(root))
+    return {p.relative_to(root).as_posix(): canonical(p.read_bytes()) for p in paths}
+
+
+def canonical(data):
+    # The pinned LitMotion Runtime tree contains only text sources, .tt, .asmdef and .meta.
+    return sha(data if b'\0' in data else data.replace(b'\r\n', b'\n'))
+
+
+def manifest_hash(manifest):
+    return sha(''.join('%s  %s\n' % (manifest[p], p) for p in sorted(manifest)).encode())
+
+
+def import_settings(meat, lit):
+    """Assembly boundaries, response files, project-level Burst overrides and package versions."""
+    result = {}
+    for prefix, root in (("meat", Path(meat, "Runtime")), ("lit", Path(lit, "Runtime")), ("audit", Path("Assets"))):
+        for p in root.rglob("*"):
+            if p.is_file() and p.name.endswith((".asmdef", ".asmref", ".rsp", ".asmdef.meta", ".asmref.meta")):
+                result[prefix + "/" + p.relative_to(root).as_posix()] = sha(p.read_bytes())
+    settings = {p.as_posix(): sha(p.read_bytes()) for p in Path("ProjectSettings").rglob("*")
+                if p.is_file() and "burst" in p.as_posix().lower()}
+    deps = json.loads(read("Packages/packages-lock.json").decode("utf-8-sig"))["dependencies"]
+    return ["assemblies " + manifest_hash(result),
+            "packages " + sha(read("Packages/packages-lock.json")),
+            "burst " + deps["com.unity.burst"]["version"] + " project " +
+            (manifest_hash(settings) if settings else "no-override-file")]
 
 
 def bulk_hash(root):
@@ -73,6 +106,8 @@ def main():
     version = json.load(open(os.path.join(meat, 'package.json'), encoding='utf-8'))['version']
     lines.append('meatmotion %s runtime %s' % (version, tree_hash(meat)))
     lines.append('litmotion %s %s runtime %s' % (lock['version'], lock['hash'], tree_hash(caches[0])))
+    lines.append('litmotionfiles ' + manifest_hash(runtime_manifest(caches[0])))
+    lines.extend(import_settings(meat, caches[0]))
     # Generated property assignments become part of the player. Record the
     # compiler extension and its importer separately from the C# tree hash.
     analyzer = os.path.join(meat, 'Runtime', 'Bulk', 'Generators', 'MeatMotion.Generator.dll')

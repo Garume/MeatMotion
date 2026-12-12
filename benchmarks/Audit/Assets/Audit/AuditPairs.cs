@@ -23,15 +23,8 @@ namespace Audit
                 repeats < 2 || repeats % 2 != 0 || warmFrames < 1 || measureFrames < 2)
                 throw new ArgumentException("Use positive unique counts, even repeats and nonempty windows.");
             int reverse = int.Parse(Environment.GetEnvironmentVariable("AUDIT_REVERSE") ?? "0", CultureInfo.InvariantCulture);
-            if (Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") is string threshold)
-            {
-#if MEATMOTION_BULK_DIAGNOSTICS
-                MeatMotion.Bulk.BulkExperiments.RunThreshold = int.Parse(threshold, CultureInfo.InvariantCulture);
-                csv.Append("#threshold,").Append(threshold).Append('\n');
-#else
-                throw new InvalidOperationException("Threshold overrides require MEATMOTION_BULK_DIAGNOSTICS.");
-#endif
-            }
+            if (Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") != null)
+                throw new InvalidOperationException("Threshold overrides are unavailable in the standard player.");
             csv.Append("#mix,seed=").Append(MixSeeded.InputSeed).Append(",types=")
                 .Append(Environment.GetEnvironmentVariable("AUDIT_MIX_TYPES") ?? "default")
                 .Append(",repeats=").Append(repeats).Append(",reverse=").Append(reverse).Append('\n');
@@ -117,6 +110,11 @@ namespace Audit
                 "mix-states-3" => new StateMix { States = 3 },
                 "mix-curves" => new CurveMix(),
                 "mix-partial-curves" => new CurveMix { Sparse = true },
+                "mix-three-eases" => new Variation(),
+                "mix-repeated-loops" => new Variation(),
+                "mix-sparse-completion" => new Variation(),
+                "mix-two-properties" => new Variation(),
+                "mix-play-and-bind" => new Variation(),
                 _ => throw new ArgumentException("Unknown pair workload " + row)
             };
             w.N = n;

@@ -46,8 +46,7 @@ namespace MeatMotion.Bulk
     {
         // A single parallel job pays for waking workers and waiting for completion.
         // Concurrent jobs share that cost, so consider all active types in the same tick.
-        const int SingleGroupLimit = 2048;
-        const int CombinedLimit = 3072;
+        const int MaxInlineWork = 3072;
         const int SmallGroupLimit = 256;
 
         [ThreadStatic]
@@ -65,17 +64,17 @@ namespace MeatMotion.Bulk
                 if (total != 0) canOverlap = true;
                 total += count;
                 if (count > SmallGroupLimit) groups++;
-                if (groups > 1 && total > CombinedLimit) return SmallGroupLimit;
+                if (groups > 1 && total > MaxInlineWork) return SmallGroupLimit;
             }
             // Waking a large worker pool has a higher fixed cost. Allow more work
-            // to stay on this thread as the pool grows, up to the limits above.
+            // to stay on this thread as the pool grows, up to MaxInlineWork.
             // Skip the native query when the outcome is independent of pool size.
-            if (total <= 1024 || (runners.Length == 1 && total > SingleGroupLimit)) return SingleGroupLimit;
+            if (total <= 1024 || (runners.Length == 1 && total > MaxInlineWork)) return MaxInlineWork;
             int workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
-            if (workers <= 0) return SingleGroupLimit;
+            if (workers <= 0) return MaxInlineWork;
             int allowance = workers * 128;
             if (groups > 1 && total > 1536 + allowance) return SmallGroupLimit;
-            return Math.Min(SingleGroupLimit, 1024 + allowance);
+            return Math.Min(MaxInlineWork, 1024 + allowance);
         }
 
         public static unsafe void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
@@ -85,11 +84,7 @@ namespace MeatMotion.Bulk
             var frame = new MotionUpdateFrame(++updateOrder, time, unscaledTime, realtime, overlap, inlineLimit);
             try
             {
-                bool groupJobs = inlineLimit == SmallGroupLimit;
-#if MEATMOTION_BULK_DIAGNOSTICS
-                groupJobs &= BulkExperiments.GroupJobs;
-#endif
-                if (groupJobs)
+                if (inlineLimit == SmallGroupLimit)
                     EvaluateTogether(runners, in frame);
                 else
                     Evaluate(runners, in frame, null);
@@ -175,17 +170,17 @@ namespace MeatMotion.Bulk
         }
 
         public MotionStorage<TValue, TOptions, TAdapter> Storage => storage;
-        // A weighted curve can require a key search and iterative inversion of time.
-        // A group of curves breaks even with jobs earlier (about 800 vs. 2,000 rows).
-        // Estimate the cost of the mix instead of sending the group to jobs for one curve.
-        public double EstimatedWork => storage.Count + 1.5 * storage.CustomEaseCount;
+        // Relative costs of built-in adapters. Quaternion interpolation is more
+        // expensive than a component-wise lerp. A custom curve also needs a key
+        // search on segment changes and can require iterative time inversion.
+        // Count only the rows using curves, including in a mixed group.
+        public double EstimatedWork =>
+            storage.Count * (Adapter == InlineEvaluation.Kind.Quaternion ? 1.5 : 1.0) +
+            2.5 * storage.CustomEaseCount;
 
         bool RequiresScheduling(int count, int inlineLimit)
         {
             if (count <= MinBatchSize) return false;
-#if MEATMOTION_BULK_DIAGNOSTICS
-            if (BulkExperiments.RunThreshold >= 0) return count > BulkExperiments.RunThreshold;
-#endif
             return Adapter == InlineEvaluation.Kind.Other || EstimatedWork > inlineLimit;
         }
 
@@ -193,10 +188,6 @@ namespace MeatMotion.Bulk
         // Concurrent runners already offer the workers independent jobs, so avoid splitting those jobs too finely.
         static int BatchSize(int count, bool canOverlap)
         {
-#if MEATMOTION_BULK_DIAGNOSTICS
-            int b = BulkExperiments.JobBatchSize;
-            if (b > 0) return b;
-#endif
             int workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
             int cap = workers <= 8 ? 64 : 256;
             if (canOverlap || workers <= 1) return cap;

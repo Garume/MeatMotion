@@ -23,11 +23,15 @@ import time
 PROJECT = Path(__file__).resolve().parent
 PIN = "61a199226bffc2aa9645c9d6b266028381b0ac95"
 REFERENCE = "6eb1214e27bba17e59965fe3a2e0c3a157e0316ec3c8ef5d4a28365292a3690d"
+CANONICAL = "2790cad8c060ebe82272275acd70e191c82aaaba15e1da8a8fdc495be5994137"
 MIX = {
     "run": "mix50k-run", "t3": "mix50k-run-t3", "t1": "mix50k-run-t1",
     "curve": "mix-curves", "churn": "mix50k-recreate", "s2": "mix-states-2", "s3": "mix-states-3",
     "partial": "mix-partial-curves",
+    "ease3": "mix-three-eases", "loops": "mix-repeated-loops", "events": "mix-sparse-completion",
+    "two": "mix-two-properties", "hybrid": "mix-play-and-bind",
 }
+MEMORY_MIX = {"run", "t1", "t3", "curve", "partial", "s2", "s3"}
 PAIR_FIELDS = ("frame", "mean", "p95", "create", "first")
 PLAYER_TIMEOUT = 240
 
@@ -59,6 +63,11 @@ def arguments():
     p.add_argument("--seeds", type=items, default="69083,858319,1908907,14891,81289,320161")
     p.add_argument("--counts", type=items, default="1000")
     p.add_argument("--rows", type=items, default="run,t3,t1,churn")
+    p.add_argument("--settle", choices=("fixed", "continuous", "legacy", "paced"),
+                   help="mix and alloc only. Fixed holds the main thread until 2 s, continuous never waits, "
+                        "paced adds a 16 ms gap per steady frame, legacy polls with timeScale=0")
+    p.add_argument("--fork-first", action="store_true", help="reverse the starting side on each seed")
+    p.add_argument("--alloc-frames", type=int, default=240, help="length of the late allocation window, alloc only")
     p.add_argument("--passes", type=int, default=15, help="additional create/first samples, mix only")
     p.add_argument("--repeats", type=int, default=8, help="even number of matched trials in pairs")
     p.add_argument("--frames", type=int, default=240, help="timed frames outside the fixed mix series")
@@ -75,12 +84,21 @@ def arguments():
                 for x in a.seeds + a.counts), "expected positive integer seeds and counts")
     require(2 <= a.repeats and a.repeats % 2 == 0, "use an even number of repeats")
     require(a.frames > 1 and a.warm >= 0 and math.isfinite(a.warm), "invalid timing")
+    require(1 <= a.alloc_frames <= 2147483647 - 1800 and (a.mode == "alloc" or a.alloc_frames == 240),
+            "use --alloc-frames with alloc and a positive window")
+    require(a.mode != "pairs" or not a.fork_first, "pairs already alternates within each launch")
+    require(a.mode in ("mix", "alloc") or a.settle is None, "use --settle with mix or alloc")
+    require(a.mode == "mix" or a.settle != "paced", "use paced only with mix")
+    if a.mode in ("mix", "alloc") and a.settle is None:
+        a.settle = "fixed"
+    require(a.mode not in ("mix", "alloc") or a.frames == 240, "the mix series uses 240 timed frames")
     require(a.passes >= 0, "passes cannot be negative")
     if a.mode in ("mix", "pairs", "alloc"):
         require(all(r in MIX or re.fullmatch("[0-5]+", r) for r in a.rows), "unknown mix row")
     validate_binding(a)
     if a.mode == "mem":
-        require(a.workers == ["default"] and set(a.rows) <= {"v3-ui", "ui-mixed", "uniform"},
+        supported = MEMORY_MIX | {"v3-ui", "ui-mixed", "uniform"}
+        require(a.workers == ["default"] and set(a.rows) <= supported,
                 "memory comparisons need a supported memory row and default workers")
     require(re.fullmatch("[a-zA-Z0-9_-]+", a.output.name), "use a plain run name")
     return a
@@ -90,17 +108,19 @@ def validate_binding(a):
     binding = getattr(a, "binding", "standard")
     require(binding in ("standard", "generated"), "unknown binding implementation")
     if binding == "standard":
+        require("hybrid" not in a.rows, "hybrid requires --binding generated")
         return
     # All other scenarios would silently pick up an inherited, ordinary Bind.
     if a.mode in ("mix", "pairs", "alloc"):
-        valid = all(r in ("run", "t1", "t3", "churn") or re.fullmatch("[0-5]+", r) for r in a.rows)
+        valid = all(r in ("run", "t1", "t3", "churn", "ease3", "loops", "events", "two", "hybrid")
+                    or re.fullmatch("[0-5]+", r) for r in a.rows)
     else:
         valid = set(a.rows) <= {
             "ui": {"ui-fade", "ui-move", "ui-pulse", "ui-screen", "ui-move-scale"},
             "info": {"transform-roots", "transform-shared", "uniform", "delay-loop-cancel",
                      "interactive", "natural-end", "ui-mixed", "v3-ui"},
             "scale": {"transform-mixed", "ui-mixed", "natural-end", "v3-natural", "color-mixed", "type-natural"},
-            "mem": {"v3-ui", "ui-mixed", "uniform"},
+            "mem": {"v3-ui", "ui-mixed", "uniform", "run", "t1", "t3"},
         }.get(a.mode, set())
     require(valid, "generated bindings require one-state numeric, UI or Transform workloads")
 
@@ -132,13 +152,34 @@ def verify_calls(folder):
             "ForkLib and LitLib no longer make identical API calls")
 
 
+def validate_stamp(text, backend, require_imports=False, generated=False):
+    """Recheck identity, not just the digest of the recorded stamp, on offline verification."""
+    def one(prefix):
+        matches = [line for line in text.splitlines() if line.startswith(prefix + " ")]
+        require(len(matches) == 1, f"expected a single {prefix} record in the build stamp")
+        return matches[0]
+
+    require(one("backend") == f"backend {backend}" and
+            one("litmotion").endswith(f" {PIN} runtime {REFERENCE}"),
+            "expected the pinned LitMotion source tree and requested backend")
+    require(one("defines") == "defines ''", "benchmark the default runtime without diagnostic defines")
+    require(re.fullmatch(r"artifact [a-f0-9]{64}", one("artifact")), "missing player digest")
+    if generated:
+        require(re.fullmatch(r"generator [a-f0-9]{64} importer [a-f0-9]{64}", one("generator")),
+                "generated comparison requires a stamped compiler extension")
+    if require_imports or "litmotionfiles " in text:
+        require(one("litmotionfiles") == f"litmotionfiles {CANONICAL}", "unexpected reference import settings")
+        for field in ("assemblies", "packages", "bulk"):
+            require(re.fullmatch(field + r" [a-f0-9]{64}", one(field)), f"missing {field} digest")
+        require(re.fullmatch(r"burst \S+ project (?:no-override-file|[a-f0-9]{64})", one("burst")),
+                "missing Burst configuration")
+
+
 def stamp(project, tag, backend, out):
     verify_calls(project / "Assets" / "Audit")
     build = project / (f"Build-{backend}" + ("-" + tag if tag else ""))
     text = (build / "sources.txt").read_text(encoding="utf-8")
-    require(f"backend {backend}\n" in text and f"{PIN} runtime {REFERENCE}\n" in text,
-            "expected the pinned LitMotion source tree and requested backend")
-    require("defines ''\n" in text, "benchmark the default runtime without diagnostic defines")
+    validate_stamp(text, backend)
     script = [sys.executable, str(project / "stamp_sources.py")]
     digest = subprocess.check_output(script + ["--artifact", str(build)], text=True).strip()
     require(f"artifact {digest}\n" in text, "the player does not match its stamp")
@@ -184,15 +225,22 @@ def scenarios(a):
                 args.update(N=count, LOOP=1)
                 if mode == "mem":
                     args["MEMORY"] = alias
+                    if alias in MEMORY_MIX:
+                        args["MIX_SEED"] = seed
                 else:
                     args["DUMP"] = a.output / ("D-" + group)
                 if a.mode == "alloc":
                     args["ALLOC"] = "1"
+                    if getattr(a, "alloc_frames", 240) != 240:
+                        args["ALLOC_FRAMES"] = a.alloc_frames
+                if mode == "mix" and getattr(a, "settle", None):
+                    args["SETTLE"] = a.settle
                 if a.mode == "mix" and a.passes:
                     args["CREATE_PASSES"] = a.passes
                 if mode == "mix" and getattr(a, "samples", False):
                     args["SAMPLES"] = 1
-                sides = ["fork", "lit"] if index % 2 else ["lit", "fork"]
+                fork_first = bool(index % 2) != getattr(a, "fork_first", False)
+                sides = ["fork", "lit"] if fork_first else ["lit", "fork"]
             calls = {}
             for lib in sides:
                 stem = group if pairs else group + "_" + lib
@@ -254,10 +302,12 @@ def check_trace(a, calls=None):
         for line, call in itertools.zip_longest(f, calls):
             require(line and call, "trace does not cover the planned launches")
             actual = json.loads(line)
-            stem, params = call
+            stem, params, *override = call
+            # The small-engine control alternates two builds of the same library.
+            tag = override[0] if override else a.tag
             params = dict(params)
             exe = PureWindowsPath(actual["exe"])
-            build = "Build-" + params["BACKEND"] + ("-" + a.tag if a.tag else "")
+            build = "Build-" + params["BACKEND"] + ("-" + tag if tag else "")
             require(actual["name"] == stem and exe.parent.name == build and exe.name == "Audit.exe",
                     f"unexpected player or launch order at {stem}")
             previous = a.output / "timeouts" / stem / "attempt.json"
@@ -299,6 +349,11 @@ def check_samples(headers, values, passes):
     matches("steady_frame_med_us", statistics.median(steady))
     matches("steady_frame_p95_us", p95(steady))
     matches("steady_update_med_us", statistics.median(tick))
+    if "samples_steady_wall_us" in headers:
+        wall = samples("steady_wall_us", 240)
+        require(all(x >= y for x, y in zip(wall, steady)), "frame longer than wall time")
+        matches("steady_wall_med_us", statistics.median(wall))
+        matches("steady_wall_p95_us", p95(wall))
     if passes:
         create, first = samples("create_us", passes), samples("first_us", passes)
         total = samples("create_first_us", passes)
@@ -310,7 +365,28 @@ def check_samples(headers, values, passes):
         matches("create_first_repeat_p95_us", p95(total))
 
 
-def parse(path, args, settings=None):
+def verify_settle(headers, args, values):
+    """A stopped main thread adds no PlayerLoop updates. Check actual markers, not just simulated time."""
+    settle = args.get("SETTLE")
+    if settle is None:
+        require("settle" not in headers, "unexpected wait policy")
+        return  # Earlier players reported simulated frames only.
+    require(settle in ("fixed", "continuous", "legacy", "paced") and headers.get("settle") == [settle],
+            "unexpected wait policy")
+    paused = values["steady_paused_frames"]
+    require(int(paused) == paused and paused >= 0 and values["steady_ticks_before"] == 330 + paused,
+            "unexpected PlayerLoop count")
+    require(settle == "legacy" or paused == 0, "additional updates during wait")
+    require(settle == "continuous" or values["steady_wall_before_us"] >= 2e6,
+            "measurement began before the specified minimum wait")
+    require(values["steady_process_cycles"] > 0 and values["steady_wall_med_us"] > 0, "missing process timings")
+    if settle == "paced":
+        require(values["steady_wall_med_us"] >= 12000, "missing frame spacing")
+    if "SAMPLES" in args:
+        require("samples_steady_wall_us" in headers, "missing wall time samples")
+
+
+def parse(path, args, settings=None, *, small_control=False):
     headers, rows, dumps = {}, {}, []
     with path.open(encoding="utf-8-sig", newline="") as f:
         for r in csv.reader(f):
@@ -320,7 +396,7 @@ def parse(path, args, settings=None):
             if r[0] == "#dump":
                 dumps.append(tuple(r[1:]))
             elif r[0].startswith("#"):
-                if r[0].startswith("#samples_") or r[0] == "#binding":
+                if r[0].startswith("#samples_") or r[0] in ("#binding", "#settle"):
                     require(r[0][1:] not in headers, f"duplicate raw series {r[0]}")
                 headers[r[0][1:]] = r[1:]
             else:
@@ -343,7 +419,12 @@ def parse(path, args, settings=None):
     require("ab" not in headers and "threshold" not in headers, "unexpected diagnostic settings")
     require(cfg["frames"] == args["FRAMES"] and cfg["warmframes"] == args["WARMFRAMES"] and
             math.isclose(float(cfg["warm_s"]), float(args["WARM"]), rel_tol=1e-6), "timing parameters")
-    require(headers["warmup"][0] in ("finished", "nothread"), "incomplete warmup")
+    if small_control:
+        require(args["LIB"] == "meat" and mode == "mix" and "LOOP" in args and "ALLOC" not in args,
+                "only the small-engine control includes background warmup")
+        require(headers["warmup"][0] in ("nowait", "finished", "nothread"), "unknown warmup mode")
+    else:
+        require(headers["warmup"][0] in ("finished", "nothread"), "incomplete warmup")
     if "WORKERS" in args:
         require(headers["workers"] == [args["WORKERS"]], "worker mismatch")
     if settings is not None:
@@ -351,7 +432,7 @@ def parse(path, args, settings=None):
         workers = headers["workers"] if mode != "mem" else None
         actual = workers, cfg["gc"], headers["runtime"][0], fields("runtime")["alloc"]
         require(settings.setdefault(key, actual) == actual, f"runtime settings changed in {path.name}")
-    if mode in ("mix", "pairs"):
+    if mode in ("mix", "pairs") or (mode == "mem" and args["MEMORY"] in MEMORY_MIX):
         mix = fields("mix")
         require(mix["seed"] == args["MIX_SEED"] and mix["types"] == args.get("MIX_TYPES", "default"),
                 "wrong input table")
@@ -380,6 +461,7 @@ def parse(path, args, settings=None):
         require(values["frames"] == int(args["FRAMES"]) and values["overlaps"] == 0 and
                 values["frame_mean_us"] > 0 and values["frame_p95_us"] > 0, "incomplete frame series")
     if mode == "mix":
+        verify_settle(headers, args, values)
         if "SAMPLES" in args:
             check_samples(headers, values, int(args.get("CREATE_PASSES", 0)))
         require(all(values[k] > 0 for k in ("cold_create_first_us", "frame_med_us", "steady_frame_med_us",
@@ -387,10 +469,14 @@ def parse(path, args, settings=None):
         require(values["steady_frames_before"] == 330 and values["overlaps"] == values["overlaps_late"] == 0,
                 "unexpected clock or active replacement")
         require(values["late_active"] > 0 or int(args["N"]) < 16, "all slots retired")
+        if args["ONLY"] == MIX["events"]:
+            require(values["callback_count"] == (int(args["N"]) + 99) // 100, "missing completion callbacks")
         if "CREATE_PASSES" in args:
             require(values["repeat_passes"] == int(args["CREATE_PASSES"]), "repeat count")
             require(all(values[k] > 0 for k in ("create_repeat_med_us", "first_repeat_med_us",
                         "create_first_repeat_med_us", "create_first_repeat_p95_us")), "repeat timing")
+        if "ALLOC_FRAMES" in args or "alloc_late_frames" in values:
+            require(values.get("alloc_late_frames") == int(args.get("ALLOC_FRAMES", 240)), "allocation window length")
         if "ALLOC" in args or args["BACKEND"] == "CoreCLR":
             runtime = fields("runtime")
             require(runtime["alloc"] == "total" or
@@ -398,6 +484,10 @@ def parse(path, args, settings=None):
             require(int(runtime["alloc_small_step"]) > 0 and int(runtime["alloc_small_objects"]) > 0,
                     "allocation control did not move")
             for prefix in ("alloc_", "alloc_late_"):
+                if small_control and prefix == "alloc_" and values["alloc_warmup_overlap"] == 1:
+                    require(headers["warmup"][0] == "nowait" and values["warmup_done_before_create"] == 0,
+                            "unexpected small-engine warmup")
+                    continue
                 require(values[prefix + "step_objects"] >= 1 and values[prefix + "warmup_overlap"] == 0 and
                         values[prefix + "per_frame_B"] >= 0, "invalid allocation window")
     return rows, dumps
@@ -411,6 +501,8 @@ def verify_snapshots(out, group, entries, mode):
     if mode == "mem":
         for values in (ref[row, count], test[row, count]):
             require(values["mem_managed_per_tween_B"] > 0, "missing memory measurement")
+        if row in MEMORY_MIX or "check30" in ref[row, count] or "check30" in test[row, count]:
+            require(ref[row, count]["check30"] == test[row, count]["check30"], f"memory check differs for {group}")
         require(not rd and not td, "unexpected memory snapshots")
         return []
     phases = {"30", "end", "steady"} if mode == "mix" else {"30", "end"}
@@ -533,11 +625,10 @@ def main():
         stored = {k: v for k, v in vars(a).items() if k not in ("project", "output", "verify")}
         plan.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
         players = {be: stamp(a.project, a.tag, be, out) for be in a.backends}
-    if getattr(a, "binding", "standard") == "generated":
-        for be in a.backends:
-            info = (out / f"sources-{be}.txt").read_text(encoding="utf-8")
-            require(re.search(r"^generator [a-f0-9]{64} importer [a-f0-9]{64}$", info, re.M),
-                    "generated comparison requires a stamped compiler extension")
+    for be in a.backends:
+        info = (out / f"sources-{be}.txt").read_text(encoding="utf-8")
+        validate_stamp(info, be, require_imports=bool(getattr(a, "settle", None)),
+                       generated=getattr(a, "binding", "standard") == "generated")
     rows, samples, checks = collect(a, players)
     if a.mode == "pairs":
         columns = ["be", "workers", "alias", "threshold", "seed", "count", "rep", "lib", *PAIR_FIELDS]

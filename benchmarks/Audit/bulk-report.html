@@ -162,7 +162,7 @@ nav button{padding-bottom:10px}
   <p id="note" class="note"></p>
   <details><summary>測定と読み方</summary>
   <p id="explain"></p>
-  <p>PlayerLoop、手動更新、割り当てではシードに応じて入力データが変わります。実例と操作、メモリでは同じシナリオを繰り返し、シードで起動の順番を変えています。</p>
+  <p>PlayerLoop、手動更新、割り当てではシードに応じて入力が変わります。実例と操作では同じ入力で起動順を変えています。メモリは <code>uniform</code>、<code>v3-ui</code>、<code>ui-mixed</code> で入力を固定し、ほかの行ではシードで入力を変えています。</p>
   <p>同じ入力で測った Bulk の値を LitMotion の値で割り、入力間の中央値を求めました。1倍未満なら Bulk の方が小さい値です。各実装の絶対値はそれぞれの中央値です。そのため、両列の値を割った結果と比の中央値が異なる場合があります。分母が0の値や負の差分がある場合は比を表示しません。</p>
   <p>表の行を開くと、入力ごとの測定値を確認できます。CSV には画面に表示している条件を保存します。すべての集計は同じフォルダーの <code>summary.csv</code> にあります。</p>
   </details>
@@ -196,13 +196,15 @@ function ratioText(n) {
 }
 const categories = new Map([
   ["mix", ["PlayerLoop", "各実装を別々のプロセスで起動し、起動順を入れ替えました。定常更新は330フレームを進めた後の240フレームです。再生成を含む場合は更新に加えてライブラリの呼び出し時間も含めています。"]],
-  ["component", ["実例と操作", "実際の Unity コンポーネントを使った処理と、終了処理やシークなどの操作を測りました。各行のシナリオで、両実装に同じ処理をさせています。件数はシナリオの入力数です。画面遷移では1件につき3つの Tween を作成します。"]],
+  ["component", ["実例と操作", "実際の Unity コンポーネントを使った処理と、終了処理やシークなどの操作を測りました。各行のシナリオで、両実装に同じ処理をさせています。件数はシナリオの入力数です。画面遷移では1件につき3本、移動と拡縮の同時再生では2本の Tween が動きます。"]],
   ["pairs", ["手動更新", "同一プロセスの手動更新です。先に動かす実装を交互に入れ替え、各ペアの比の中央値をその入力の代表値としました。PlayerLoop の集計には含みません。"]],
   ["mem", ["メモリ", "大量に作成したときの1件当たりの増分と、終了後に残った増分を別々に測りました。ネイティブメモリとプライベートバイトにはプロセス内の別の処理も影響します。"]],
-  ["alloc", ["割り当て", "1フレーム当たりの割り当て量です。CoreCLR は累積割り当て量の差、IL2CPP は手動 GC でのヒープ使用量の差です。IL2CPP の 0 B は検出限界未満の可能性を含みます。"]]
+  ["alloc", ["割り当て", "1フレーム当たりの割り当て量です。CoreCLR は累積割り当て量の差、IL2CPP は手動 GC でのヒープ使用量の差です。IL2CPP の 0 B は検出限界未満の可能性を含みます。後半では単発の Tween が終了しています。行を開くと計測終了時の件数を確認できます。"]]
 ].filter(([key]) => data.rows.some(r => r.mode === key)));
 const aliases = new Map([
   ["run","6型混合"], ["t3","3型混合"], ["t1","float"], ["churn","終了と再生成"],
+  ["two","float の書き込み先が2種類"], ["hybrid","Play と Bind を半数ずつ"],
+  ["events","float に完了通知を1%"], ["loops","6型で反復"], ["ease3","float に3種のイージング"],
   ["s2","2状態のバインド"], ["s3","3状態のバインド"], ["2","Vector3"], ["5","Quaternion"],
   ["0000012345","float が半数"], ["222234","Vector3 が約67%"], ["455","Quaternion が約67%"],
   ["curve","カスタムカーブ"], ["partial","カーブが約12.5%"],
@@ -219,7 +221,14 @@ const aliases = new Map([
 const label = key => aliases.get(key) ?? key;
 const sortKey = key => aliases.has(key) ? [...aliases.keys()].indexOf(key) : aliases.size;
 const byAlias = (a,b) => sortKey(a)-sortKey(b) || a.localeCompare(b);
-const byRow = (a,b) => byAlias(a.alias,b.alias) || a.count-b.count || a.run.localeCompare(b.run);
+function protocol(row) {
+  if (row.mode !== "mix") return 0;
+  const p = data.plans[row.run];
+  if (p.settle === "fixed") return p.fork_first ? 1 : 0;
+  return p.settle === "continuous" ? 2 : p.settle === "paced" ? 3 : 4;
+}
+const byRow = (a,b) => protocol(a)-protocol(b) || byAlias(a.alias,b.alias) ||
+  a.count-b.count || a.run.localeCompare(b.run);
 const engine = byId("engine"), workers = byId("workers"), metric = byId("metric"), pivot = byId("pivot");
 const slow = byId("slow"), mainTable = byId("mainTable"), modes = byId("modes"), split = byId("split");
 let mode = categories.keys().next().value, view = "alias";
@@ -320,11 +329,17 @@ function details(row, values, unit) {
   const plan = data.plans[row.run];
   const wrap = el("div", null, "inner");
   const t = el("table");
-  t.createTHead().append(headings(["シード", "LitMotion", "Bulk", "比"]));
+  const order = mode !== "pairs";
+  t.createTHead().append(headings(order ? ["シード", "先行", "LitMotion", "Bulk", "比"] : ["シード", "LitMotion", "Bulk", "比"]));
   const body = t.createTBody();
   for (const [seed,a,b,r] of values[7]) {
     const tr = el("tr");
-    tr.append(el("td",seed),el("td",fixed(a)),el("td",fixed(b)),el("td",ratioText(r)));
+    tr.append(el("td",seed));
+    if (order) {
+      const index = plan.seeds.indexOf(String(seed));
+      tr.append(el("td",Boolean(index % 2) !== Boolean(plan.fork_first) ? "Bulk" : "Lit"));
+    }
+    tr.append(el("td",fixed(a)),el("td",fixed(b)),el("td",ratioText(r)));
     body.append(tr);
   }
   const aside = el("aside");
@@ -333,6 +348,28 @@ function details(row, values, unit) {
   const [a,b,r,lo,hi,faster,same,samples] = values;
   if (r != null) aside.append(el("p","比の範囲　" + ratioText(lo) + " 〜 " + ratioText(hi)));
   aside.append(el("p","小さい " + faster + "　同じ " + same + "　大きい " + (samples.length - same - faster)));
+  if (mode === "mix" || mode === "alloc") {
+    const waitText = {fixed:"300回更新した後、最初の作成から2秒に達するまで追加の更新を止めました。計測開始までの合計は330回です。",
+      paced:"更新の前に16 ms ずつメインスレッドを休止させます。計測前の更新回数は330回です。フレーム全体の時間には休止を含みます。",
+      continuous:"待機を挟まず、330回更新した後に測りました。",
+      legacy:"旧手順です。再生を止めた間に経過時間0の更新が入り、呼び出し回数は実装によって異なります。"};
+    aside.append(el("p",waitText[plan.settle ?? "legacy"]));
+    if (row.alias === "events" && data.binding === "generated")
+      aside.append(el("p","100件ごとの1件に Play の完了通知を設定しました。"));
+    if (metric.value === "steady_process_cycles" || metric.value.startsWith("steady_wall_"))
+      aside.append(el("p","描画を止めたプレイヤー全体の計測値です。ライブラリ以外の処理も含みます。"));
+  }
+  if (mode === "alloc") {
+    const late = metric.value === "alloc_late_per_frame_B";
+    const count = late ? (plan.alloc_frames ?? 240) : 240;
+    aside.append(el("p",integer(count) + " フレームの変化量をフレーム数で割りました。"));
+    if (late && row.active) {
+      const alive = Object.values(row.active);
+      const lo = Math.min(...alive), hi = Math.max(...alive);
+      aside.append(el("p","計測終了時に有効だった Tween は " + (lo === hi ? cases(lo) : integer(lo) + "〜" + cases(hi)) + "です。"));
+    }
+    aside.append(el("p","カウンターの検査結果は allocation-windows.csv にあります。"));
+  }
   if (mode === "pairs") aside.append(el("p","入力ごとに " + plan.repeats + " 組を手動で更新"));
   aside.append(el("code", [row.run, plan.mode, row.alias, metric.value].join(" / ")));
   wrap.append(t,aside);
@@ -357,7 +394,18 @@ function draw(unit) {
   mainTable.tHead.replaceChildren(head);
   const body = mainTable.tBodies[0];
   body.replaceChildren();
-  const titleFor = r=>slow.checked ? label(r.alias) + "　" + cases(r.count) : view === "alias" ? label(r.alias) : cases(r.count);
+  const titleFor = r=> {
+    const name = slow.checked ? label(r.alias) + "　" + cases(r.count) : view === "alias" ? label(r.alias) : cases(r.count);
+    const plan = data.plans[r.run];
+    if (mode === "mix") {
+      if (plan.settle === "paced") return name + "　16 ms 休止";
+      if (plan.settle === "continuous") return name + "　待機なし";
+      if (!plan.settle || plan.settle === "legacy") return name + "　旧手順";
+      if (plan.fork_first) return name + "　順序を反転";
+    }
+    const frames = plan.alloc_frames ?? 240;
+    return mode === "alloc" && frames !== 240 ? name + "　" + integer(frames) + " フレーム" : name;
+  };
   const freq = new Map();
   for (const row of visible) freq.set(titleFor(row), (freq.get(titleFor(row)) || 0) + 1);
   visible.forEach((row,i) => {
@@ -397,8 +445,8 @@ function draw(unit) {
 }
 function download() {
   const field = metric.value;
-  const header = ["run","binding","mode","be","workers","alias","count","metric","unit","lit","fork","ratio","min_ratio","max_ratio","faster","equal","seeds"];
-  const list = visible.map(r => [r.run,data.binding,data.plans[r.run].mode,r.be,r.workers,r.alias,r.count,field,unitFor(field),...r.values[field].slice(0,7),r.values[field][7].length]);
+  const header = ["run","binding","mode","settle","fork_first","be","workers","alias","count","metric","unit","lit","fork","ratio","min_ratio","max_ratio","faster","equal","seeds"];
+  const list = visible.map(r => [r.run,data.binding,data.plans[r.run].mode,data.plans[r.run].settle ?? "",+Boolean(data.plans[r.run].fork_first),r.be,r.workers,r.alias,r.count,field,unitFor(field),...r.values[field].slice(0,7),r.values[field][7].length]);
   const file = [header,...list].map(row=>row.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
   const href = URL.createObjectURL(new Blob(["\uFEFF",file], {type:"text/csv;charset=utf-8;"}));
   const link = el("a");
@@ -436,13 +484,13 @@ for (const [be, info] of Object.entries(data.players)) {
 for (const [run,p] of Object.entries(data.plans)) {
   launches += p.launches;
   images += p.snapshots;
-  records.append(el("p",[run,p.mode,p.tag,integer(p.launches)+"起動","再試行 "+p.timeouts+"回"].join("　")));
+  records.append(el("p",[run,p.mode,p.tag,p.settle ?? "",integer(p.launches)+"起動","再試行 "+p.timeouts+"回"].join("　")));
   records.append(el("code","checksums.txt　SHA-256　"+p.sha256));
 }
 byId("coverage").textContent = [integer(launches)+"起動",integer(images)+"組の出力を照合",integer(data.rows.length)+"条件"].join("　");
-const label = data.binding === "generated" ? "生成した Play" : "通常の Bind";
-document.querySelector(".brand small").textContent = label + " と LitMotion の比較";
-document.title = "MeatMotion.Bulk ｜ " + label + " と LitMotion の比較";
+const apiName = data.binding === "generated" ? "生成した Play" : "通常の Bind";
+document.querySelector(".brand small").textContent = apiName + " と LitMotion の比較";
+document.title = "MeatMotion.Bulk ｜ " + apiName + " と LitMotion の比較";
 byId("version").textContent = "LitMotion " + data.pin.slice(0,10) + "　Bulk " + data.runtime.slice(0,10);
 chooseFilters();
 </script>
