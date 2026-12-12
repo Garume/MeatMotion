@@ -9,6 +9,43 @@ namespace MeatMotion.Bulk.Tests.Runtime
 {
     public class NativeAnimationCurveTest
     {
+        [TestCase(WrapMode.Default)]
+        [TestCase(WrapMode.Once)]
+        [TestCase(WrapMode.ClampForever)]
+        [TestCase(WrapMode.Loop)]
+        [TestCase(WrapMode.PingPong)]
+        public void WrappingUsesTheActualIntervalBetweenTheFirstAndLastKey(WrapMode mode)
+        {
+            foreach (float start in new[] { 0.25f, -0.75f, 0f })
+            {
+                var curve = AnimationCurve.Linear(start, 0f, start + 0.5f, 1f);
+                curve.preWrapMode = mode;
+                curve.postWrapMode = mode;
+                using var native = new NativeAnimationCurve(curve, Allocator.Temp);
+                using var raw = new UnsafeAnimationCurve(curve, Allocator.Temp);
+                for (int i = -16; i <= 24; i++)
+                {
+                    float time = start + i / 16f;
+                    float expected = curve.Evaluate(time);
+                    string context = $"{mode}, first key at {start}, sample at {time}";
+                    Assert.That(raw.Evaluate(time), Is.EqualTo(expected).Within(0.00001f), context);
+                    Assert.That(native.Evaluate(time), Is.EqualTo(expected).Within(0.00001f), context);
+                }
+            }
+        }
+
+        [Test]
+        public void ConstantSegmentsReachTheNewValueAtTheNextKey()
+        {
+            var curve = new AnimationCurve(
+                new Keyframe(0f, 2f, 0f, float.PositiveInfinity),
+                new Keyframe(0.5f, 3f, 0f, float.PositiveInfinity),
+                new Keyframe(1f, 5f, 0f, 0f));
+            using var raw = new UnsafeAnimationCurve(curve, Allocator.Temp);
+            foreach (float time in new[] { 0f, 0.499f, 0.5f, 0.501f, 0.999f, 1f, 1.1f })
+                Assert.That(raw.Evaluate(time), Is.EqualTo(curve.Evaluate(time)), $"At {time}");
+        }
+
         [Test]
         public unsafe void OnlyStrictlyIncreasingKeyTimesCanSkipSorting()
         {

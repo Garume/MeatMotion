@@ -19,6 +19,44 @@ namespace MeatMotion.Bulk.Tests.Runtime
             }
         }
 
+        [TestCase(2)]
+        [TestCase(16)]
+        [TestCase(17)]
+        [TestCase(223)]
+        public void ImmediateSetterCannotChangeTheStoredCurveOrItsWrapModes(int count)
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var keys = new Keyframe[count];
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)(count - 1);
+                keys[i] = new Keyframe(0.25f + t * 0.5f, t, 2f, 2f);
+            }
+            var curve = new AnimationCurve(keys) { preWrapMode = WrapMode.Loop, postWrapMode = WrapMode.PingPong };
+            var original = new AnimationCurve(keys) { preWrapMode = curve.preWrapMode, postWrapMode = curve.postWrapMode };
+            try
+            {
+                var result = float.NaN;
+                var calls = 0;
+                var handle = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler).WithEase(curve).Bind(value =>
+                {
+                    result = value;
+                    if (++calls != 1) return;
+                    dispatcher.Reset();
+                    curve.keys = AnimationCurve.Constant(0f, 1f, 4f).keys;
+                    curve.preWrapMode = curve.postWrapMode = WrapMode.ClampForever;
+                });
+                Assert.That(calls, Is.EqualTo(1));
+                Assert.That(result, Is.EqualTo(original.Evaluate(0f)).Within(0.00001f));
+                foreach (float time in new[] { 0.125f, 0.625f, 0.875f, 0.375f })
+                {
+                    handle.Time = time;
+                    Assert.That(result, Is.EqualTo(original.Evaluate(time)).Within(0.00001f), $"At {time}");
+                }
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [Test]
         public void Test_DefaultImmediateBindPersistsAdapterOptions()
         {

@@ -77,51 +77,31 @@ namespace MeatMotion.Bulk.Collections
 
         static float WrapTime(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time)
         {
-            float lastKeyTime = ptr[length - 1].time;
-            if (time < 0f)
+            float first = ptr[0].time;
+            float last = ptr[length - 1].time;
+            if (time >= first && time < last) return time;
+
+            float duration = last - first;
+            if (!(duration > 0f)) return first;
+            switch (time < first ? preWrapMode : postWrapMode)
             {
-                switch (preWrapMode)
-                {
-                    case WrapMode.Default:
-                    case WrapMode.ClampForever:
-                    case WrapMode.Once:
-                        time = 0f;
-                        break;
-                    case WrapMode.Loop:
-                        time = time % lastKeyTime - ptr[0].time;
-                        break;
-                    case WrapMode.PingPong:
-                        time = Mathf.PingPong(time, lastKeyTime - ptr[0].time);
-                        break;
-                }
+                case WrapMode.Default:
+                case WrapMode.Loop:
+                    // A negative remainder must wrap to the end of the interval.
+                    float offset = (time - first) % duration;
+                    return first + (offset < 0f ? offset + duration : offset);
+                case WrapMode.PingPong:
+                    return first + Mathf.PingPong(time - first, duration);
+                default:
+                    return time < first ? first : last;
             }
-            else if (time > lastKeyTime)
-            {
-                switch (postWrapMode)
-                {
-                    case WrapMode.Default:
-                    case WrapMode.ClampForever:
-                        time = lastKeyTime;
-                        break;
-                    case WrapMode.Once:
-                        time = 0f;
-                        break;
-                    case WrapMode.Loop:
-                        time = time % lastKeyTime - ptr[0].time;
-                        break;
-                    case WrapMode.PingPong:
-                        time = Mathf.PingPong(time, lastKeyTime - ptr[0].time);
-                        break;
-                }
-            }
-            return time;
         }
 
         static float Evaluate(float time, ref Keyframe keyframe, ref Keyframe nextKeyframe)
         {
             if (!math.isfinite(keyframe.outTangent) || !math.isfinite(nextKeyframe.inTangent))
             {
-                return keyframe.value;
+                return time >= nextKeyframe.time ? nextKeyframe.value : keyframe.value;
             }
             float timeDiff = nextKeyframe.time - keyframe.time;
             float t = (time - keyframe.time) / timeDiff;
