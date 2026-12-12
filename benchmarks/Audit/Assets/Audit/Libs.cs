@@ -60,6 +60,7 @@ namespace Audit
 
         // ---------- mix set: one tween of a seeded type and shape (MixSpec), as a game mixes them ----------
         public virtual void Mix(int slot, MixTarget target, in MixSpec spec) => throw new System.NotSupportedException();
+        public virtual void MixState(int slot, MixTarget target, Target scale, Target offset, in MixSpec spec) => throw new System.NotSupportedException();
 
         // ---------- ui set: real uGUI components through each library's own binding extensions ----------
         // Eases by index into MixEaseNames. The callbacks are made once per slot by the workload, as a UI

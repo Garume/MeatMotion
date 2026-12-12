@@ -19,7 +19,7 @@ namespace Audit
     // frames, then AUDIT_FRAMES frames each timed on its own (median, mean, p95 of single frames).
     // Automatic GC stays on unless AUDIT_ALLOC is set (allocation diagnostics on Mono and IL2CPP read the heap
     // size, which needs collections off).
-    public sealed class AuditProbe : MonoBehaviour
+    public sealed partial class AuditProbe : MonoBehaviour
     {
         const double Dt = 1d / 60;
         const float Long = 1e7f; // never ends inside a run, even for the cheapest workloads
@@ -576,12 +576,12 @@ namespace Audit
         // posted (12/2026). Only the count, the seeded mix of types and parameters, and the metrics are known;
         // everything else here is a guess, written down in plan-fable-2026-12-11 section 2.3 before any run.
         // One row per process (RunSeries). Types: 6 (float, Vector2, Vector3, Vector4, Color, Quaternion), 3 or 1.
-        sealed class MixSeeded : Work
+        class MixSeeded : Work
         {
             public int Types = 6;
             public bool Recreate;
             public MixTarget[] M;
-            MixSpec[] table;
+            protected MixSpec[] table;
             double[] ends;
             int[] picks;
             double now;
@@ -593,15 +593,27 @@ namespace Audit
                 Targets = new Target[0];
                 M = new MixTarget[N];
                 for (int i = 0; i < N; i++) M[i] = new MixTarget();
-                table = Table(Recreate ? 4 * N : N, TypeSets[Types], Recreate);
+                table = Table(Recreate ? checked(4 * N) : N, DrawTypes ?? TypeSets[Types], Recreate);
                 ends = new double[N];
                 picks = new int[N]; // at most every slot ends in one frame
             }
 
-            // System.Random(12345), drawn in the same order for every row, so both libraries read one table.
+            // The input seed is independent of the driver's run order. Keep the historical table by default.
+            public static readonly int InputSeed = int.Parse(Environment.GetEnvironmentVariable("AUDIT_MIX_SEED") ?? "12345", CultureInfo.InvariantCulture);
+            public static readonly byte[] DrawTypes = ParseTypes(Environment.GetEnvironmentVariable("AUDIT_MIX_TYPES"));
+
+            // Draw a digit uniformly by position. E.g. 00024 = 60% float, 20% Vector3 and 20% Color.
+            static byte[] ParseTypes(string text)
+            {
+                if (text == null) return null;
+                if (text.Length == 0 || text.Any(c => c < '0' || c > '5'))
+                    throw new ArgumentException("AUDIT_MIX_TYPES must be a nonempty string of digits from 0 through 5.");
+                return text.Select(c => (byte)(c - '0')).ToArray();
+            }
+
             static MixSpec[] Table(int count, byte[] types, bool finite)
             {
-                var rng = new System.Random(12345);
+                var rng = new System.Random(InputSeed);
                 float Range(float a, float b) => a + (float)rng.NextDouble() * (b - a);
                 var t = new MixSpec[count];
                 for (int i = 0; i < count; i++)
@@ -674,6 +686,34 @@ namespace Audit
                 }
             }
             public override void Restart() { foreach (var t in M) { t.F = 0; t.V2 = default; t.V3 = default; t.V4 = default; t.C = default; t.Q = default; } }
+        }
+
+        sealed class StateMix : MixSeeded
+        {
+            public int States;
+            Target[] scales, offsets;
+
+            public StateMix() => Types = 1;
+
+            public override void Prepare()
+            {
+                if (DrawTypes != null || Recreate || (States != 2 && States != 3))
+                    throw new InvalidOperationException("State workloads use float only, with two or three states.");
+                base.Prepare();
+                scales = new Target[N];
+                offsets = new Target[N];
+                for (int i = 0; i < N; i++)
+                {
+                    scales[i] = new Target { Value = 0.5f + Hash(i, 101) };
+                    offsets[i] = new Target { Value = Hash(i, 102) };
+                }
+            }
+
+            public override void Create(Lib lib)
+            {
+                for (int i = 0; i < N; i++)
+                    lib.MixState(i, M[i], scales[i], States == 3 ? offsets[i] : null, in table[i]);
+            }
         }
 
         // ---------- ui set (AUDIT_SET=ui): real uGUI components through each library's binding extensions ----------
@@ -1086,6 +1126,7 @@ namespace Audit
                     if (w is NaturalEx ne) ((NaturalEx)copy).Flags = ne.Flags;
                     if (w is UiEx ue) ((UiEx)copy).Flags = ue.Flags;
                     if (w is MixSeeded ms) { ((MixSeeded)copy).Types = ms.Types; ((MixSeeded)copy).Recreate = ms.Recreate; }
+                    if (w is StateMix sm) ((StateMix)copy).States = sm.States;
                     copy.Name = name; copy.N = n; plan.Add(copy);
                 }
             }
@@ -1093,6 +1134,12 @@ namespace Audit
             if (Environment.GetEnvironmentVariable("AUDIT_WORKERS") is string workers)
                 Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = int.Parse(workers, CultureInfo.InvariantCulture);
             csv.Append("#workers,").Append(Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount).AppendLine();
+            if (Environment.GetEnvironmentVariable("AUDIT_SET") == "pairs")
+            {
+                var pairs = RunPairs(lib);
+                while (pairs.MoveNext()) yield return null;
+                yield break;
+            }
             if (diag)
             {
                 lib = new TimedLib(lib);
@@ -1113,19 +1160,26 @@ namespace Audit
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "ui")
             {
                 Add(new Idle(), "idle", 0);
-                Add(new UiFade(), "ui-fade", 1, 4, 16, 64, 256);
-                Add(new UiMove(), "ui-move", 1, 4, 16, 64, 256);
-                Add(new UiPulse(), "ui-pulse", 1, 4, 16, 64, 256);
-                Add(new UiScreen(), "ui-screen", 1, 4, 16, 64, 256);
+                var counts = onlyN != null && onlyN != "0" ? new[] { int.Parse(onlyN, CultureInfo.InvariantCulture) } : new[] { 1, 4, 16, 64, 256 };
+                Add(new UiFade(), "ui-fade", counts);
+                Add(new UiMove(), "ui-move", counts);
+                Add(new UiPulse(), "ui-pulse", counts);
+                Add(new UiScreen(), "ui-screen", counts);
             }
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "mix")
             {
-                // The rows keep their names at 4,096 tweens (AUDIT_N=4096, bulk experiments only; run.sh runs 50,000).
-                int[] mixN = Environment.GetEnvironmentVariable("AUDIT_N") == "4096" ? new[] { 4096 } : new[] { 50000 };
+                // Historical names are kept. Use N and the input metadata, not the row name, to identify a run.
+                int n = int.Parse(onlyN ?? "50000", CultureInfo.InvariantCulture);
+                if (n < 1) throw new ArgumentOutOfRangeException("AUDIT_N");
+                int[] mixN = { n };
+                csv.Append("#mix,seed=").Append(MixSeeded.InputSeed).Append(",types=")
+                    .Append(Environment.GetEnvironmentVariable("AUDIT_MIX_TYPES") ?? "default").Append('\n');
                 Add(new MixSeeded { Types = 6 }, "mix50k-run", mixN);
                 Add(new MixSeeded { Types = 6, Recreate = true }, "mix50k-recreate", mixN);
                 Add(new MixSeeded { Types = 3 }, "mix50k-run-t3", mixN);
                 Add(new MixSeeded { Types = 1 }, "mix50k-run-t1", mixN);
+                Add(new StateMix { States = 2 }, "mix-states-2", mixN);
+                Add(new StateMix { States = 3 }, "mix-states-3", mixN);
                 // Disclosed only (not in run.sh): the recreating row with one type (float) or three (float, Vector3,
                 // Color), to tell which types a cost of the recreating row comes from.
                 Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", mixN);
