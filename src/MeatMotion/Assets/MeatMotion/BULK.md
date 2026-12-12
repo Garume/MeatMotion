@@ -131,6 +131,12 @@ Unity の Update で再生する場合、いずれも対象への書き込みは
 | `MMT002` | 対象のクラスと、書き込み可能なインスタンスメンバーの名前やアクセス範囲を確認します。 |
 | `MMT003` | 書き込み先の値が対応する型か確認します。 |
 
+## 初回の負荷を確認する
+
+CoreCLR では、作成処理と、同じデリゲートや生成コードで値を書き込むループを初回から最適化してコンパイルします。
+新しい型の組み合わせを初めて使うときは、コンパイルに時間がかかることがあります。
+短い演出では、アプリを起動して初めて再生するときと、繰り返し再生するときの両方で負荷を確認してください。
+
 ## 既存コードとの関係
 
 同梱版では従来の `MeatMotion.MMotion` も引き続き使えます。
@@ -156,6 +162,9 @@ The package includes the compiler extension.
 A generated call accepts the target, start and end values and either a duration or a `TweenTiming`.
 It returns a normal `MotionHandle` and supports cancellation, seeking, completion callbacks and `await`.
 Use the builder for custom curves, adapters or loop callbacks.
+
+On CoreCLR, Bulk requests full optimization on the first call to the creation methods and the shared write loop.
+Measure the first playback as well as repeated playback, especially for short animations.
 
 ## Licenses
 

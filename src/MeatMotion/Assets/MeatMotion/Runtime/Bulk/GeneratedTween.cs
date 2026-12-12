@@ -9,6 +9,15 @@ using System.Runtime.CompilerServices;
 
 namespace MeatMotion.Bulk
 {
+#if ENABLE_CORECLR
+    // MethodImplOptions.AggressiveOptimization is unnamed in .NET Standard.
+    // Compile these hot methods at full optimization on their first use.
+    internal static class CoreJit
+    {
+        internal const MethodImplOptions OptimizeOnFirstCall = (MethodImplOptions)512;
+    }
+#endif
+
     /// <summary>Implemented by generated stateless writers. The runtime uses the default instance.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public interface ITweenWriter<TTarget, TValue>
@@ -91,7 +100,13 @@ namespace MeatMotion.Bulk
         internal abstract unsafe void Write(MotionBinding[] bindings, byte[] flags, TValue* values,
             ref int index, int count, in int dispatchVersion);
 
+#if ENABLE_CORECLR
+        // One call updates a whole group. A single call can do substantial
+        // work before call-count based tiering would optimize this loop.
+        [MethodImpl(CoreJit.OptimizeOnFirstCall)]
+#else
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         protected static unsafe void WriteBlock<TTarget, TWriter>(TWriter writer, MotionBinding[] bindings,
             byte[] flags, TValue* values, ref int index, int count, in int dispatchVersion)
             where TTarget : class

@@ -308,6 +308,9 @@ namespace MeatMotion.Bulk
             }
         }
 
+#if ENABLE_CORECLR
+        [MethodImpl(CoreJit.OptimizeOnFirstCall)]
+#endif
         MotionHandle CreateConfigured(in MotionBuilder<TValue, TOptions, TAdapter> builder,
             byte stateCount, object action, object state0, object state1, object state2, MotionTimeKind timeKind)
         {
@@ -383,6 +386,9 @@ namespace MeatMotion.Bulk
 
         // Built-in property tweens can capture the complete numeric configuration
         // without copying a general-purpose builder through every fluent call.
+#if ENABLE_CORECLR
+        [MethodImpl(CoreJit.OptimizeOnFirstCall)]
+#endif
         internal MotionHandle CreateProperty<TTarget, TWriter>(TTarget target, TValue from, TValue to,
             in TweenTiming timing, MotionTimeKind timeKind, Action onComplete)
             where TTarget : class

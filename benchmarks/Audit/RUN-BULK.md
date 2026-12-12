@@ -179,6 +179,11 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 単位が `_us` ならマイクロ秒です。
 ゼロ除算になる場合などは比を空欄にして、絶対値を残します。
 
+CoreCLR では、`CreateConfigured`、`CreateProperty`、`WriteBlock` に `MethodImplOptions.AggressiveOptimization` を指定しています。
+初回から最適化したコードを使うため、JIT コンパイルに時間がかかる場合があります。
+初回の `cold_create_first_us` と、定常後の `create_first_steady_us`、繰り返したときの `create_first_repeat_med_us` をそれぞれ確認してください。
+この属性は IL2CPP と Mono 用のビルドには入りません。
+
 ## 条件を変える
 
 ```powershell
