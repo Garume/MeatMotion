@@ -33,24 +33,29 @@ namespace MeatMotion.Bulk.Collections
         [BurstCompile]
         public static float Evaluate(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time)
         {
-            // A segment needs two endpoints. Empty and constant curves have no segment.
+            int cursor = 0;
+            return EvaluateWithCursor(ptr, length, preWrapMode, postWrapMode, time, ref cursor);
+        }
+
+        [BurstCompile]
+        internal static float EvaluateWithCursor(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time, ref int cursor)
+        {
             if (length == 0) return 0f;
             if (length == 1) return ptr[0].value;
             time = WrapTime(ptr, length, preWrapMode, postWrapMode, time);
-            Keyframe keyframe = default;
-            keyframe.time = time;
-            int index = GetInsertionIndexForSortedArray(ptr, length, ref keyframe);
-            if (index == 0)
+            // Seek, reverse playback and wrapping can jump anywhere in the curve. At a
+            // key, use the same search as a fresh evaluation, even for duplicate times.
+            int index = cursor;
+            if ((uint)(index - 1) >= (uint)(length - 1) ||
+                !(ptr[index - 1].time < time && time < ptr[index].time))
             {
-                index++;
+                Keyframe keyframe = default;
+                keyframe.time = time;
+                index = math.clamp(GetInsertionIndexForSortedArray(ptr, length, ref keyframe), 1, length - 1);
+                cursor = index;
             }
-            else if (index == length)
-            {
-                index = length - 1;
-            }
-            keyframe = ptr[index - 1];
-            Keyframe nextKeyframe = ptr[index];
-            return Evaluate(time, ref keyframe, ref nextKeyframe);
+
+            return Evaluate(time, ref ptr[index - 1], ref ptr[index]);
         }
 
         static int GetInsertionIndexForSortedArray(Keyframe* ptr, int length, ref Keyframe keyframe)

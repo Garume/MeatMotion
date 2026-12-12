@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Unity.Collections;
 using UnityEngine;
 
@@ -7,15 +8,29 @@ namespace MeatMotion.Bulk.Collections
     // Nodes and their key buffers belong to the storage's rewindable allocator.
     internal unsafe struct MotionCurve
     {
+        // A live curve belongs to one motion, evaluated by one thread at a time.
+        // Free nodes need a link and live nodes need only a segment index.
+        [StructLayout(LayoutKind.Explicit)]
+        struct Link
+        {
+            [FieldOffset(0)] public Node* Next;
+            [FieldOffset(0)] public int Cursor;
+        }
+
         struct Node
         {
             public UnsafeAnimationCurve Value;
-            public Node* Next;
+            public Link State;
         }
 
         Node* node;
 
-        public readonly float Evaluate(float time) => node->Value.Evaluate(time);
+        public readonly float Evaluate(float time)
+        {
+            ref var curve = ref node->Value;
+            return NativeAnimationCurveHelper.EvaluateWithCursor(curve.keys.Ptr, curve.keys.Length,
+                curve.preWrapMode, curve.postWrapMode, time, ref node->State.Cursor);
+        }
 
         // The free list is only touched on the main thread, outside evaluation jobs.
         // Reuse the key buffer as well as the node during continuous create/remove cycles.
@@ -27,8 +42,8 @@ namespace MeatMotion.Bulk.Collections
                 entry = AllocatorManager.Allocate<Node>(allocator, 1);
                 entry->Value = new UnsafeAnimationCurve(allocator);
             }
-            else free.node = entry->Next;
-            entry->Next = null;
+            else free.node = entry->State.Next;
+            entry->State = default;
             return new MotionCurve { node = entry };
         }
 
@@ -37,7 +52,7 @@ namespace MeatMotion.Bulk.Collections
 
         public readonly void Return(ref MotionCurve free)
         {
-            node->Next = free.node;
+            node->State.Next = free.node;
             free = this;
         }
     }

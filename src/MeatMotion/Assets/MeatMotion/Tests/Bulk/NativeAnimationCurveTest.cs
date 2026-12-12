@@ -9,6 +9,44 @@ namespace MeatMotion.Bulk.Tests.Runtime
 {
     public class NativeAnimationCurveTest
     {
+        [TestCase(WrapMode.ClampForever)]
+        [TestCase(WrapMode.Loop)]
+        [TestCase(WrapMode.PingPong)]
+        public void CachedSegmentsMatchFreshSearchAcrossSeeksAndReuse(WrapMode wrap)
+        {
+            MotionCurve free = default;
+            var rng = new System.Random(191);
+            foreach (var count in new[] { 25, 2, 1, 0, 11 })
+            {
+                var keys = new Keyframe[count];
+                for (int i = 0; i < count; ++i)
+                {
+                    keys[i] = new Keyframe(i * 0.125f, (float)rng.NextDouble(),
+                        (float)rng.NextDouble(), i % 7 == 5 ? float.PositiveInfinity : (float)rng.NextDouble())
+                    {
+                        weightedMode = (WeightedMode)(i % 4),
+                        inWeight = 0.44f, outWeight = 0.21f
+                    };
+                }
+                var curve = new AnimationCurve(keys) { preWrapMode = wrap, postWrapMode = wrap };
+                using var direct = new UnsafeAnimationCurve(curve, Allocator.Temp);
+                var cached = MotionCurve.Rent(ref free, Allocator.Temp);
+                if ((count & 1) == 0) cached.CopyFrom(curve);
+                else cached.CopyFrom(in direct);
+                void Check(float time)
+                {
+                    float x = direct.Evaluate(time);
+                    float y = cached.Evaluate(time);
+                    if (BitConverter.SingleToInt32Bits(x) != BitConverter.SingleToInt32Bits(y))
+                        Assert.Fail($"{count} keys with {wrap} at {time:R}: {x:R} vs {y:R}");
+                }
+                for (int i = -24; i <= 224; ++i) Check(i / 64f);
+                for (int i = 224; i >= -24; --i) Check(i / 64f);
+                for (int i = 0; i < 512; ++i) Check((float)(rng.NextDouble() * 8 - 4));
+                cached.Return(ref free);
+            }
+        }
+
         [Test]
         public void ZeroAndOneKeyHaveNoSegmentToInterpolate()
         {
