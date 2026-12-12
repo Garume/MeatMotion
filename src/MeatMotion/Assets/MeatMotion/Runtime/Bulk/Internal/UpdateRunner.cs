@@ -15,7 +15,7 @@ namespace MeatMotion.Bulk
 {
     internal interface IUpdateRunner
     {
-        int Count { get; }
+        double EstimatedWork { get; }
         unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame, NumericGroups* groups);
         void FinalizeEvaluation();
         void ApplyUpdate(ulong order);
@@ -58,10 +58,11 @@ namespace MeatMotion.Bulk
         {
             canOverlap = false;
             if (runners.Length < 2) return SingleGroupLimit;
-            int total = 0, groups = 0;
+            double total = 0;
+            int groups = 0;
             foreach (var runner in runners)
             {
-                int count = runner.Count;
+                double count = runner.EstimatedWork;
                 if (count == 0) continue;
                 if (total != 0) canOverlap = true;
                 total += count;
@@ -168,7 +169,10 @@ namespace MeatMotion.Bulk
         }
 
         public MotionStorage<TValue, TOptions, TAdapter> Storage => storage;
-        public int Count => storage.Count;
+        // A weighted curve can require a key search and iterative inversion of time.
+        // A group of curves breaks even with jobs earlier (about 800 vs. 2,000 rows).
+        // Estimate the cost of the mix instead of sending the group to jobs for one curve.
+        public double EstimatedWork => storage.Count + 1.5 * storage.CustomEaseCount;
 
         bool RequiresScheduling(int count, int inlineLimit)
         {
@@ -176,7 +180,7 @@ namespace MeatMotion.Bulk
 #if MEATMOTION_BULK_DIAGNOSTICS
             if (BulkExperiments.RunThreshold >= 0) return count > BulkExperiments.RunThreshold;
 #endif
-            return count > inlineLimit || Adapter == InlineEvaluation.Kind.Other || storage.HasCustomEase;
+            return Adapter == InlineEvaluation.Kind.Other || EstimatedWork > inlineLimit;
         }
 
         // With only one runner, allow two chunks per worker for load balancing before capping the batch size.

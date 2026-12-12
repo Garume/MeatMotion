@@ -58,7 +58,7 @@ namespace MeatMotion.Bulk
 
         public int Id { get; }
         public int Count => tail;
-        public bool HasCustomEase => customEaseCount > 0;
+        internal int CustomEaseCount => customEaseCount;
         internal bool HasCurveAllocator { get; private set; }
 
         internal MotionData[] CoreArray => coreArray;

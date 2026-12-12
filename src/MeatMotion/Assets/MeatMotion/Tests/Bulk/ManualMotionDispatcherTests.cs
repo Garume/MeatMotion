@@ -396,20 +396,23 @@ namespace MeatMotion.Bulk.Tests.Runtime
             }
 
             var first = AddCustomMotion();
+            LMotion.Create(0f, 1f, 3f).WithScheduler(dispatcher.Scheduler).RunWithoutBinding();
             var second = AddCustomMotion();
-            Assert.That(storage.HasCustomEase, Is.True);
+            Assert.That(storage.Count, Is.EqualTo(3));
+            Assert.That(storage.CustomEaseCount, Is.EqualTo(2));
 
             first.Cancel();
             dispatcher.Update(0.5);
-            Assert.That(storage.HasCustomEase, Is.True);
+            Assert.That(storage.CustomEaseCount, Is.EqualTo(1));
 
             second.Cancel();
             dispatcher.Update(0.5);
-            Assert.That(storage.HasCustomEase, Is.False);
+            Assert.That(storage.Count, Is.EqualTo(1));
+            Assert.That(storage.CustomEaseCount, Is.Zero);
 
             AddCustomMotion();
             dispatcher.Reset();
-            Assert.That(storage.HasCustomEase, Is.False);
+            Assert.That(storage.CustomEaseCount, Is.Zero);
         }
 
         [Test]
