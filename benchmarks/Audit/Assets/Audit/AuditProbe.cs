@@ -1733,6 +1733,41 @@ namespace Audit
             long warmed = WarmupFinishedAt();
             Row(w.Name, w.N, "warmup_done_before_create", warmed == long.MinValue ? -1 : warmed < 0 ? 3 : warmed == 0 ? 2 : warmed <= t0 ? 1 : 0);
             Row(w.Name, w.N, "warmup_after_create_us", warmed > t0 ? Us(warmed - t0) : 0);
+            // Keep the original single observations and memory windows. Optionally repeat the warm
+            // creation on the real player loop to quantify run-to-run noise in the single sample.
+            if (w is MixSeeded && Environment.GetEnvironmentVariable("AUDIT_CREATE_PASSES") is string passes)
+            {
+                int count = int.Parse(passes, CultureInfo.InvariantCulture);
+                if (count < 1) throw new ArgumentOutOfRangeException("AUDIT_CREATE_PASSES");
+                var create = new double[count];
+                var update = new double[count];
+                var total = new double[count];
+                int collections = GC.CollectionCount(0);
+                for (int pass = 0; pass < count; pass++)
+                {
+                    w.Restart();
+                    long start = Stopwatch.GetTimestamp();
+                    w.Create(lib);
+                    long created = Stopwatch.GetTimestamp();
+                    long marker = loopCalls;
+                    yield return null;
+                    if (loopCalls != marker + 1) throw new InvalidOperationException("Expected exactly one initial update.");
+                    long tick = TickSince(lib, marker);
+                    create[pass] = Us(created - start);
+                    update[pass] = Us(tick);
+                    total[pass] = Us(created - start + tick);
+                    if (pass == count - 1) Row(w.Name, w.N, "check_repeat", w.Check());
+                    w.Teardown(lib);
+                    yield return null; // compact
+                    yield return null; // idle
+                }
+                Row(w.Name, w.N, "repeat_gc0", GC.CollectionCount(0) - collections);
+                Row(w.Name, w.N, "repeat_passes", count);
+                Row(w.Name, w.N, "create_repeat_med_us", Median(create, 0, count));
+                Row(w.Name, w.N, "first_repeat_med_us", Median(update, 0, count));
+                Row(w.Name, w.N, "create_first_repeat_med_us", Median(total, 0, count));
+                Row(w.Name, w.N, "create_first_repeat_p95_us", Rank(total, 0, count, 0.95));
+            }
             w.Cleanup();
         }
 
