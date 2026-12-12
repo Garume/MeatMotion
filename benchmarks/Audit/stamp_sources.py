@@ -29,6 +29,14 @@ def tree_hash(root):
     return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
 
 
+def bulk_hash(root):
+    """Same byte-for-byte file list as the standalone UPM package, including Unity import settings."""
+    files = sorted(os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+                   for d, _, fs in os.walk(os.path.join(root, 'Runtime', 'Bulk')) for f in fs)
+    if not files: fail('empty Bulk runtime')
+    return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
+
+
 def files_hash(pattern):
     files = sorted(glob.glob(pattern))
     if not files: fail('nothing matches ' + pattern)
@@ -70,6 +78,8 @@ def main():
     analyzer = os.path.join(meat, 'Runtime', 'Bulk', 'Generators', 'MeatMotion.Generator.dll')
     if os.path.isfile(analyzer) or os.path.isfile(analyzer + '.meta'):
         lines.append('generator ' + sha(read(analyzer)) + ' importer ' + sha(read(analyzer + '.meta')))
+    if os.path.isdir(os.path.join(meat, 'Runtime', 'Bulk')):
+        lines.append('bulk ' + bulk_hash(meat))
     lines.append('harness ' + files_hash('Assets/Audit/*.cs'))
     lines.append('buildscript ' + files_hash('Assets/Editor/*.cs'))
     # The project settings without the two entries AuditBuild.Build writes for each player (the scripting backend,
@@ -85,4 +95,5 @@ def main():
     sys.stdout.buffer.write(('\n'.join(lines) + '\n').encode())  # LF on Windows too
 
 
-main()
+if __name__ == '__main__':
+    main()

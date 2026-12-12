@@ -6,10 +6,23 @@
 
 ## Unity で試す
 
-Unity 6.3 以降のプロジェクトで Package Manager を開き、ローカルパッケージの追加からこのフォルダーの `package.json` を選びます。
-リポジトリのルートから見たパスは `src/MeatMotion/Assets/MeatMotion/package.json` です。
-tarball を使う場合はパッケージの追加メニューで手元の `.tgz` を選びます。
-同じパッケージ名の別バージョンを使っているプロジェクトには、検証用のコピーを用意してください。
+Unity 6.3 以降の検証用プロジェクトで、Package Manager の追加メニューからローカルの tarball を選びます。
+このブランチでは、次の2つを用意できます。同じアセンブリを含むため、どちらか一方を使います。
+
+| パッケージ | 内容 |
+| --- | --- |
+| `com.garume.meat-motion-bulk` | このガイドの Tween とソースジェネレーター。従来の MMotion の初期化処理は入りません。 |
+| `com.garume.meat-motion` | このブランチの同梱版。従来の MMotion と Bulk の両方を含みます。 |
+
+手元で単体版を作る場合は、Git でチェックアウトしたリポジトリのルートから Python 3.10 以降で実行します。
+出力された `dist/com.garume.meat-motion-bulk-*.tgz` を選んでください。
+
+```powershell
+py -B tools/pack_bulk.py dist
+```
+
+同梱版をソースから読み込む場合は、ローカルパッケージの追加で `src/MeatMotion/Assets/MeatMotion/package.json` を選びます。
+既存のプロジェクトに同じパッケージ名の別バージョンがある場合は、プロジェクトのコピーで試してください。
 
 独自の asmdef を使う場合は `MeatMotion.Bulk` を参照します。
 `CanvasGroup` と `Graphic` の拡張メソッドを使うには、uGUI をインストールして `MeatMotion.Bulk.UI` も参照します。
@@ -116,7 +129,7 @@ var handle = ScaleTween.Play(transform, Vector3.one, Vector3.one * 1.2f,
 
 ## 既存コードとの関係
 
-従来の `MeatMotion.MMotion` も引き続き使えます。
+同梱版では従来の `MeatMotion.MMotion` も引き続き使えます。
 両者はハンドルとスケジューラーを別々に管理するため、同じシーケンスには同じ名前空間の Tween を登録します。
 LitMotion と併用するファイルでは、`LMotion` や `Ease` の名前が重複するので名前空間を明示してください。
 
@@ -130,7 +143,9 @@ Use `MeatMotion.Bulk.LMotion` for the optimized implementation in this checkout.
 The `ScaleIn.cs` example above works with Unity 6.3 or later.
 Reference `MeatMotion.Bulk` from your assembly definition and add `MeatMotion.Bulk.UI` for the optional uGUI bindings.
 The runtime chooses how to schedule each group automatically.
-The existing `MeatMotion.MMotion` API has its own handles and sequences.
+Run `py -B tools/pack_bulk.py dist` in a Git checkout to build the standalone `com.garume.meat-motion-bulk` tarball.
+It contains the Bulk runtime and the source generator. The combined `com.garume.meat-motion` package from this branch also ships the older `MeatMotion.MMotion` API with its own handles and sequences.
+Choose one package per project.
 
 To generate a property-specific `Play` method, add the `ScaleTween.cs` declaration above to an assembly referencing `MeatMotion.Bulk`.
 The package includes the compiler extension.
