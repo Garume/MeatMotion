@@ -176,7 +176,12 @@ namespace MeatMotion.Bulk
         public JobHandle Schedule()
         {
             int workers = math.max(1, JobsUtility.JobWorkerCount);
-            int chunkSize = math.clamp(total / (4 * workers), 32, workers <= 8 ? 64 : 256);
+            // Avoid tiny ranges on large pools while leaving at least one range
+            // per worker when there is enough work. Large jobs can still rebalance.
+            int cap = workers <= 8 ? 64 : 256;
+            int perWorker = total / workers;
+            int minimum = math.clamp(perWorker, 32, cap / 2);
+            int chunkSize = math.clamp(perWorker / 4, minimum, cap);
 #if MEATMOTION_BULK_DIAGNOSTICS
             if (BulkExperiments.JobBatchSize > 0) chunkSize = BulkExperiments.JobBatchSize;
 #endif
