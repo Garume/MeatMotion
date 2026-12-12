@@ -1,12 +1,11 @@
 #if ENABLE_CORECLR
 using MotionUnsafe = System.Runtime.CompilerServices.Unsafe;
-using MotionArrayPin = System.Runtime.InteropServices.GCHandle;
 #else
 using MotionUnsafe = Unity.Collections.LowLevel.Unsafe.UnsafeUtility;
-using MotionArrayPin = System.UInt64;
 #endif
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
@@ -155,10 +154,10 @@ namespace MeatMotion.Bulk
         NativeArray<TValue> batchOutput;
         NativeList<int> batchCompletedIndices;
         JobHandle batchJob;
-        MotionArrayPin corePin;
-        MotionArrayPin valuesPin;
-        MotionArrayPin optionsPin;
-        MotionArrayPin dispatchFlagsPin;
+        GCHandle corePin;
+        GCHandle valuesPin;
+        GCHandle optionsPin;
+        GCHandle dispatchFlagsPin;
 
         public UpdateRunner(MotionStorage<TValue, TOptions, TAdapter> storage, double time, double unscaledTime, double realtime)
         {
@@ -265,26 +264,16 @@ namespace MeatMotion.Bulk
             batchOutput = default;
         }
 
-        static unsafe void* PinArray<T>(T[] array, out MotionArrayPin pin) where T : unmanaged
+        static unsafe void* PinArray<T>(T[] array, out GCHandle pin) where T : unmanaged
         {
-#if ENABLE_CORECLR
-            // CoreCLR does not support Unity's GC unsafe embedding API.
-            pin = MotionArrayPin.Alloc(array, System.Runtime.InteropServices.GCHandleType.Pinned);
+            pin = GCHandle.Alloc(array, GCHandleType.Pinned);
             return (void*)pin.AddrOfPinnedObject();
-#else
-            return UnsafeUtility.PinGCArrayAndGetDataAddress(array, out pin);
-#endif
         }
 
-        static void ReleasePin(ref MotionArrayPin pin)
+        static void ReleasePin(ref GCHandle pin)
         {
-#if ENABLE_CORECLR
             if (!pin.IsAllocated) return;
             pin.Free();
-#else
-            if (pin == 0) return;
-            UnsafeUtility.ReleaseGCObject(pin);
-#endif
             pin = default;
         }
 
