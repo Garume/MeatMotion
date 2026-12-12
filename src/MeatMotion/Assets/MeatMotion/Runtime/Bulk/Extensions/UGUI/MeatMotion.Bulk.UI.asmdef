@@ -1,0 +1,16 @@
+{
+  "name": "MeatMotion.Bulk.UI",
+  "rootNamespace": "MeatMotion.Bulk.Extensions",
+  "references": [
+    "GUID:f7db8b1504fe4ef438b4cb487ce94b55",
+    "GUID:2bafac87e7f4b9b418d9448d219b01ab"
+  ],
+  "defineConstraints": [ "MEATMOTION_UGUI" ],
+  "versionDefines": [
+    {
+      "name": "com.unity.ugui",
+      "expression": "",
+      "define": "MEATMOTION_UGUI"
+    }
+  ]
+}

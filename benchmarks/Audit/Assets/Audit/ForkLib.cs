@@ -1,12 +1,11 @@
 using System;
 using MeatMotion.Bulk;
 using MeatMotion.Bulk.Adapters;
+using MeatMotion.Bulk.Extensions;
 using UnityEngine;
 using UnityEngine.UI;
 
-// AUDIT_LIB=fork: LitLib on MeatMotion's bulk engine (Runtime/Bulk, a fork of LitMotion 61a1992). The text is LitLib's with the
-// namespaces changed; the five binders LitLib takes from LitMotion.Extensions are ForkBinders below, copied from
-// LitMotion 61a1992 (MIT), as the fork has no extensions assembly.
+// Use the package bindings just as LitLib uses LitMotion.Extensions.
 namespace Audit
 {
     public sealed class ForkLib : Lib
@@ -328,54 +327,6 @@ namespace Audit
             for (int i = 0; i < n; i++) handles[i].TryCancel();
             if (manual) dispatcher.Update(0);
             return t1 - t0;
-        }
-    }
-}
-
-namespace Audit
-{
-    // LitMotion.Extensions' binders as LitLib uses them (LitMotionTransformExtensions, LitMotionUGUIExtensions and
-    // LitMotionRectTransformExtensions at 61a1992). Error.IsNull is internal to the fork: a plain null check here.
-    static class ForkBinders
-    {
-        public static MotionHandle BindToPosition<TOptions, TAdapter>(this MotionBuilder<Vector3, TOptions, TAdapter> builder, Transform transform)
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<Vector3, TOptions>
-        {
-            if (transform == null) throw new ArgumentNullException(nameof(transform));
-            return builder.Bind(transform, static (x, t) => { t.position = x; });
-        }
-
-        public static MotionHandle BindToLocalScale<TOptions, TAdapter>(this MotionBuilder<Vector3, TOptions, TAdapter> builder, Transform transform)
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<Vector3, TOptions>
-        {
-            if (transform == null) throw new ArgumentNullException(nameof(transform));
-            return builder.Bind(transform, static (x, t) => { t.localScale = x; });
-        }
-
-        public static MotionHandle BindToColor<TOptions, TAdapter>(this MotionBuilder<Color, TOptions, TAdapter> builder, Graphic graphic)
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<Color, TOptions>
-        {
-            if (graphic == null) throw new ArgumentNullException(nameof(graphic));
-            return builder.Bind(graphic, static (x, target) => { target.color = x; });
-        }
-
-        public static MotionHandle BindToAlpha<TOptions, TAdapter>(this MotionBuilder<float, TOptions, TAdapter> builder, CanvasGroup canvasGroup)
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<float, TOptions>
-        {
-            if (canvasGroup == null) throw new ArgumentNullException(nameof(canvasGroup));
-            return builder.Bind(canvasGroup, static (x, target) => { target.alpha = x; });
-        }
-
-        public static MotionHandle BindToAnchoredPosition<TOptions, TAdapter>(this MotionBuilder<Vector2, TOptions, TAdapter> builder, RectTransform rectTransform)
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<Vector2, TOptions>
-        {
-            if (rectTransform == null) throw new ArgumentNullException(nameof(rectTransform));
-            return builder.Bind(rectTransform, static (x, target) => { target.anchoredPosition = x; });
         }
     }
 }

@@ -1,7 +1,8 @@
 Runtime/Bulk is a fork of LitMotion (https://github.com/annulusgames/LitMotion),
-commit 61a199226bffc2aa9645c9d6b266028381b0ac95 (src/LitMotion/Assets/LitMotion/Runtime, without Extensions and External).
-Changes: the namespaces LitMotion.* are MeatMotion.Bulk.*, the assembly is MeatMotion.Bulk, and
-InternalsVisibleTo names MeatMotion.Bulk.Tests. LitMotion's license follows.
+commit 61a199226bffc2aa9645c9d6b266028381b0ac95 (src/LitMotion/Assets/LitMotion/Runtime).
+It includes the core and selected Transform, RectTransform and uGUI bindings.
+The fork uses the MeatMotion.Bulk namespace and its own assemblies, scheduler tuning and storage layout.
+LitMotion's license follows.
 
 MIT License
 
