@@ -10,6 +10,56 @@ namespace MeatMotion.Bulk.Tests.Runtime
     public class NativeAnimationCurveTest
     {
         [Test]
+        public void ZeroAndOneKeyHaveNoSegmentToInterpolate()
+        {
+            foreach (var curve in new[] { new AnimationCurve(), new AnimationCurve(new Keyframe(0.25f, 0.7f)) })
+            {
+                using var native = new NativeAnimationCurve(curve, Allocator.Temp);
+                using var raw = new UnsafeAnimationCurve(curve, Allocator.Temp);
+                foreach (float t in new[] { -1f, 0f, 0.25f, 1f, 4f })
+                {
+                    Assert.That(native.Evaluate(t), Is.EqualTo(curve.Evaluate(t)));
+                    Assert.That(raw.Evaluate(t), Is.EqualTo(curve.Evaluate(t)));
+                }
+            }
+        }
+
+        [Test]
+        public void ChangingCurvesSurviveCompactionAndStorageReuse()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            try
+            {
+                float persistent = -1;
+                var first = LMotion.Create(0f, 1f, 100f).WithScheduler(dispatcher.Scheduler)
+                    .WithEase(AnimationCurve.Constant(0f, 1f, 0.3f)).RunWithoutBinding();
+                LMotion.Create(0f, 1f, 100f).WithScheduler(dispatcher.Scheduler)
+                    .WithEase(AnimationCurve.Linear(0f, 0f, 1f, 1f)).Bind(v => persistent = v);
+                first.Cancel();
+                dispatcher.Update(0.125);
+                for (int pass = 0; pass < 24; pass++)
+                {
+                    int count = 2 + (pass * 19) % 41;
+                    var keys = new Keyframe[count];
+                    for (int j = 0; j < count; j++)
+                        keys[j] = new Keyframe((float)j / (count - 1), (pass + j) * 0.125f);
+                    var curve = new AnimationCurve(keys);
+                    float expected = curve.Evaluate(0.375f);
+                    float value = -1;
+                    var handle = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler)
+                        .WithEase(curve).WithImmediateBind(pass % 2 == 0).Bind(v => value = v);
+                    curve.keys = Array.Empty<Keyframe>();
+                    dispatcher.Update(0.375);
+                    Assert.That(value, Is.EqualTo(expected).Within(0.00001f));
+                    handle.Cancel();
+                    dispatcher.Update(0.125);
+                    Assert.That(persistent, Is.EqualTo((float)dispatcher.Time / 100f).Within(0.00001f));
+                }
+            }
+            finally { dispatcher.Reset(); }
+        }
+
+        [Test]
         public void Test_NativeAnimationCurve_Evaluate()
         {
             var curve = AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);

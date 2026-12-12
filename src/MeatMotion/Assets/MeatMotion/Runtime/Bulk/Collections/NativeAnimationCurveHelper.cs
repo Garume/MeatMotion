@@ -33,6 +33,9 @@ namespace MeatMotion.Bulk.Collections
         [BurstCompile]
         public static float Evaluate(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time)
         {
+            // A segment needs two endpoints. Empty and constant curves have no segment.
+            if (length == 0) return 0f;
+            if (length == 1) return ptr[0].value;
             time = WrapTime(ptr, length, preWrapMode, postWrapMode, time);
             Keyframe keyframe = default;
             keyframe.time = time;
