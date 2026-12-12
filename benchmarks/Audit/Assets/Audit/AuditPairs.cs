@@ -71,6 +71,7 @@ namespace Audit
                         long first = w.CallTicks;
                         for (int f = 1; f < warmFrames; f++) w.Frame(lib, f);
                         double[] ticks = data[index];
+                        long before = w.CallTicks;
                         for (int f = 0; f < measureFrames; f++)
                         {
                             long last = w.CallTicks;
@@ -93,6 +94,8 @@ namespace Audit
                         Array.Sort(ticks);
                         libName = lib.Name;
                         Row(row, n, "frame_" + rep, MedianOf(ticks));
+                        // For a handful of motions the median can be only one clock tick.
+                        Row(row, n, "mean_" + rep, Us(w.CallTicks - before) / measureFrames);
                         Row(row, n, "p95_" + rep, ticks[(int)Math.Ceiling(measureFrames * 0.95) - 1]);
                         Row(row, n, "create_" + rep, Us(created - start));
                         Row(row, n, "first_" + rep, Us(created - start + first));
