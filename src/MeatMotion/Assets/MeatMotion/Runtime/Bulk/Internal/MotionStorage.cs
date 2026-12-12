@@ -74,8 +74,7 @@ namespace MeatMotion.Bulk
         internal byte[] DispatchFlagsArray => dispatchFlagsArray;
         internal int DispatchVersion => dispatchVersion;
 
-        SparseSetCore sparseSetCore = new(InitialCapacity);
-        SparseIndex[] sparseIndexLookup = new SparseIndex[InitialCapacity];
+        readonly SparseSetCore sparseSetCore = new(InitialCapacity);
         // All columns share the same dense index.
         MotionData[] coreArray = new MotionData[InitialCapacity];
         MotionValues<TValue>[] valuesArray = new MotionValues<TValue>[InitialCapacity];
@@ -221,7 +220,6 @@ namespace MeatMotion.Bulk
             layoutVersion++;
             dispatchVersion++;
             sparseSetCore.EnsureCapacity(minimumCapacity);
-            ArrayHelper.EnsureCapacity(ref sparseIndexLookup, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref coreArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref valuesArray, minimumCapacity);
             ArrayHelper.EnsureCapacity(ref optionsArray, minimumCapacity);
@@ -388,7 +386,6 @@ namespace MeatMotion.Bulk
         MotionHandle Register(int index)
         {
             var sparseIndex = sparseSetCore.Alloc(index);
-            sparseIndexLookup[index] = sparseIndex;
             tail = index + 1;
             return new MotionHandle
             {
@@ -434,23 +431,7 @@ namespace MeatMotion.Bulk
                 outputPtr[denseIndex] = outputPtr[tail];
             }
 
-            // swap sparse index
-            var prevSparseIndex = sparseIndexLookup[denseIndex];
-            var currentSparseIndex = sparseIndexLookup[denseIndex] = sparseIndexLookup[tail];
-            sparseIndexLookup[tail] = default;
-
-            // update slot
-            if (currentSparseIndex.Version != 0)
-            {
-                ref var slot = ref sparseSetCore.GetSlotRefUnchecked(currentSparseIndex.Index);
-                slot.DenseIndex = denseIndex;
-            }
-
-            // free slot
-            if (prevSparseIndex.Version != 0)
-            {
-                sparseSetCore.Free(prevSparseIndex);
-            }
+            sparseSetCore.RemoveAt(denseIndex, tail);
         }
 
         public unsafe void RemoveAll(NativeList<int> completedIndices)
@@ -461,7 +442,7 @@ namespace MeatMotion.Bulk
             // Translate every entry before swap removal changes the dense indices.
             for (int i = 0; i < indices.Length; i++)
             {
-                indices[i] = sparseIndexLookup[indices[i]].Index;
+                indices[i] = sparseSetCore.GetSlotIndex(indices[i]);
             }
 
             var outputPtr = updateOutput.IsCreated ? (TValue*)updateOutput.GetUnsafePtr() : null;
@@ -719,6 +700,7 @@ namespace MeatMotion.Bulk
             if (applyValue)
             {
                 var versionBeforeCallback = resetVersion;
+                var layoutBeforeCallback = layoutVersion;
                 var bindingMeta = data.Parameters.BindingMeta;
                 if ((bindingMeta & MotionBindingMeta.HasUpdateAction) != 0)
                 {
@@ -729,11 +711,8 @@ namespace MeatMotion.Bulk
                     catch (Exception ex)
                     {
                         MotionDispatcher.GetUnhandledExceptionHandler()?.Invoke(ex);
-                        // Reset can reuse the same handle, and callbacks can move or resize the current row.
-                        if (versionBeforeCallback != resetVersion) return;
-                        var currentSlot = sparseSetCore.GetSlotRefUnchecked(handle.Index);
-                        var currentIndex = currentSlot.DenseIndex;
-                        if (IsDenseIndexOutOfRange(currentIndex) || IsInvalidVersion(currentSlot.Version, handle)) return;
+                        var currentIndex = GetCurrentDenseIndex(handle, versionBeforeCallback);
+                        if (currentIndex < 0) return;
 
                         ref var currentState = ref coreArray[currentIndex].State;
                         if (currentState.Status is MotionStatus.Canceled or MotionStatus.Disposed) return;
@@ -749,20 +728,32 @@ namespace MeatMotion.Bulk
                     }
                 }
 
+                // A setter or loop callback may grow the arrays, move the motion, register its first
+                // awaiter, or replace this seek with another one. Check the original motion's live row.
+                if (layoutVersion != layoutBeforeCallback)
+                {
+                    denseIndex = GetCurrentDenseIndex(handle, versionBeforeCallback);
+                    if (denseIndex < 0) return;
+                    state = ref coreArray[denseIndex].State;
+                }
                 if (state.Status != status || !state.Time.Equals(time)) return;
 
-                // Read after the setter: it can register the motion's first callback (an awaiter), which makes the
-                // callback column, and a ref taken before would still point at the empty stand-in.
-                ref readonly var callbacks = ref CallbacksOrNone(denseIndex);
                 if (state.WasLoopCompleted)
                 {
-                    callbacks.InvokeOnLoopComplete(state.CompletedLoops);
+                    var layoutBeforeLoop = layoutVersion;
+                    CallbacksOrNone(denseIndex).InvokeOnLoopComplete(state.CompletedLoops);
+                    if (layoutVersion != layoutBeforeLoop)
+                    {
+                        denseIndex = GetCurrentDenseIndex(handle, versionBeforeCallback);
+                        if (denseIndex < 0) return;
+                        state = ref coreArray[denseIndex].State;
+                    }
                 }
 
                 if (status is MotionStatus.Completed && state.Status == status &&
                     state.Time.Equals(time) && state.WasStatusChanged)
                 {
-                    callbacks.InvokeOnComplete();
+                    CallbacksOrNone(denseIndex).InvokeOnComplete();
                 }
             }
         }
@@ -863,15 +854,15 @@ namespace MeatMotion.Bulk
             layoutVersion++;
             dispatchVersion++;
             ReleaseUpdateBuffers();
-            sparseSetCore.Reset();
-            sparseIndexLookup.AsSpan().Clear();
-            coreArray.AsSpan().Clear();
-            valuesArray.AsSpan().Clear();
-            optionsArray.AsSpan().Clear();
-            bindingArray.AsSpan().Clear();
-            bindingExtraArray?.AsSpan().Clear();
-            callbackArray?.AsSpan().Clear();
-            dispatchFlagsArray.AsSpan().Clear();
+            // RemoveAt already clears the unused suffix, including the reference columns.
+            sparseSetCore.Reset(tail);
+            coreArray.AsSpan(0, tail).Clear();
+            valuesArray.AsSpan(0, tail).Clear();
+            optionsArray.AsSpan(0, tail).Clear();
+            bindingArray.AsSpan(0, tail).Clear();
+            bindingExtraArray?.AsSpan(0, tail).Clear();
+            callbackArray?.AsSpan(0, tail).Clear();
+            dispatchFlagsArray.AsSpan(0, tail).Clear();
             tail = 0;
             customEaseCount = 0;
             if (HasCurveAllocator) allocator.Allocator.Rewind();

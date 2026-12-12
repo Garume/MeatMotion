@@ -3,32 +3,19 @@ using System.Runtime.CompilerServices;
 
 namespace MeatMotion.Bulk
 {
+    // denseToSlot is a permutation of all slot indices. The live prefix follows the dense rows,
+    // and its unused suffix is the free list. Swap removal returns a slot to the front of that
+    // suffix. A handle's generation lives only in its slot, never in a second dense copy.
     internal sealed class SparseSetCore
     {
-        public struct Slot : IEquatable<Slot>
+        public struct Slot
         {
-            public int Next;
             public int DenseIndex;
             public int Version;
-
-            public readonly bool Equals(Slot other)
-            {
-                return other.Next == Next && other.DenseIndex == DenseIndex && other.Version == Version;
-            }
-
-            public override readonly bool Equals(object obj)
-            {
-                return obj is Slot entry && Equals(entry);
-            }
-
-            public override readonly int GetHashCode()
-            {
-                return HashCode.Combine(Next, DenseIndex, Version);
-            }
         }
 
-        Slot[] slots;
-        int freeSlot = -1;
+        Slot[] slots = Array.Empty<Slot>();
+        int[] denseToSlot = Array.Empty<int>();
 
         public int Capacity => slots.Length;
 
@@ -39,95 +26,61 @@ namespace MeatMotion.Bulk
 
         public void EnsureCapacity(int capacity)
         {
-            int prevLength;
-
-            if (slots == null)
+            int previous = slots.Length;
+            if (previous >= capacity) return;
+            int length = previous == 0 ? capacity : previous;
+            while (length < capacity) length = checked(length * 2);
+            Array.Resize(ref slots, length);
+            Array.Resize(ref denseToSlot, length);
+            for (int i = previous; i < length; i++)
             {
-                slots = new Slot[capacity];
-                prevLength = 0;
+                slots[i].DenseIndex = -1;
+                slots[i].Version = 1;
+                denseToSlot[i] = i;
             }
-            else
-            {
-                prevLength = slots.Length;
-                if (prevLength >= capacity) return;
-
-                var newLength = prevLength;
-                while (newLength < capacity)
-                {
-                    newLength *= 2;
-                }
-
-                Array.Resize(ref slots, newLength);
-            }
-
-            var span = slots.AsSpan(prevLength);
-
-            for (int i = 0; i < span.Length; i++)
-            {
-                var index = prevLength + i;
-                span[i] = new()
-                {
-                    Next = index == slots.Length - 1 ? freeSlot : index + 1,
-                    DenseIndex = -1,
-                    Version = 1
-                };
-            }
-
-            freeSlot = prevLength;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public SparseIndex Alloc(int denseIndex)
         {
-            if (freeSlot == -1)
-            {
-                EnsureCapacity(slots.Length * 2);
-            }
-
-            var slotIndex = freeSlot;
-
-            ref var slot = ref slots[slotIndex];
-            freeSlot = slot.Next;
-            slot.Next = -1;
+            if (denseIndex >= denseToSlot.Length) EnsureCapacity(denseIndex + 1);
+            int index = denseToSlot[denseIndex];
+            ref var slot = ref slots[index];
             slot.DenseIndex = denseIndex;
-            if (slot.Version == 0)
+            return new SparseIndex(index, slot.Version);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public int GetSlotIndex(int denseIndex) => denseToSlot[denseIndex];
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void RemoveAt(int denseIndex, int last)
+        {
+            int removed = denseToSlot[denseIndex];
+            if (denseIndex != last)
             {
-                slot.Version = 1;
+                int moved = denseToSlot[last];
+                denseToSlot[denseIndex] = moved;
+                slots[moved].DenseIndex = denseIndex;
+                denseToSlot[last] = removed;
             }
-
-            return new SparseIndex(slotIndex, slot.Version);
+            Invalidate(ref slots[removed]);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Free(SparseIndex sparseIndex)
+        static void Invalidate(ref Slot slot)
         {
-            ref var slot = ref slots[sparseIndex.Index];
-
-            slot.Next = freeSlot;
-            slot.Version++;
-            freeSlot = sparseIndex.Index;
+            slot.DenseIndex = -1;
+            slot.Version = slot.Version == int.MaxValue ? 1 : slot.Version + 1;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public ref Slot GetSlotRefUnchecked(int index)
-        {
-            return ref slots[index];
-        }
+        public ref Slot GetSlotRefUnchecked(int index) => ref slots[index];
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Reset()
+        public void Reset(int count)
         {
-            for (int i = 0; i < slots.Length; i++)
-            {
-                slots[i] = new()
-                {
-                    Next = i == slots.Length - 1 ? -1 : i + 1,
-                    DenseIndex = -1,
-                    Version = 1
-                };
-            }
-
-            freeSlot = 0;
+            // Don't reset generations to one: a handle kept across Reset could then target another motion.
+            for (int i = 0; i < count; i++) Invalidate(ref slots[denseToSlot[i]]);
         }
     }
 }
