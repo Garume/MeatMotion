@@ -107,7 +107,8 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 - 完了通知などの列は、使い始めた時点でその型のストレージに確保します。1件の通知登録で全件分の列を持つ場合があるので、通知のない行と `events` を別に確認します。
 
 数値は開発用の入力で選んだ設定です。プロセッサ、ワーカー数、他のジョブの負荷で有利な範囲は変わります。
-ローカルの計測では Unity が報告したワーカー数を各 CSV の `#workers` に残します。
+ワーカー数を指定した比較では、Unity が報告した数を各 CSV の `#workers` と照合します。
+メモリ専用の `mem` は既定のワーカー設定で起動し、この項目は記録しません。
 
 ## 各行の意味
 
@@ -219,7 +220,28 @@ CoreCLR では割り当て総量を、IL2CPP では手動 GC に切り替えた�
 IL2CPP の 0 B は、測定の分解能内で増加がなかったという意味です。
 後半には単発の Tween が終了しています。最後に有効だった件数が `late_active` です。
 `churn` では終了した枠の再利用も続けます。
-`mem` ではマネージドメモリ、ネイティブメモリ、プロセスのプライベートバイトを分けて確認します。
+
+割り当ての指標は、起動時の `#runtime` と照合します。
+`total` は [GC.GetTotalAllocatedBytes(true)](https://learn.microsoft.com/en-us/dotnet/api/system.gc.gettotalallocatedbytes?view=net-10.0) で全スレッドのマネージド割り当てを測ります。
+`monoused` は [Profiler.GetMonoUsedSizeLong](https://docs.unity.com/en-us/engine/6000.7/script-reference/unityengine/profiling/profiler/getmonousedsizelong) が返すヒープ使用量の変化です。
+後者では GC を手動にし、小さなオブジェクトの割り当てでカウンターが何バイト単位で動くかを確認します。
+両方ともプロセス内の他の処理で増える可能性があります。
+
+### メモリの増分
+
+`mem` では、入力と対象を用意した後を基準に、作成から30フレーム後の増分を件数で割ります。
+以下は測る範囲が重なるため、足し合わせると二重に数えるおそれがあります。
+
+| CSV の指標 | 示す範囲 |
+| --- | --- |
+| `mem_managed_per_tween_B` | [GC.GetTotalMemory(true)](https://learn.microsoft.com/en-us/dotnet/api/system.gc.gettotalmemory?view=net-10.0) で取得したマネージドヒープの使用量 |
+| `mem_native_per_tween_B` | [Profiler.GetTotalAllocatedMemoryLong](https://docs.unity.com/en-us/engine/6000.7/script-reference/unityengine/profiling/profiler/gettotalallocatedmemorylong) が返す Unity 内部のアロケーターの使用量。Tween のネイティブ配列以外の影響も受けます |
+| `mem_private_per_tween_B` | Windows がプロセスに対してコミットした[プライベートメモリ](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex)。確保済みの領域の再利用やプロセス内の他の処理も反映されます |
+
+`#nativeprobe` には、1 MiB の NativeArray を作る前後で Unity のカウンターがどれだけ動いたかを記録します。
+Profiler が使えずカウンターが動かない環境では、0 を増加なしと解釈できません。
+`retained_*` は終了とリセットから3フレーム後の増分で、件数では割っていません。
+終了後も次の再生に備えて持つ領域を含みます。
 
 ## 同じ入力で Bind と Play を照合する
 

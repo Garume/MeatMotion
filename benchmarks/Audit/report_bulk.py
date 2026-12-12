@@ -32,8 +32,8 @@ METRICS = {
                   "frame_p95_us": "更新時間の95パーセンタイル", "create_first_us": "起動後の作成と初回更新",
                   "create_warm_us": "再作成"},
     "mem": {"mem_managed_per_tween_B": "1件当たりのマネージドメモリ",
-            "mem_native_per_tween_B": "1件当たりのネイティブメモリ", "mem_private_per_tween_B": "1件当たりのプライベートバイト",
-            "retained_managed_B": "終了後のマネージドメモリ", "retained_native_B": "終了後のネイティブメモリ",
+            "mem_native_per_tween_B": "1件当たりの Unity 内部の使用量", "mem_private_per_tween_B": "1件当たりのプライベートバイト",
+            "retained_managed_B": "終了後のマネージドメモリ", "retained_native_B": "終了後の Unity 内部の使用量",
             "retained_private_B": "終了後のプライベートバイト"},
     "alloc": {"alloc_late_per_frame_B": "1,800フレーム後の割り当て", "alloc_per_frame_B": "60〜299フレーム目の割り当て"},
 }

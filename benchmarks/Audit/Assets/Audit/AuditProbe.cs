@@ -136,10 +136,9 @@ namespace Audit
         static long JitTicks() => jitTime == null ? -1 : jitTime(true).Ticks;
         static long JitCount() => jitCount == null ? -1 : jitCount(true);
 
-        // The process's private bytes (committed memory of its own), after Managed() has collected: unlike
-        // Managed(), it includes native allocations (LitMotion keeps its motion data in native arrays,
-        // and Native() is 0 in a Release player). It also includes memory an allocator keeps after freeing
-        // it, so deltas are an upper bound for both libraries.
+        // Private committed memory for the process, including allocator reserves
+        // that have been committed and retained. It can move independently of
+        // live managed objects and Unity's internal allocator counters.
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         struct MemoryCounters
         {
@@ -642,8 +641,8 @@ namespace Audit
                     s.Delay = rng.Next(2) == 0 ? 0f : Range(0f, 1f);
                     if (finite) { s.Duration = Range(0.5f, 3f); s.Loops = rng.Next(1, 4); }
                     else if (rng.Next(2) == 0) { s.Duration = Range(0.5f, 3f); s.Loops = -1; }
-                    // 20-24 s: no finite tween of mix50k-run ends before the steady frames are over (frame 570), so they
-                    // are one state (an end costs are in mix50k-recreate). Before 12/2026 these were 8-12 s.
+                    // 20-24 s: no finite tween of mix50k-run ends before the steady frames are over (frame 570), so these
+                    // rows keep their active count. The recreate workload also pays for completed tweens.
                     else { s.Duration = Range(20f, 24f); s.Loops = 1; }
                     var a = new Vector4(Range(-1, 1), Range(-1, 1), Range(-1, 1), Range(-1, 1));
                     var b = new Vector4(Range(-1, 1), Range(-1, 1), Range(-1, 1), Range(-1, 1));
@@ -1263,8 +1262,8 @@ namespace Audit
                 for (int f = 0; f < 3; f++) { if (Lib.Loop) yield return null; else lib.Update(Dt); }
                 var w = Make(n);
                 double unmovedMem = w.Check();
-                // Managed memory leaves out what a library keeps in native memory (LitMotion's NativeArrays; Native()
-                // reads 0 in a release player), so the process's private bytes are read too: everything committed.
+                // Keep process private bytes, managed heap and the Unity allocator
+                // counter separate. The native probe checks profiler availability.
                 long n0 = Native(), m0 = Managed(), r0 = Profiler.GetTotalReservedMemoryLong(), p0 = Private();
                 w.Create(lib);
                 for (int f = 0; f < 30; f++) { if (Lib.Loop) yield return null; w.Frame(lib, f); }
@@ -1853,7 +1852,7 @@ namespace Audit
                 throw new InvalidOperationException("Scheduling overrides are unavailable in the standard player.");
             Row(w.Name, w.N, "running_managed_B", Managed() - mBase);
             Row(w.Name, w.N, "running_private_B", Private() - pBase);
-            // Mix rows: one more creation of the same table now that the code is warm (CoreCLR has tiered it up),
+            // Mix rows: one more creation of the same table after the steady window (JIT tiers may still change),
             // with its first update: create_first_steady_us, which gate U2 judges (create_warm_us above came one
             // frame after the process's first creation).
             if (w is MixSeeded)
