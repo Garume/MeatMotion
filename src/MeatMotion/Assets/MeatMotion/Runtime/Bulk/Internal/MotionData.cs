@@ -116,13 +116,16 @@ namespace MeatMotion.Bulk
 
             double timeSinceStart = TimeSinceStart;
             float duration = Parameters.Duration;
-            if (Parameters.Loops == 1 && Parameters.DelayType == DelayType.FirstLoop &&
-                Parameters.LoopType == LoopType.Restart && State.Time >= 0.0 &&
-                timeSinceStart > 0.0 && timeSinceStart < duration && duration < float.PositiveInfinity)
+            // No loop transform is needed before the first boundary. For an incremental
+            // custom curve the end value may be non-finite, so keep its original arithmetic.
+            if (Parameters.DelayType == DelayType.FirstLoop && Parameters.Loops != 0 &&
+                State.Time >= 0.0 && timeSinceStart > 0.0 && timeSinceStart < duration &&
+                duration < float.PositiveInfinity && Parameters.Ease != Ease.CustomAnimationCurve)
             {
                 State.CompletedLoops = 0;
                 State.Status = MotionStatus.Playing;
-                progress = GetEasedValue((float)(timeSinceStart / duration));
+                var first = EaseUtility.Evaluate((float)(timeSinceStart / duration), Parameters.Ease);
+                progress = Parameters.LoopType == LoopType.Incremental ? 0f + first : first;
                 return;
             }
 
@@ -211,7 +214,8 @@ namespace MeatMotion.Bulk
                     if ((clampedCompletedLoops + (int)t) % 2 == 1) progress = 1f - progress;
                     break;
                 case LoopType.Incremental:
-                    progress = GetEasedValue(1f) * clampedCompletedLoops + GetEasedValue((float)math.fmod(t, 1f));
+                    // t is clamped to [0, 1]. Only the upper endpoint wraps to zero.
+                    progress = GetEasedValue(1f) * clampedCompletedLoops + GetEasedValue(t == 1.0 ? 0f : (float)t);
                     break;
                 case LoopType.Yoyo:
                     progress = (clampedCompletedLoops + (int)t) % 2 == 1
