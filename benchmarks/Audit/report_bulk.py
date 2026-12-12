@@ -103,6 +103,30 @@ def allocation_windows(base, settings):
                        late_active=int(values["late_active"]))
 
 
+def compilation_windows(base, settings):
+    """One line per CoreCLR launch and window. Keep zero and nonzero deltas."""
+    inputs = {}
+    with (base / "series.csv").open(encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            if r["be"] != "CoreCLR" or "_jit_" not in r["field"]:
+                continue
+            key = (r["be"], r["workers"], r["alias"], int(r["count"]), int(r["seed"]), r["lib"])
+            values = inputs.setdefault(key, {})
+            run_bulk.require(r["field"] not in values, "duplicate compilation counter")
+            values[r["field"]] = float(r["value"])
+    phases = ("steady", "repeat") if settings["passes"] else ("steady",)
+    for (be, workers, alias, count, seed, lib), values in inputs.items():
+        for phase in phases:
+            prefix = phase + "_jit_"
+            yield dict(run=base.name, binding=settings["binding"], settle=settings["settle"], be=be,
+                       workers=workers, alias=alias, count=count, seed=seed, lib=lib, phase=phase,
+                       initial_n=int(values["process_jit_initial_n"]),
+                       initial_100ns=int(values["process_jit_initial_100ns"]),
+                       start_n=int(values[prefix + "start_n"]), end_n=int(values[prefix + "end_n"]),
+                       start_100ns=int(values[prefix + "start_100ns"]), end_100ns=int(values[prefix + "end_100ns"]),
+                       compiled=int(values[prefix + "n"]), time_us=values[prefix + "us"])
+
+
 def binding_for(plans):
     bindings = {plan.get("binding", "standard") for plan in plans.values()}
     run_bulk.require(len(bindings) == 1 and bindings <= {"standard", "generated"},
@@ -118,6 +142,7 @@ def export(runs, dest):
     plain = []
     slopes = []
     allocation = []
+    compilation = []
     for base in runs:
         run_bulk.require(re.fullmatch("[a-zA-Z0-9_][a-zA-Z0-9_.-]*", base.name), "invalid run name")
         run_bulk.require(base.name not in plan, "duplicate run name")
@@ -159,6 +184,12 @@ def export(runs, dest):
                 run_bulk.require(len(pairs) == int(r["seeds"]), "wrong replicate count")
                 nums = [float(r[k]) if r[k] else None for k in ("lit", "fork", "ratio", "min_ratio", "max_ratio")]
                 item["values"][field] = [*nums, int(r["faster"]), int(r["equal"]), pairs]
+        if settings.get("jit") and "CoreCLR" in settings["backends"]:
+            for window in compilation_windows(base, settings):
+                compilation.append(window)
+                key = base.name, window["be"], window["workers"], window["alias"], window["count"]
+                events = rows[key].setdefault("jit", {}).setdefault(window["phase"], {"lit": 0, "fork": 0})
+                events[window["lib"]] += int(window["compiled"] > 0 or window["time_us"] > 0)
         if category == "alloc":
             for window in allocation_windows(base, settings):
                 allocation.append(window)
@@ -184,6 +215,11 @@ def export(runs, dest):
             writer = csv.DictWriter(out, list(slopes[0]))
             writer.writeheader()
             writer.writerows(slopes)
+    if compilation:
+        with (dest / "jit-windows.csv").open("x", encoding="utf-8-sig", newline="") as out:
+            writer = csv.DictWriter(out, list(compilation[0]))
+            writer.writeheader()
+            writer.writerows(compilation)
     if allocation:
         with (dest / "allocation-windows.csv").open("x", encoding="utf-8-sig", newline="") as out:
             writer = csv.DictWriter(out, list(allocation[0]))

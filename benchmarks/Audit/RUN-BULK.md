@@ -173,6 +173,36 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 この旧手順だけは、シミュレーションが止まっている間も実装ごとに異なる回数の更新が入り得ます。
 回数は `steady_paused_frames` に記録します。手順ごとに集計を分けてください。
 
+### 実際の更新回数を増やす
+
+`--mode mix` で `--settle warmed` を選ぶと、起動直後の作成と初回更新を測った後、
+同じ入力で512回更新して取り消す処理を8回繰り返します。合計4,096回の更新と、取り消し後の8回の整理があります。
+有限の Tween がすべて終了した状態で更新し続けるのを避けるため、同じ表を使って毎回作り直します。
+`churn` では終了した枠に次の Tween を作る処理も続けます。
+
+32回ごとに10 ms 休止し、全体で1秒を超えるようにします。各回の再生時間は通常と同じ1/60秒です。
+実測した更新回数、整理の回数、再生時間、実時間を `warm_ticks`、`warm_cleanup_ticks`、
+`warm_simulated_s`、`warm_wall_us` に記録します。最後の512回が終わった時点でも全要素の値を保存して照合します。
+その後に作り直し、`fixed` と同じ330回の更新と240回の計測を行います。
+最初の作成から2秒という下限には、この追加処理の時間も含まれます。
+`--settle warmed-paced` の場合は、作り直した後に `paced` と同じ間隔を空けます。
+いずれも、最初の作成と初回更新を除く計測値には、追加処理中のコンパイルやバッファー拡張が影響し得ます。
+
+### CoreCLR のコンパイルを確認する
+
+新しい計測用プレイヤーの `mix` では、定常更新の240回と、追加の作成と初回更新の繰り返し全体について、
+処理時間と CPU サイクルの計測区間の外でプロセス全体の JIT カウンターを読みます。
+[GetCompiledMethodCount(false)](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.jitinfo.getcompiledmethodcount?view=net-10.0)
+でコンパイル数、[GetCompilationTime(false)](https://learn.microsoft.com/en-us/dotnet/api/system.runtime.jitinfo.getcompilationtime?view=net-10.0)
+で合計時間を取得します。CoreCLR でカウンターが使えない場合は検証に失敗します。IL2CPP と Mono では各値に `-1` を記録します。
+
+`steady_jit_n` と `steady_jit_us` は定常時の増分、`repeat_jit_n` と `repeat_jit_us` は繰り返し時の増分です。
+計測の前後の値も `start_n`、`end_n`、`start_100ns`、`end_100ns` で終わる列に残し、差を検算します。
+増分には測定コードや他のスレッドでの処理も入ります。個々のメソッドの最適化段階は判定できません。
+増分が0のときも、すべてのメソッドが最終段階までコンパイルされたとは限りません。増分にかかわらず全件を集計します。
+
+### 比の読み方
+
 同じ入力の各回で Bulk の所要時間を LitMotion の所要時間で割り、その比の中央値を `summary.csv` の `ratio` に記録します。
 1未満なら Bulk の方が短いことを示します。
 `lit` と `fork` はそれぞれの絶対時間の中央値なので、両列を割った値は `ratio` と異なることがあります。
@@ -194,6 +224,8 @@ py -B run_bulk.py reversed --tag bulk --mode mix --rows run,t1 --counts 1000 --f
 py -B run_bulk.py continuous --tag bulk --mode mix --rows run,t1 --counts 1000 --settle continuous
 py -B run_bulk.py paced --tag bulk --mode mix --rows run,t1 --counts 1000 --settle paced
 py -B run_bulk.py legacy --tag bulk --mode mix --rows run,t1 --counts 1000 --settle legacy
+py -B run_bulk.py warmed --tag bulk --mode mix --rows run,t3,t1,churn,two --counts 1000,4096,50000 --settle warmed
+py -B run_bulk.py warmed-paced --tag bulk --mode mix --rows run,t3,t1,churn,two --counts 1000,4096,50000 --settle warmed-paced
 py -B run_bulk.py workers --tag bulk --mode mix --rows run,t1 --counts 1000,4096 --workers 2,4
 py -B run_bulk.py edges --tag bulk --mode pairs --rows run,t3,t1,churn,0000012345,222234,455 --counts 19,73,257,491,743,997,1000,1031,1477,1951,2053,4096,9833,50000 --repeats 10 --frames 128
 py -B run_bulk.py components --tag bulk --mode ui --rows ui-fade,ui-move,ui-pulse,ui-screen --counts 16,256
@@ -366,6 +398,8 @@ Start-Process .\report\index.html
 複数の測定結果をまとめるには、`results-main` の後に別の出力ディレクトリを並べます。
 集計前に各ディレクトリを再検証し、Runtime のハッシュと同じバックエンドのビルドが一致することを確認します。
 新しい出力先に、単独で開ける `index.html`、全指標を含む `summary.csv`、ビルドと入力の記録 `runs.json` を作成します。
+
+CoreCLR の JIT カウンターがある場合、`jit-windows.csv` に起動ごとのコンパイル数と合計時間を区間別に記録します。
 
 `alloc` の測定がある場合、`allocation-windows.csv` に各起動の計測方法、カウンターが増えたときのバイト数、初期と後半のフレーム数、最後に有効だった件数を記録します。
 

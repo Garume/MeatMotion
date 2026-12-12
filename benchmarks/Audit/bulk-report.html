@@ -225,7 +225,7 @@ function protocol(row) {
   if (row.mode !== "mix") return 0;
   const p = data.plans[row.run];
   if (p.settle === "fixed") return p.fork_first ? 1 : 0;
-  return p.settle === "continuous" ? 2 : p.settle === "paced" ? 3 : 4;
+  return {continuous:2, paced:3, legacy:4, warmed:5, "warmed-paced":6}[p.settle] ?? 4;
 }
 const byRow = (a,b) => protocol(a)-protocol(b) || byAlias(a.alias,b.alias) ||
   a.count-b.count || a.run.localeCompare(b.run);
@@ -351,9 +351,19 @@ function details(row, values, unit) {
   if (mode === "mix" || mode === "alloc") {
     const waitText = {fixed:"300回更新した後、最初の作成から2秒に達するまで追加の更新を止めました。計測開始までの合計は330回です。",
       paced:"更新の前に16 ms ずつメインスレッドを休止させます。計測前の更新回数は330回です。フレーム全体の時間には休止を含みます。",
+      warmed:"同じ入力で4,096回更新してから作り直し、さらに330回更新した後に測りました。",
+      "warmed-paced":"4,096回更新してから作り直し、さらに330回更新しました。準備の最後の30回と定常の240回では毎回16 ms 休止します。",
       continuous:"待機を挟まず、330回更新した後に測りました。",
       legacy:"旧手順です。再生を止めた間に経過時間0の更新が入り、呼び出し回数は実装によって異なります。"};
     aside.append(el("p",waitText[plan.settle ?? "legacy"]));
+    if (row.jit) {
+      for (const [phase, counts] of Object.entries(row.jit)) {
+        const during = phase === "steady" ? "定常の240回" : "作成と初回更新の繰り返し";
+        aside.append(el("p",during + "の間にプロセスの JIT カウンターが増えたのは、各" + samples.length +
+          "起動のうち LitMotion で" + counts.lit + "回、Bulk で" + counts.fork + "回です。"));
+      }
+      aside.append(el("p","すべての起動を集計しています。起動ごとの値は jit-windows.csv で確認できます。"));
+    }
     if (row.alias === "events" && data.binding === "generated")
       aside.append(el("p","100件ごとの1件に Play の完了通知を設定しました。"));
     if (metric.value === "steady_process_cycles" || metric.value.startsWith("steady_wall_"))
@@ -399,6 +409,8 @@ function draw(unit) {
     const plan = data.plans[r.run];
     if (mode === "mix") {
       if (plan.settle === "paced") return name + "　16 ms 休止";
+      if (plan.settle === "warmed") return name + "　4,096回追加";
+      if (plan.settle === "warmed-paced") return name + "　4,096回追加・16 ms 休止";
       if (plan.settle === "continuous") return name + "　待機なし";
       if (!plan.settle || plan.settle === "legacy") return name + "　旧手順";
       if (plan.fork_first) return name + "　順序を反転";

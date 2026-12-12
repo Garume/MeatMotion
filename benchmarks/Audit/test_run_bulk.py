@@ -398,6 +398,98 @@ class BulkAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.arguments()
 
+    @staticmethod
+    def jit_series(passes=True):
+        values = dict(process_jit_initial_n=90, process_jit_initial_100ns=1000, steady_jit_start_n=100,
+                      steady_jit_start_100ns=2000, steady_jit_end_n=103, steady_jit_end_100ns=2045,
+                      steady_jit_n=3, steady_jit_us=4.5)
+        if passes:
+            values.update(repeat_jit_start_n=110, repeat_jit_start_100ns=2210, repeat_jit_end_n=110,
+                          repeat_jit_end_100ns=2210, repeat_jit_n=0, repeat_jit_us=0)
+        return values
+
+    def test_process_jit_observations_keep_nonzero_changes_and_reject_missing_or_invalid_counters(self):
+        header = dict(jit=["process"])
+        args = dict(JIT="1", BACKEND="CoreCLR", CREATE_PASSES="15")
+        values = self.jit_series()
+        audit.verify_jit(header, args, values)
+        for k, v in (("process_jit_initial_n", 0), ("steady_jit_start_n", 100.5), ("steady_jit_us", 0),
+                     ("steady_jit_end_100ns", 1800), ("steady_jit_n", 0), ("repeat_jit_start_n", 92),
+                     ("repeat_jit_end_n", 111), ("repeat_jit_count", 0)):
+            with self.assertRaises(ValueError):
+                audit.verify_jit(header, args, {**values, k: v})
+        for h in ({}, {"jit": ["thread"]}):
+            with self.assertRaises(ValueError):
+                audit.verify_jit(h, args, values)
+        self.assertRaises(ValueError, audit.verify_jit, header, args, self.jit_series(False))
+        self.assertRaises(ValueError, audit.verify_jit, header, {}, values)
+        unsupported = dict.fromkeys(values, -1)
+        self.assertRaises(ValueError, audit.verify_jit, header, args, unsupported)
+        for be in ("IL2CPP", "Mono2x"):
+            audit.verify_jit(header, dict(args, BACKEND=be), unsupported)
+            self.assertRaises(ValueError, audit.verify_jit, header, dict(args, BACKEND=be), values)
+        del args["CREATE_PASSES"]
+        audit.verify_jit(header, args, self.jit_series(False))
+        self.assertRaises(ValueError, audit.verify_jit, header, args, values)
+
+    def test_long_warmups_match_both_sides_and_require_active_ticks_before_the_original_series(self):
+        for policy in audit.WARMED:
+            with patch("sys.argv", ["audit", "trial", "--settle", policy, "--backends", "CoreCLR"]):
+                a = audit.arguments()
+            calls = next(audit.scenarios(a))[-1]
+            self.assertEqual({call["LIB"] for call in calls.values()}, {"lit", "fork"})
+            self.assertEqual({call["JIT"] for call in calls.values()}, {"1"})
+            self.assertEqual({call["SETTLE"] for call in calls.values()}, {policy})
+            with patch("sys.argv", ["audit", "trial", "--settle", policy, "--mode", "alloc"]):
+                self.assertRaises(ValueError, audit.arguments)
+            headers = dict(jit=["process"], settle=[policy], samples_steady_wall_us=[17000] * 240)
+            values = dict(self.jit_series(), steady_paused_frames=0, steady_ticks_before=330,
+                          steady_wall_before_us=2540000, steady_process_cycles=510, steady_wall_med_us=17000,
+                          warm_ticks=4096, warm_cleanup_ticks=8, warm_simulated_s=4096/60, warm_wall_us=1400000,
+                          warm_check=42, warm_overlaps=0)
+            for call in calls.values():
+                audit.verify_settle(headers, call, values)
+                for k, wrong in (("warm_ticks", 4095), ("warm_cleanup_ticks", 9), ("warm_simulated_s", 0),
+                                 ("warm_wall_us", 1000000), ("warm_wall_us", 2600000), ("warm_overlaps", 1),
+                                 ("steady_ticks_before", 4426), ("steady_paused_frames", 1)):
+                    self.assertRaises(ValueError, audit.verify_settle, headers, call, {**values, k: wrong})
+                if policy == "warmed-paced":
+                    self.assertRaises(ValueError, audit.verify_settle, headers, call, dict(values, steady_wall_med_us=1))
+                self.assertRaises(ValueError, audit.verify_warm_series, {"SETTLE": "fixed"}, values)
+                self.assertRaises(ValueError, audit.verify_warm_series, call, self.jit_series())
+
+    def test_long_warmup_requires_bitwise_matching_extra_snapshot(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dest = root / "D-input"
+            dest.mkdir()
+            values = {("table", "1"): {"warm_ticks": 4096, "warm_check": 10}}
+            dumps = [("table", "1", p, "18") for p in ("warm", "30", "end", "steady")]
+            sides = {}
+            for lib in ("lit", "fork"):
+                sides[lib] = (values, dumps)
+                for _, _, phase, _ in dumps:
+                    (dest / f"{lib}_table_1_{phase}.bin").write_bytes(bytes(72))
+            self.assertEqual(len(audit.verify_snapshots(root, "input", sides, "mix")), 4)
+            (dest / "fork_table_1_warm.bin").write_bytes(struct.pack("<f", 0.1) + bytes(68))
+            self.assertRaises(ValueError, audit.verify_snapshots, root, "input", sides, "mix")
+            del dumps[0]
+            self.assertRaises(ValueError, audit.verify_snapshots, root, "input", sides, "mix")
+
+    def test_compilation_report_keeps_zero_and_nonzero_windows_for_each_launch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            info = dict(passes=15, binding="standard", settle="fixed")
+            rows = ["be,workers,alias,seed,count,lib,field,value"]
+            for be in ("CoreCLR", "IL2CPP"):
+                for lib in ("lit", "fork"):
+                    rows.extend(f"{be},default,t1,42,1000,{lib},{k},{v}" for k, v in self.jit_series().items())
+            (base / "series.csv").write_text("\n".join(rows), encoding="utf-8")
+            windows = list(report.compilation_windows(base, info))
+            self.assertEqual([(r["lib"], r["phase"], r["compiled"], r["time_us"]) for r in windows],
+                             [(lib, phase, n, us) for lib in ("lit", "fork")
+                              for phase, n, us in (("steady", 3, 4.5), ("repeat", 0, 0))])
+
     def test_reversed_comparison_preserves_every_input(self):
         args = Namespace(mode="mix", backends=["IL2CPP", "CoreCLR"], rows=["run", "t1"], counts=["997", "1031"],
                          workers=["default"], seeds=["117", "2341", "12345", "510665"], frames=240,

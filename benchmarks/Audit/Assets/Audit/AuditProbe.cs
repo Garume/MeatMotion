@@ -124,17 +124,42 @@ namespace Audit
         static long CpuNow() { GetProcessTimes(GetCurrentProcess(), out _, out _, out long kernel, out long user); return kernel + user; }
         static long Managed() => GC.GetTotalMemory(true);
 
-        // JIT compilation time and count of the main thread (System.Runtime.JitInfo, CoreCLR only; -1 elsewhere).
+        // JIT compilation time and count (System.Runtime.JitInfo, CoreCLR only, -1 elsewhere).
         // Delegates, not MethodInfo.Invoke, so that reading them allocates nothing.
         static readonly Func<bool, TimeSpan> jitTime = JitDelegate<Func<bool, TimeSpan>>("GetCompilationTime");
         static readonly Func<bool, long> jitCount = JitDelegate<Func<bool, long>>("GetCompiledMethodCount");
         static T JitDelegate<T>(string name) where T : Delegate
         {
-            var method = Type.GetType("System.Runtime.JitInfo")?.GetMethod(name, new[] { typeof(bool) });
+            var method = typeof(object).Assembly.GetType("System.Runtime.JitInfo")?.GetMethod(name, new[] { typeof(bool) });
             return method == null ? null : (T)Delegate.CreateDelegate(typeof(T), method, false);
         }
         static long JitTicks() => jitTime == null ? -1 : jitTime(true).Ticks;
         static long JitCount() => jitCount == null ? -1 : jitCount(true);
+
+        // For the two timing windows, include tiered compilation on background threads.
+        // Sample outside the frame and cycle timers. Keep the endpoints for offline checks.
+        readonly struct ProcessJit
+        {
+            public readonly long Methods, Ticks;
+
+            ProcessJit(long methods, long ticks) { Methods = methods; Ticks = ticks; }
+
+            public static ProcessJit Read()
+            {
+                if (jitCount == null || jitTime == null) return new ProcessJit(-1, -1);
+                return new ProcessJit(jitCount(false), jitTime(false).Ticks);
+            }
+        }
+
+        void ReportJit(Work w, string phase, ProcessJit start, ProcessJit end)
+        {
+            Row(w.Name, w.N, phase + "_jit_start_n", start.Methods);
+            Row(w.Name, w.N, phase + "_jit_start_100ns", start.Ticks);
+            Row(w.Name, w.N, phase + "_jit_end_n", end.Methods);
+            Row(w.Name, w.N, phase + "_jit_end_100ns", end.Ticks);
+            Row(w.Name, w.N, phase + "_jit_n", start.Methods < 0 ? -1 : end.Methods - start.Methods);
+            Row(w.Name, w.N, phase + "_jit_us", start.Ticks < 0 ? -1 : (end.Ticks - start.Ticks) / 10.0);
+        }
 
         // Private committed memory for the process, including allocator reserves
         // that have been committed and retained. It can move independently of
@@ -1665,10 +1690,52 @@ namespace Audit
             csv.Append('\n');
         }
 
+        // Advance the actual workload, including replacements, for the same number of
+        // nonzero-delta updates in both players. Restart before finite rows can drain.
+        // Spacing the work gives the background compiler time during the repetitions.
+        IEnumerator WarmSeries(Lib lib, Work w)
+        {
+            long start = Stopwatch.GetTimestamp(), active = 0, cleanup = 0;
+            double simulated = 0;
+            const int Batches = 8;
+            for (int batch = 0; batch < Batches; batch++)
+            {
+                w.Restart();
+                w.Create(lib);
+                for (int f = 0; f < 512; f++)
+                {
+                    if (f % 32 == 0) System.Threading.Thread.Sleep(10);
+                    long before = loopCalls;
+                    yield return null;
+                    if (loopCalls != before + 1) throw new InvalidOperationException("Missed active warm update");
+                    active += loopCalls - before;
+                    double dt = Time.deltaTime;
+                    if (!(Math.Abs(dt - Dt) <= 1e-6)) throw new InvalidOperationException("Unexpected warm delta");
+                    simulated += dt;
+                    w.Frame(lib, f);
+                }
+                if (batch + 1 == Batches)
+                {
+                    Row(w.Name, w.N, "warm_check", w.Check());
+                    Dump(w, "warm");
+                }
+                w.Teardown(lib);
+                long after = loopCalls;
+                yield return null;
+                if (loopCalls != after + 1) throw new InvalidOperationException("Missed warm cleanup");
+                cleanup += loopCalls - after;
+            }
+            Row(w.Name, w.N, "warm_ticks", active);
+            Row(w.Name, w.N, "warm_cleanup_ticks", cleanup);
+            Row(w.Name, w.N, "warm_simulated_s", simulated);
+            Row(w.Name, w.N, "warm_wall_us", Us(Stopwatch.GetTimestamp() - start));
+            ReportOverlaps(lib, w, "warm_overlaps");
+        }
+
         // One workload in a fresh process (AUDIT_SET=mix, AUDIT_COLD), player loop only.
         //   create_cold_us, cold_create_first_us   the process's first creation, and that plus the first update
         // Mix rows (plan 2.3) then cancel everything, run one frame and create the same table again:
-        //   create_warm_us                         that creation
+        //   create_warm_us                         that creation (after WarmSeries if requested)
         //   heap_per_tween_B                       managed heap growth across it per tween (GC.GetTotalMemory(false));
         //                                          create_warm_gc0 > 0 means a collection ran inside and the value is void
         // Then 300 frames are timed one by one (from the cold creation for ui rows, from the warm one for mix rows):
@@ -1681,6 +1748,15 @@ namespace Audit
         IEnumerator RunSeries(Lib lib, Work w)
         {
             const int Frames = 300;
+            string settle = Environment.GetEnvironmentVariable("AUDIT_SETTLE");
+            bool observeJit = Environment.GetEnvironmentVariable("AUDIT_JIT") == "1";
+            if (observeJit)
+            {
+                csv.Append("#jit,process\n");
+                var initial = ProcessJit.Read();
+                Row(w.Name, w.N, "process_jit_initial_n", initial.Methods);
+                Row(w.Name, w.N, "process_jit_initial_100ns", initial.Ticks);
+            }
             w.Prepare();
             lib.Init(Math.Max(w.Slots, 1));
             // The arrays of the series exist before the baseline, so running_managed_B leaves them out.
@@ -1737,6 +1813,11 @@ namespace Audit
             {
                 w.Teardown(lib);
                 yield return null;
+                if (settle == "warmed" || settle == "warmed-paced")
+                {
+                    var warmSeries = WarmSeries(lib, w);
+                    while (warmSeries.MoveNext()) yield return null;
+                }
                 w.Restart();
                 long g0 = GC.GetTotalMemory(false); int gc0 = GC.CollectionCount(0);
                 long r0 = Stopwatch.GetTimestamp();
@@ -1787,7 +1868,6 @@ namespace Audit
             // "continuous" runs straight through. Older launchers and the small-engine control
             // use the historical timeScale=0 loop, whose update count varies with performance.
             int fr = Frames, paused = 0;
-            string settle = Environment.GetEnvironmentVariable("AUDIT_SETTLE");
             if (settle != null) csv.Append("#settle,").Append(settle).Append('\n');
             switch (settle)
             {
@@ -1795,6 +1875,8 @@ namespace Audit
                     break;
                 case "fixed":
                 case "paced":
+                case "warmed":
+                case "warmed-paced":
                     double left;
                     while ((left = 2e6 - Us(Stopwatch.GetTimestamp() - t0)) > 0)
                         System.Threading.Thread.Sleep((int)Math.Ceiling(left / 1000));
@@ -1809,7 +1891,8 @@ namespace Audit
                 default:
                     throw new ArgumentException("Unknown AUDIT_SETTLE");
             }
-            bool paced = settle == "paced";
+            bool paced = settle == "paced" || settle == "warmed-paced";
+            ProcessJit steadyJit = default;
             long ticksBefore = 0, wallBefore = 0, cycleStart = -1;
             for (int f = -30; f < 240; f++)
             {
@@ -1817,6 +1900,7 @@ namespace Audit
                 {
                     ticksBefore = loopCalls - seriesStart;
                     wallBefore = Stopwatch.GetTimestamp() - t0;
+                    if (observeJit) steadyJit = ProcessJit.Read();
                     cycleStart = Cycles();
                     prev = Stopwatch.GetTimestamp();
                 }
@@ -1838,6 +1922,7 @@ namespace Audit
                 prev = e;
             }
             long cycleEnd = Cycles();
+            if (observeJit) ReportJit(w, "steady", steadyJit, ProcessJit.Read());
             // These include the rest of the headless player and worker threads. Never attribute
             // their entire cost to a library, or subtract a separate process as a baseline.
             Row(w.Name, w.N, "steady_process_cycles", cycleStart < 0 || cycleEnd < cycleStart ? -1 : cycleEnd - cycleStart);
@@ -1854,7 +1939,7 @@ namespace Audit
             Row(w.Name, w.N, "running_private_B", Private() - pBase);
             // Mix rows: one more creation of the same table after the steady window (JIT tiers may still change),
             // with its first update: create_first_steady_us, which gate U2 judges (create_warm_us above came one
-            // frame after the process's first creation).
+            // frame after the first cancellation, or after WarmSeries).
             if (w is MixSeeded)
             {
                 w.Teardown(lib);
@@ -1954,6 +2039,7 @@ namespace Audit
                 var update = new double[count];
                 var total = new double[count];
                 int collections = GC.CollectionCount(0);
+                var repeatJit = observeJit ? ProcessJit.Read() : default;
                 for (int pass = 0; pass < count; pass++)
                 {
                     w.Restart();
@@ -1972,7 +2058,9 @@ namespace Audit
                     yield return null; // compact
                     yield return null; // idle
                 }
-                Row(w.Name, w.N, "repeat_gc0", GC.CollectionCount(0) - collections);
+                int repeatCollections = GC.CollectionCount(0) - collections;
+                if (observeJit) ReportJit(w, "repeat", repeatJit, ProcessJit.Read());
+                Row(w.Name, w.N, "repeat_gc0", repeatCollections);
                 Row(w.Name, w.N, "repeat_passes", count);
                 Row(w.Name, w.N, "create_repeat_med_us", Median(create, 0, count));
                 Row(w.Name, w.N, "first_repeat_med_us", Median(update, 0, count));

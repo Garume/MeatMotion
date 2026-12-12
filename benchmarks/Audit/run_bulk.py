@@ -34,6 +34,8 @@ MIX = {
 MEMORY_MIX = {"run", "t1", "t3", "curve", "partial", "s2", "s3"}
 PAIR_FIELDS = ("frame", "mean", "p95", "create", "first")
 PLAYER_TIMEOUT = 240
+WARMED = ("warmed", "warmed-paced")
+SETTLE = ("fixed", "continuous", "legacy", "paced", *WARMED)
 
 
 def require(condition, message):
@@ -63,9 +65,10 @@ def arguments():
     p.add_argument("--seeds", type=items, default="69083,858319,1908907,14891,81289,320161")
     p.add_argument("--counts", type=items, default="1000")
     p.add_argument("--rows", type=items, default="run,t3,t1,churn")
-    p.add_argument("--settle", choices=("fixed", "continuous", "legacy", "paced"),
+    p.add_argument("--settle", choices=SETTLE,
                    help="mix and alloc only. Fixed holds the main thread until 2 s, continuous never waits, "
-                        "paced adds a 16 ms gap per steady frame, legacy polls with timeScale=0")
+                        "paced adds a 16 ms gap per steady frame, legacy polls with timeScale=0. "
+                        "Warmed and warmed-paced add 4096 active updates before fixed or paced (mix only)")
     p.add_argument("--fork-first", action="store_true", help="reverse the starting side on each seed")
     p.add_argument("--alloc-frames", type=int, default=240, help="length of the late allocation window, alloc only")
     p.add_argument("--passes", type=int, default=15, help="additional create/first samples, mix only")
@@ -88,9 +91,11 @@ def arguments():
             "use --alloc-frames with alloc and a positive window")
     require(a.mode != "pairs" or not a.fork_first, "pairs already alternates within each launch")
     require(a.mode in ("mix", "alloc") or a.settle is None, "use --settle with mix or alloc")
-    require(a.mode == "mix" or a.settle != "paced", "use paced only with mix")
+    require(a.mode == "mix" or a.settle not in ("paced", *WARMED), "paced and long warmups require mix")
     if a.mode in ("mix", "alloc") and a.settle is None:
         a.settle = "fixed"
+    if a.mode == "mix":
+        a.jit = True
     require(a.mode not in ("mix", "alloc") or a.frames == 240, "the mix series uses 240 timed frames")
     require(a.passes >= 0, "passes cannot be negative")
     if a.mode in ("mix", "pairs", "alloc"):
@@ -235,6 +240,8 @@ def scenarios(a):
                         args["ALLOC_FRAMES"] = a.alloc_frames
                 if mode == "mix" and getattr(a, "settle", None):
                     args["SETTLE"] = a.settle
+                if a.mode == "mix" and getattr(a, "jit", False):
+                    args["JIT"] = 1
                 if a.mode == "mix" and a.passes:
                     args["CREATE_PASSES"] = a.passes
                 if mode == "mix" and getattr(a, "samples", False):
@@ -365,13 +372,57 @@ def check_samples(headers, values, passes):
         matches("create_first_repeat_p95_us", p95(total))
 
 
+def verify_jit(headers, args, values):
+    """Keep every observation. A nonzero delta is evidence, not a reason to drop a run."""
+    prefixes = ("process_jit_", "steady_jit_", "repeat_jit_")
+    observed = {key for key in values if key.startswith(prefixes)}
+    if args.get("JIT") is None:
+        require("jit" not in headers and not observed, "unexpected JIT observation")
+        return
+    require(args["JIT"] == "1" and headers.get("jit") == ["process"], "missing process JIT observation")
+    expected = {"process_jit_initial_n", "process_jit_initial_100ns"}
+    phases = ("steady", "repeat") if "CREATE_PASSES" in args else ("steady",)
+    for phase in phases:
+        expected.update(phase + "_jit_" + suffix
+                        for suffix in ("start_n", "start_100ns", "end_n", "end_100ns", "n", "us"))
+    require(observed == expected, "unexpected JIT fields")
+    if args["BACKEND"] != "CoreCLR":
+        require(all(values[k] == -1 for k in expected), "JIT observation on unsupported runtime")
+        return
+    last = [values["process_jit_initial_" + unit] for unit in ("n", "100ns")]
+    require(all(x > 0 and x == int(x) for x in last), "inactive CoreCLR process JIT counters")
+    for phase in phases:
+        for i, (unit, field, scale) in enumerate((("n", "n", 1), ("100ns", "us", 10))):
+            prefix = phase + "_jit_"
+            a, b = values[prefix + "start_" + unit], values[prefix + "end_" + unit]
+            require(last[i] <= a <= b and a == int(a) and b == int(b), "invalid process JIT counter")
+            require(values[prefix + field] == (b - a) / scale, "inconsistent process JIT delta")
+            last[i] = b
+
+
+def verify_warm_series(args, values):
+    expected = {"warm_ticks", "warm_cleanup_ticks", "warm_simulated_s", "warm_wall_us",
+                "warm_check", "warm_overlaps"}
+    active = args.get("SETTLE") in WARMED
+    require({k for k in values if k.startswith("warm_")} == (expected if active else set()),
+            "unexpected active warm series")
+    if active:
+        require(args.get("JIT") == "1" and "ALLOC" not in args, "invalid long warmup configuration")
+        require(values["warm_ticks"] == 4096 and values["warm_cleanup_ticks"] == 8 and
+                values["warm_overlaps"] == 0, "unexpected active warm updates")
+        require(abs(values["warm_simulated_s"] - 4096 / 60) <= 4096e-6, "unexpected warm simulation time")
+        require(1e6 < values["warm_wall_us"] <= values["steady_wall_before_us"], "unexpected warm duration")
+
+
 def verify_settle(headers, args, values):
     """A stopped main thread adds no PlayerLoop updates. Check actual markers, not just simulated time."""
+    verify_jit(headers, args, values)
+    verify_warm_series(args, values)
     settle = args.get("SETTLE")
     if settle is None:
         require("settle" not in headers, "unexpected wait policy")
         return  # Earlier players reported simulated frames only.
-    require(settle in ("fixed", "continuous", "legacy", "paced") and headers.get("settle") == [settle],
+    require(settle in SETTLE and headers.get("settle") == [settle],
             "unexpected wait policy")
     paused = values["steady_paused_frames"]
     require(int(paused) == paused and paused >= 0 and values["steady_ticks_before"] == 330 + paused,
@@ -380,7 +431,7 @@ def verify_settle(headers, args, values):
     require(settle == "continuous" or values["steady_wall_before_us"] >= 2e6,
             "measurement began before the specified minimum wait")
     require(values["steady_process_cycles"] > 0 and values["steady_wall_med_us"] > 0, "missing process timings")
-    if settle == "paced":
+    if settle in ("paced", "warmed-paced"):
         require(values["steady_wall_med_us"] >= 12000, "missing frame spacing")
     if "SAMPLES" in args:
         require("samples_steady_wall_us" in headers, "missing wall time samples")
@@ -396,7 +447,7 @@ def parse(path, args, settings=None, *, small_control=False):
             if r[0] == "#dump":
                 dumps.append(tuple(r[1:]))
             elif r[0].startswith("#"):
-                if r[0].startswith("#samples_") or r[0] in ("#binding", "#settle"):
+                if r[0].startswith("#samples_") or r[0] in ("#binding", "#settle", "#jit"):
                     require(r[0][1:] not in headers, f"duplicate raw series {r[0]}")
                 headers[r[0][1:]] = r[1:]
             else:
@@ -506,11 +557,13 @@ def verify_snapshots(out, group, entries, mode):
         require(not rd and not td, "unexpected memory snapshots")
         return []
     phases = {"30", "end", "steady"} if mode == "mix" else {"30", "end"}
+    if "warm_ticks" in ref[row, count]:
+        phases.add("warm")
     require(sorted(rd) == sorted(td) and len(rd) == len(phases) and {d[2] for d in rd} == phases,
             f"snapshot coverage for {group}")
     a, b = ref[row, count], test[row, count]
     for field in ("check30", "check_end", "check_repeat", "overlaps", "overlaps_late",
-                  "late_active", "callback_count"):
+                  "late_active", "callback_count", "warm_check", "warm_ticks", "warm_cleanup_ticks"):
         if field in a or field in b:
             require(a[field] == b[field], f"{field} differs for {group}")
     checks = []
