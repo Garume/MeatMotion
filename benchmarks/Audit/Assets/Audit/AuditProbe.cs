@@ -1705,16 +1705,22 @@ namespace Audit
                 int threshold0 = MeatMotion.Bulk.BulkExperiments.RunThreshold, batch0 = MeatMotion.Bulk.BulkExperiments.JobBatchSize;
                 int thresholdA = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BASE_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 int thresholdB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+                bool group0 = MeatMotion.Bulk.BulkExperiments.GroupJobs;
+                bool groupA = Environment.GetEnvironmentVariable("AUDIT_AB_GROUP_A") != "0";
+                bool groupB = Environment.GetEnvironmentVariable("AUDIT_AB_GROUP_B") != "0";
+                int batchA = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BASE_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 int batchB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 csv.Append("#ab,threshold=").Append(thresholdB).Append(",batch=").Append(batchB)
-                    .Append(",base_threshold=").Append(thresholdA).Append(",blocks=64\n");
+                    .Append(",base_threshold=").Append(thresholdA).Append(",base_batch=").Append(batchA)
+                    .Append(",group_a=").Append(groupA ? 1 : 0).Append(",group_b=").Append(groupB ? 1 : 0).Append(",blocks=64\n");
                 var ta = new List<double>();
                 var tb = new List<double>();
                 for (int bi = 0; bi < 64; bi++)
                 {
                     bool on = bi % 4 == 1 || bi % 4 == 2;
                     MeatMotion.Bulk.BulkExperiments.RunThreshold = on ? thresholdB : thresholdA;
-                    MeatMotion.Bulk.BulkExperiments.JobBatchSize = on ? batchB : batch0;
+                    MeatMotion.Bulk.BulkExperiments.JobBatchSize = on ? batchB : batchA;
+                    MeatMotion.Bulk.BulkExperiments.GroupJobs = on ? groupB : groupA;
                     for (int f = 0; f < 8; f++)
                     {
                         long c = loopCalls;
@@ -1730,6 +1736,7 @@ namespace Audit
                 }
                 MeatMotion.Bulk.BulkExperiments.RunThreshold = threshold0;
                 MeatMotion.Bulk.BulkExperiments.JobBatchSize = batch0;
+                MeatMotion.Bulk.BulkExperiments.GroupJobs = group0;
                 if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in the A/B frames (").Append(missedMarkers).Append(")\n"); missedMarkers = 0; }
                 ta.Sort();
                 tb.Sort();

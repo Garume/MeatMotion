@@ -16,7 +16,7 @@ namespace MeatMotion.Bulk
     internal interface IUpdateRunner
     {
         int Count { get; }
-        JobHandle ScheduleUpdate(in MotionUpdateFrame frame);
+        unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame, NumericGroups* groups);
         void FinalizeEvaluation();
         void ApplyUpdate(ulong order);
         void DiscardUpdate(ulong order);
@@ -71,34 +71,62 @@ namespace MeatMotion.Bulk
             return SingleGroupLimit;
         }
 
-        public static void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
+        public static unsafe void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
         {
             if (runners.IsEmpty) return;
             int inlineLimit = GetInlineLimit(runners, out bool overlap);
             var frame = new MotionUpdateFrame(++updateOrder, time, unscaledTime, realtime, overlap, inlineLimit);
-            NativeList<JobHandle> jobs = default;
             try
             {
-                foreach (var runner in runners)
-                {
-                    var job = runner.ScheduleUpdate(in frame);
-                    if (job.Equals(default(JobHandle))) continue;
-                    if (!jobs.IsCreated) jobs = new NativeList<JobHandle>(runners.Length, Allocator.Temp);
-                    jobs.AddNoResize(job);
-                }
-
-                if (jobs.IsCreated)
-                {
-                    JobHandle.CompleteAll(jobs.AsArray());
-                    // Compact all storages before a callback can reset or update another runner.
-                    foreach (var runner in runners) runner.FinalizeEvaluation();
-                }
+                bool groupJobs = inlineLimit == SmallGroupLimit;
+#if MEATMOTION_BULK_DIAGNOSTICS
+                groupJobs &= BulkExperiments.GroupJobs;
+#endif
+                if (groupJobs)
+                    EvaluateTogether(runners, in frame);
+                else
+                    Evaluate(runners, in frame, null);
                 foreach (var runner in runners) runner.ApplyUpdate(frame.Order);
             }
             catch
             {
                 foreach (var runner in runners) runner.DiscardUpdate(frame.Order);
                 throw;
+            }
+        }
+
+        // Do not keep the stack storage across callbacks, which may start a nested update.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static unsafe void EvaluateTogether(ReadOnlySpan<IUpdateRunner> runners, in MotionUpdateFrame frame)
+        {
+            var entries = stackalloc NumericGroups.Entry[NumericGroups.Capacity];
+            var jobs = stackalloc ulong[NumericGroups.Capacity * NumericGroups.Stride];
+            var groups = new NumericGroups { Entries = entries, Payloads = jobs };
+            Evaluate(runners, in frame, &groups);
+        }
+
+        static unsafe void Evaluate(ReadOnlySpan<IUpdateRunner> runners, in MotionUpdateFrame frame, NumericGroups* groups)
+        {
+            NativeList<JobHandle> jobs = default;
+            try
+            {
+                foreach (var runner in runners)
+                {
+                    var job = runner.ScheduleUpdate(in frame, groups);
+                    if (job.Equals(default(JobHandle))) continue;
+                    if (!jobs.IsCreated) jobs = new NativeList<JobHandle>(runners.Length, Allocator.Temp);
+                    jobs.AddNoResize(job);
+                }
+
+                bool grouped = groups != null && groups->Length > 0;
+                // The pointers in the grouped job only live until EvaluateTogether returns.
+                // All input arrays stay pinned until the last job has finished.
+                if (grouped) groups->Schedule().Complete();
+                if (jobs.IsCreated) JobHandle.CompleteAll(jobs.AsArray());
+                if (grouped || jobs.IsCreated)
+                {
+                    foreach (var runner in runners) runner.FinalizeEvaluation();
+                }
             }
             finally
             {
@@ -164,7 +192,7 @@ namespace MeatMotion.Bulk
             return Math.Max(MinBatchSize, Math.Min(cap, count / (2 * workers)));
         }
 
-        public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame)
+        public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame, NumericGroups* groups)
         {
             // A nested update replaces output from the outer update's finished jobs.
             DiscardPendingUpdate();
@@ -192,6 +220,7 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
+            if (groups != null && groups->TryAdd(ref job, Adapter, count)) return default;
             batchJob = job.Schedule(count, BatchSize(count, true));
             return batchJob;
         }

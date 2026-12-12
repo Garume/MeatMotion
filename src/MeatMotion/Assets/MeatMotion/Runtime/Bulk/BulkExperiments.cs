@@ -17,6 +17,11 @@ namespace MeatMotion.Bulk
         /// Rows per job batch (IJobParallelFor innerloopBatchCount). 0 selects a size based on available parallelism.
         /// </summary>
         public static int JobBatchSize = 0;
+
+        /// <summary>
+        /// Combine scheduled numeric groups into one parallel job.
+        /// </summary>
+        public static bool GroupJobs = true;
     }
 }
 #endif
