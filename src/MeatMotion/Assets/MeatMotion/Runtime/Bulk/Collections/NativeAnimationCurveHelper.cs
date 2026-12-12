@@ -30,6 +30,15 @@ namespace MeatMotion.Bulk.Collections
             1, -2, 1
         );
 
+        // Unity usually supplies increasing key times. Keep the sort for ties,
+        // unordered input and NaNs, where it can affect which interval is chosen.
+        internal static bool IsIncreasing(Keyframe* keys, int length)
+        {
+            for (int i = 1; i < length; i++)
+                if (!(keys[i - 1].time < keys[i].time)) return false;
+            return true;
+        }
+
         [BurstCompile]
         public static float Evaluate(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time)
         {
@@ -150,19 +159,6 @@ namespace MeatMotion.Bulk.Collections
             return math.dot(powerSeries, curveMatrix);
         }
 
-        static float DeCasteljauBezier(int degree, float4 coords, float t)
-        {
-            float one_t = 1 - t;
-            for (int k = 1; k <= degree; k++)
-            {
-                for (int i = 0; i <= (degree - k); i++)
-                {
-                    coords[i] = one_t * coords[i] + t * coords[i + 1];
-                }
-            }
-            return coords[0];
-        }
-
         static void GetTWithBisectionMethod(float time, in float4 curveXCoords, ref float t, ref float tBottom, ref float tTop, ref float diff)
         {
             const float accuracy = 0.0000001f;
@@ -184,18 +180,10 @@ namespace MeatMotion.Bulk.Collections
             const int maxIterationCount = 20;
             int iterationCount = 0;
 
-            float4 primeCoords = default;
-            for (int i = 0; i < 3; i++)
-            {
-                primeCoords[i] = (xCoords[i + 1] - xCoords[i]) * 3;
-            }
-            float4 primePrimeCoords = default;
-            for (int i = 0; i < 2; i++)
-            {
-                primePrimeCoords[i] = (primeCoords[i + 1] - primeCoords[i]) * 2;
-            }
-
-            float3 curvePrimeCoords = math.mul(curveMatrixPrime, primeCoords.xyz);
+            // A cubic has a quadratic first derivative and a linear second derivative.
+            float3 primeCoords = (xCoords.yzw - xCoords.xyz) * 3f;
+            float2 primePrimeCoords = (primeCoords.yz - primeCoords.xy) * 2f;
+            float3 curvePrimeCoords = math.mul(curveMatrixPrime, primeCoords);
             while (diff > accuracy && iterationCount < maxIterationCount)
             {
                 iterationCount++;
@@ -212,11 +200,11 @@ namespace MeatMotion.Bulk.Collections
             }
         }
 
-        static float UseNewtonMethod(float4 curveCoords, float coord, float t, float3 curvePrimeCoords, float4 primePrimeCoords, out float coordAtT)
+        static float UseNewtonMethod(float4 curveCoords, float coord, float t, float3 curvePrimeCoords, float2 primePrimeCoords, out float coordAtT)
         {
             coordAtT = CubicBezier(in curveCoords, t);
             float coordPrimeAtT = CubicBezier(in curvePrimeCoords, t);
-            float coordPrimePrimeAtT = DeCasteljauBezier(1, primePrimeCoords, t);
+            float coordPrimePrimeAtT = (1f - t) * primePrimeCoords.x + t * primePrimeCoords.y;
             float coordAtTMinusCoord = coordAtT - coord;
             float fAtT = coordAtTMinusCoord * coordPrimeAtT;
             float fPrimeAtT = coordAtTMinusCoord * coordPrimePrimeAtT + coordPrimeAtT * coordPrimeAtT;

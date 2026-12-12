@@ -9,6 +9,22 @@ namespace MeatMotion.Bulk.Tests.Runtime
 {
     public class NativeAnimationCurveTest
     {
+        [Test]
+        public unsafe void OnlyStrictlyIncreasingKeyTimesCanSkipSorting()
+        {
+            Keyframe* keys = stackalloc Keyframe[3];
+            keys[0] = new Keyframe(-1f, 0f);
+            keys[1] = new Keyframe(0f, 0.5f);
+            keys[2] = new Keyframe(0.1f, 1f);
+            Assert.That(NativeAnimationCurveHelper.IsIncreasing(keys, 3), Is.True);
+
+            foreach (float time in new[] { 0f, -0f, -0.1f, float.NaN })
+            {
+                keys[2].time = time;
+                Assert.That(NativeAnimationCurveHelper.IsIncreasing(keys, 3), Is.False);
+            }
+        }
+
         [TestCase(WrapMode.ClampForever)]
         [TestCase(WrapMode.Loop)]
         [TestCase(WrapMode.PingPong)]

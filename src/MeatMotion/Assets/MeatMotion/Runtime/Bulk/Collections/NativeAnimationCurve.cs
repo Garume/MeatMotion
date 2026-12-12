@@ -30,8 +30,9 @@ namespace MeatMotion.Bulk.Collections
             keys.Resize(l, NativeArrayOptions.UninitializedMemory);
             if (l > 0)
             {
-                animationCurve.GetKeys(new Span<Keyframe>(keys.GetUnsafePtr(), l));
-                if (l > 1) keys.Sort(default(KeyframeComparer));
+                var ptr = (Keyframe*)keys.GetUnsafePtr();
+                animationCurve.GetKeys(new Span<Keyframe>(ptr, l));
+                if (!NativeAnimationCurveHelper.IsIncreasing(ptr, l)) keys.Sort(default(KeyframeComparer));
             }
             preWrapMode = animationCurve.preWrapMode;
             postWrapMode = animationCurve.postWrapMode;
