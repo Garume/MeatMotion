@@ -56,7 +56,6 @@ namespace MeatMotion.Bulk
         static int GetInlineLimit(ReadOnlySpan<IUpdateRunner> runners, out bool canOverlap)
         {
             canOverlap = false;
-            if (runners.Length < 2) return SingleGroupLimit;
             double total = 0;
             int groups = 0;
             foreach (var runner in runners)
@@ -68,7 +67,15 @@ namespace MeatMotion.Bulk
                 if (count > SmallGroupLimit) groups++;
                 if (groups > 1 && total > CombinedLimit) return SmallGroupLimit;
             }
-            return SingleGroupLimit;
+            // Waking a large worker pool has a higher fixed cost. Allow more work
+            // to stay on this thread as the pool grows, up to the limits above.
+            // Skip the native query when the outcome is independent of pool size.
+            if (total <= 1024 || (runners.Length == 1 && total > SingleGroupLimit)) return SingleGroupLimit;
+            int workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+            if (workers <= 0) return SingleGroupLimit;
+            int allowance = workers * 128;
+            if (groups > 1 && total > 1536 + allowance) return SmallGroupLimit;
+            return Math.Min(SingleGroupLimit, 1024 + allowance);
         }
 
         public static unsafe void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
