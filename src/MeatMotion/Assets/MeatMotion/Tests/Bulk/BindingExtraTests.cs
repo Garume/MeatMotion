@@ -2,15 +2,51 @@ using NUnit.Framework;
 
 namespace MeatMotion.Bulk.Tests.Runtime
 {
-    // The bulk fork keeps a binding's second and third state in a separate column, made by the first motion bound
-    // with two or three states. Every state must reach its setter through updates, Complete, SetTime and the swaps of
-    // compaction, in the inline path and in jobs.
+    // Extra states must survive updates, Complete, SetTime and compaction both inline and in jobs.
     public class BindingExtraTests
     {
         sealed class Box { public float V; public int Calls; }
 
+        [Test]
+        public void CreatingTheFirstThreeStateBindingInsideASetterRefreshesTheColumns()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var first = new Box();
+            var second = new Box();
+            var third = new Box();
+            MotionHandle added = default;
+            try
+            {
+                var builder = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler).WithImmediateBind(false);
+                builder.Bind(first, second, (value, a, b) =>
+                {
+                    if (++a.Calls > 1) return;
+                    added = builder.Bind(first, second, third, static (v, x, y, z) =>
+                    {
+                        z.Calls++;
+                        z.V = v + x.V + y.V;
+                    });
+                });
+                builder.Bind(first, second, static (v, a, b) => { a.V = v; b.V = v * 2; b.Calls++; });
+                dispatcher.Update(0.25);
+                Assert.That(third.Calls, Is.Zero);
+                Assert.That(second.Calls, Is.EqualTo(1));
+                dispatcher.Update(0.25);
+                Assert.That(third.Calls, Is.EqualTo(1));
+                Assert.That(third.V, Is.EqualTo(1.75f));
+                added.Cancel();
+                dispatcher.Update(0.125);
+                var reused = builder.Bind(first, second, static (v, a, b) => b.V = v);
+                var extra = MotionManager.GetBindingExtra(reused);
+                Assert.That(extra.State1, Is.SameAs(second));
+                Assert.That(extra.State2, Is.Null);
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [TestCase(40)]
         [TestCase(1500)]
+        [TestCase(4097)]
         public void TwoAndThreeStates_ReachTheSetter(int count)
         {
             var dispatcher = new ManualMotionDispatcher();

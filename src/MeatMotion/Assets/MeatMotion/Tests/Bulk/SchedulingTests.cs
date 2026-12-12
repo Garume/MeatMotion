@@ -53,6 +53,74 @@ namespace MeatMotion.Bulk.Tests.Runtime
             finally { dispatcher.Reset(); }
         }
 
+        [Test]
+        public void UnevenGroupsShareAFrameWithoutSharingValuesOrCallbacks()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var handles = new System.Collections.Generic.List<MotionHandle>();
+            var checks = new System.Collections.Generic.List<System.Action>();
+            int next = 0, outOfOrder = 0, completed = 0, cancels = 0;
+            try
+            {
+                void Add<TValue, TOptions, TAdapter>(int count,
+                    System.Func<int, MotionBuilder<TValue, TOptions, TAdapter>> create,
+                    System.Func<int, TValue> expected)
+                    where TValue : unmanaged
+                    where TOptions : unmanaged, IMotionOptions
+                    where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+                {
+                    int start = handles.Count;
+                    var results = new TValue[count];
+                    var writes = new int[count];
+                    for (int i = 0; i < count; ++i)
+                    {
+                        int slot = i;
+                        handles.Add(create(i).WithScheduler(dispatcher.Scheduler).WithImmediateBind(false)
+                            .WithOnComplete(() => completed++).WithOnCancel(() => cancels++)
+                            .Bind(value =>
+                            {
+                                if (++writes[slot] == 1 && next++ != start + slot) ++outOfOrder;
+                                results[slot] = value;
+                            }));
+                    }
+                    checks.Add(() =>
+                    {
+                        for (int i = 0; i < count; ++i)
+                        {
+                            if (writes[i] != 1 || !results[i].Equals(expected(i)))
+                                Assert.Fail($"{typeof(TAdapter).Name}[{i}] wrote {results[i]} {writes[i]} times");
+                        }
+                    });
+                }
+
+                Add(365, i => LMotion.Create(i * 1f, i + 4f, 1f), i => i + 2f);
+                Add(341, i => LMotion.Create(i * 1d, i + 6d, 1f), i => i + 3d);
+                Add(357, i => LMotion.Create(i, i + 8, 1f), i => i + 4);
+                Add(293, i => LMotion.Create(i * 1L, i + 10L, 1f), i => i + 5L);
+                Add(403, i => LMotion.Create(Vector2.zero, Vector2.one * (2 * i), 1f), i => Vector2.one * i);
+                Add(335, i => LMotion.Create(Vector3.zero, Vector3.up * (2 * i), 1f), i => Vector3.up * i);
+                Add(329, i => LMotion.Create(Vector4.zero, Vector4.one * (2 * i), 1f), i => Vector4.one * i);
+                Add(322, _ => LMotion.Create(Quaternion.identity, Quaternion.identity, 1f), _ => Quaternion.identity);
+                Add(307, _ => LMotion.Create(Color.black, Color.white, 1f), _ => Color.gray);
+                Add(364, i => LMotion.Create(default(Rect), new Rect(2, 4, 6, i * 2), 1f), i => new Rect(1, 2, 3, i));
+                // A distinct, stateful adapter follows the numeric groups.
+                Add(271, i => LMotion.Punch.Create(i * 1f, 0f, 1f), i => i * 1f);
+
+                dispatcher.Update(0.5);
+                foreach (var check in checks) check();
+                Assert.That(next, Is.EqualTo(handles.Count));
+                Assert.That(outOfOrder, Is.Zero);
+                for (int i = 0; i < handles.Count; i += 5) handles[i].Cancel();
+                dispatcher.Update(0.25);
+                dispatcher.Update(0.25);
+                dispatcher.Update(0.125);
+                Assert.That(cancels, Is.EqualTo((handles.Count + 4) / 5));
+                Assert.That(completed, Is.EqualTo(handles.Count - cancels));
+                foreach (var handle in handles) Assert.That(handle.IsValid(), Is.False);
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [TestCase(5)]
         [TestCase(3073)]
         public void WholeGroupCanBeRecreatedFromAnEarlierRunner(int count)
