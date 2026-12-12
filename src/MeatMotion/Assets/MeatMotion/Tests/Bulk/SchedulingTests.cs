@@ -121,6 +121,65 @@ namespace MeatMotion.Bulk.Tests.Runtime
             finally { dispatcher.Reset(); }
         }
 
+        [Test]
+        public void MixedEasesKeepSetterOrderAfterCompactionGrowthAndReset()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var handles = new System.Collections.Generic.List<MotionHandle>();
+            var dense = new System.Collections.Generic.List<int>();
+            var writes = new System.Collections.Generic.List<int>();
+            var removed = new System.Collections.Generic.List<int>();
+            try
+            {
+                void Add(int count)
+                {
+                    for (int k = 0; k < count; ++k)
+                    {
+                        int id = handles.Count;
+                        dense.Add(id);
+                        handles.Add(LMotion.Create(0f, 1f, 10f)
+                            .WithScheduler(dispatcher.Scheduler)
+                            .WithEase((Ease)((id * 17) % (int)Ease.CustomAnimationCurve))
+                            .WithImmediateBind(false).Bind(_ => writes.Add(id)));
+                    }
+                }
+
+                void Tick()
+                {
+                    writes.Clear();
+                    dispatcher.Update(0.125);
+                    Assert.That(writes, Is.EqualTo(dense));
+                }
+
+                Add(773);
+                Tick();
+                for (int turn = 0; turn < 6; ++turn)
+                {
+                    removed.Clear();
+                    for (int i = 3; i < dense.Count; i += 11) removed.Add(dense[i]);
+                    // Cancellation order is deliberately different from dense order.
+                    for (int i = removed.Count - 1; i >= 0; i--) handles[removed[i]].Cancel();
+                    foreach (int id in removed)
+                    {
+                        int index = dense.IndexOf(id);
+                        dense[index] = dense[dense.Count - 1];
+                        dense.RemoveAt(dense.Count - 1);
+                    }
+                    Tick();
+                    Add(removed.Count + 1);
+                    Tick();
+                    Tick();
+                }
+
+                dispatcher.Reset();
+                int reusedCount = dense.Count;
+                dense.Clear();
+                Add(reusedCount);
+                Tick();
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [TestCase(5)]
         [TestCase(3073)]
         public void WholeGroupCanBeRecreatedFromAnEarlierRunner(int count)

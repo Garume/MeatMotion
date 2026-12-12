@@ -149,6 +149,7 @@ namespace MeatMotion.Bulk
         double prevUnscaledTime;
         double prevRealtime;
         ulong currentUpdate;
+        InlineEvaluation.EaseOrder evaluationOrder;
 
         NativeArray<TValue> batchOutput;
         NativeList<int> batchCompletedIndices;
@@ -200,6 +201,7 @@ namespace MeatMotion.Bulk
             var count = storage.Count;
             if (count == 0)
             {
+                evaluationOrder.Reset();
                 storage.ReleaseUpdateBuffers();
                 return default;
             }
@@ -311,7 +313,17 @@ namespace MeatMotion.Bulk
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
                 if (schedule) job.Schedule(count, BatchSize(count, false)).Complete();
-                else if (Adapter != InlineEvaluation.Kind.Other) InlineEvaluation.Run(&job, count, Adapter);
+                else if (Adapter != InlineEvaluation.Kind.Other)
+                {
+                    fixed (ushort* order = evaluationOrder.Get(corePtr, count, storage.LayoutVersion))
+                    {
+                        InlineEvaluation.Run(&job, count, Adapter, order);
+                        // Swap removal changes the dense order. Preserve the old removal
+                        // sequence when only a subset of the group was retired.
+                        if (order != null && completedIndices.Length > 1 && completedIndices.Length < count)
+                            completedIndices.AsArray().Sort();
+                    }
+                }
                 else job.Run(count);
             }
 
@@ -464,6 +476,7 @@ namespace MeatMotion.Bulk
             prevTime = time;
             prevUnscaledTime = unscaledTime;
             prevRealtime = realtime;
+            evaluationOrder.Reset();
             storage.Reset();
         }
     }

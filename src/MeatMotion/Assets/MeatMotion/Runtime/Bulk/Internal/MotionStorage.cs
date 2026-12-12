@@ -91,6 +91,7 @@ namespace MeatMotion.Bulk
         int customEaseCount;
         int resetVersion;
         int layoutVersion;
+        internal int LayoutVersion => layoutVersion;
         int dispatchVersion;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
