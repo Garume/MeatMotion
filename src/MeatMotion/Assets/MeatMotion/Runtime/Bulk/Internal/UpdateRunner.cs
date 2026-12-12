@@ -15,6 +15,7 @@ namespace MeatMotion.Bulk
 {
     internal interface IUpdateRunner
     {
+        int Count { get; }
         JobHandle ScheduleUpdate(in MotionUpdateFrame frame);
         void FinalizeEvaluation();
         void ApplyUpdate(ulong order);
@@ -29,26 +30,52 @@ namespace MeatMotion.Bulk
         public readonly double UnscaledTime;
         public readonly double Realtime;
         public readonly bool CanOverlap;
+        public readonly int InlineLimit;
 
-        public MotionUpdateFrame(ulong order, double time, double unscaledTime, double realtime, bool canOverlap)
+        public MotionUpdateFrame(ulong order, double time, double unscaledTime, double realtime, bool canOverlap, int inlineLimit)
         {
             Order = order;
             Time = time;
             UnscaledTime = unscaledTime;
             Realtime = realtime;
             CanOverlap = canOverlap;
+            InlineLimit = inlineLimit;
         }
     }
 
     internal static class MotionUpdateBatch
     {
+        // A single parallel job pays for waking workers and waiting for completion.
+        // Concurrent jobs share that cost, so consider all active types in the same tick.
+        const int SingleGroupLimit = 2048;
+        const int CombinedLimit = 3072;
+        const int SmallGroupLimit = 256;
+
         [ThreadStatic]
         static ulong updateOrder;
+
+        static int GetInlineLimit(ReadOnlySpan<IUpdateRunner> runners, out bool canOverlap)
+        {
+            canOverlap = false;
+            if (runners.Length < 2) return SingleGroupLimit;
+            int total = 0, groups = 0;
+            foreach (var runner in runners)
+            {
+                int count = runner.Count;
+                if (count == 0) continue;
+                if (total != 0) canOverlap = true;
+                total += count;
+                if (count > SmallGroupLimit) groups++;
+                if (groups > 1 && total > CombinedLimit) return SmallGroupLimit;
+            }
+            return SingleGroupLimit;
+        }
 
         public static void Update(ReadOnlySpan<IUpdateRunner> runners, double time, double unscaledTime, double realtime)
         {
             if (runners.IsEmpty) return;
-            var frame = new MotionUpdateFrame(++updateOrder, time, unscaledTime, realtime, runners.Length > 1);
+            int inlineLimit = GetInlineLimit(runners, out bool overlap);
+            var frame = new MotionUpdateFrame(++updateOrder, time, unscaledTime, realtime, overlap, inlineLimit);
             NativeList<JobHandle> jobs = default;
             try
             {
@@ -87,7 +114,6 @@ namespace MeatMotion.Bulk
     {
         const int MinBatchSize = 16;
         static readonly InlineEvaluation.Kind Adapter = InlineEvaluation.Identify(typeof(MotionUpdateJob<TValue, TOptions, TAdapter>));
-        static readonly int InlineLimit = Adapter == InlineEvaluation.Kind.Other ? MinBatchSize : 1024;
 
         readonly MotionStorage<TValue, TOptions, TAdapter> storage;
 
@@ -113,18 +139,25 @@ namespace MeatMotion.Bulk
         }
 
         public MotionStorage<TValue, TOptions, TAdapter> Storage => storage;
-        // BulkExperiments.RunThreshold >= 0: every type runs on the main thread up to that many rows (custom eases
-        // included), instead of the rule above.
-        bool RequiresScheduling(int count) => count > MinBatchSize && (BulkExperiments.RunThreshold >= 0
-            ? count > BulkExperiments.RunThreshold
-            : count > InlineLimit || storage.HasCustomEase);
+        public int Count => storage.Count;
+
+        bool RequiresScheduling(int count, int inlineLimit)
+        {
+            if (count <= MinBatchSize) return false;
+#if MEATMOTION_BULK_DIAGNOSTICS
+            if (BulkExperiments.RunThreshold >= 0) return count > BulkExperiments.RunThreshold;
+#endif
+            return count > inlineLimit || Adapter == InlineEvaluation.Kind.Other || storage.HasCustomEase;
+        }
 
         // With only one runner, allow two chunks per worker for load balancing before capping the batch size.
         // Concurrent runners already offer the workers independent jobs, so avoid splitting those jobs too finely.
         static int BatchSize(int count, bool canOverlap)
         {
+#if MEATMOTION_BULK_DIAGNOSTICS
             int b = BulkExperiments.JobBatchSize;
             if (b > 0) return b;
+#endif
             int workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
             int cap = workers <= 8 ? 64 : 256;
             if (canOverlap || workers <= 1) return cap;
@@ -147,7 +180,7 @@ namespace MeatMotion.Bulk
             job.Output = batchOutput;
             var completedIndices = storage.GetUpdateCompletedIndices();
             job.CompletedIndexList = completedIndices.AsParallelWriter();
-            bool schedule = RequiresScheduling(count);
+            bool schedule = RequiresScheduling(count, frame.InlineLimit);
             if (!schedule || !frame.CanOverlap)
             {
                 EvaluateImmediately(job, count, schedule, completedIndices);

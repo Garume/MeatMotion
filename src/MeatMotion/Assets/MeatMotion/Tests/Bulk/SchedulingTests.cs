@@ -53,6 +53,47 @@ namespace MeatMotion.Bulk.Tests.Runtime
             finally { dispatcher.Reset(); }
         }
 
+        [TestCase(5)]
+        [TestCase(3073)]
+        public void WholeGroupCanBeRecreatedFromAnEarlierRunner(int count)
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            bool replace = false;
+            float value = -1f;
+            int completed = 0;
+            try
+            {
+                var scheduler = dispatcher.Scheduler;
+                var original = new MotionHandle[count];
+                var curve = AnimationCurve.Linear(0f, 0f, 1f, 1f);
+                LMotion.Create(Vector3.zero, Vector3.one, 10f).WithScheduler(scheduler)
+                    .WithImmediateBind(false).Bind(_ =>
+                    {
+                        if (!replace) return;
+                        replace = false;
+                        LMotion.Create(0f, 1f, 1f).WithScheduler(scheduler).WithEase(curve)
+                            .WithImmediateBind(false).Bind(v => value = v);
+                    });
+                for (int i = 0; i < count; i++)
+                {
+                    var builder = LMotion.Create(0f, 1f, 1f).WithScheduler(scheduler)
+                        .WithOnComplete(() => completed++);
+                    if (i == 0) builder = builder.WithEase(curve);
+                    original[i] = builder.RunWithoutBinding();
+                }
+                dispatcher.Update(1.0);
+                Assert.That(completed, Is.EqualTo(count));
+                replace = true;
+                dispatcher.Update(0.125);
+                foreach (var handle in original) Assert.That(handle.IsValid(), Is.False);
+                Assert.That(value, Is.EqualTo(-1f));
+                dispatcher.Update(0.5);
+                Assert.That(value, Is.EqualTo(0.5f).Within(0.00001f));
+                Assert.That(completed, Is.EqualTo(count));
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [TestCase(16)]
         [TestCase(17)]
         [TestCase(511)]
@@ -60,6 +101,10 @@ namespace MeatMotion.Bulk.Tests.Runtime
         [TestCase(513)]
         [TestCase(1024)]
         [TestCase(1025)]
+        [TestCase(1536)]
+        [TestCase(1537)]
+        [TestCase(2048)]
+        [TestCase(2049)]
         [TestCase(3001)]
         public void MixedRunnersPreserveValuesAndCallbacksAsCountsChange(int count)
         {

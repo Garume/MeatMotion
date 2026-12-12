@@ -705,6 +705,41 @@ namespace Audit
             public override void Restart() { foreach (var t in M) { t.F = 0; t.V2 = default; t.V3 = default; t.V4 = default; t.C = default; t.Q = default; } }
         }
 
+        sealed class CurveMix : MixSeeded
+        {
+            AnimationCurve[] curves;
+            public CurveMix() => Types = 1;
+
+            public override void Prepare()
+            {
+                base.Prepare();
+                // Take real managed curve snapshots when binding. Prepare the source assets
+                // outside the timer, just as a component reuses curves set in the inspector.
+                var rng = new System.Random(InputSeed);
+                curves = new AnimationCurve[31];
+                for (int i = 0; i < curves.Length; i++)
+                {
+                    var keys = new Keyframe[2 + rng.Next(10)];
+                    for (int k = 0; k < keys.Length; k++)
+                    {
+                        float t = (float)k / (keys.Length - 1);
+                        float v = k == 0 || k == keys.Length - 1 ? t : (float)rng.NextDouble();
+                        keys[k] = new Keyframe(t, v, (float)rng.NextDouble(), (float)rng.NextDouble())
+                        {
+                            weightedMode = i % 2 == 0 ? WeightedMode.None : WeightedMode.Both,
+                            inWeight = 0.2f, outWeight = 0.4f
+                        };
+                    }
+                    curves[i] = new AnimationCurve(keys);
+                }
+            }
+
+            public override void Create(Lib lib)
+            {
+                for (int i = 0; i < N; i++) lib.MixCurve(i, M[i], curves[table[i].Ease % curves.Length], in table[i]);
+            }
+        }
+
         sealed class StateMix : MixSeeded
         {
             public int States;
@@ -1197,6 +1232,7 @@ namespace Audit
                 Add(new MixSeeded { Types = 1 }, "mix50k-run-t1", mixN);
                 Add(new StateMix { States = 2 }, "mix-states-2", mixN);
                 Add(new StateMix { States = 3 }, "mix-states-3", mixN);
+                Add(new CurveMix(), "mix-curves", mixN);
                 // Disclosed only (not in run.sh): the recreating row with one type (float) or three (float, Vector3,
                 // Color), to tell which types a cost of the recreating row comes from.
                 Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", mixN);
@@ -1629,21 +1665,25 @@ namespace Audit
             ReportOverlaps(lib, w);
             if (missedMarkers > 0) { csv.Append("#error,").Append(w.Name).Append(": the player-loop markers did not run once per frame in ").Append(missedMarkers).Append(" frames\n"); missedMarkers = 0; }
             // AUDIT_AB=knobs (fork only): a bulk experiment against the fork itself in this process. After the steady
-            // frames, 160 blocks of 8 frames with MeatMotion.Bulk.BulkExperiments at its defaults (A) and at
+            // frames, 64 blocks of 8 frames. Even the last frame precedes the first 20s completion in a
+            // non-recreating mix (570 + 512 frames at 60 Hz). Use the configured baseline (A) and
             // AUDIT_AB_THRESHOLD / AUDIT_AB_BATCH (B), in the order ABBA, so a drift over the run counts the same for
             // both; each block's first frame is not timed (the knobs are read when an update starts).
             if (libName == "fork" && Environment.GetEnvironmentVariable("AUDIT_AB") == "knobs")
             {
+#if MEATMOTION_BULK_DIAGNOSTICS
                 int threshold0 = MeatMotion.Bulk.BulkExperiments.RunThreshold, batch0 = MeatMotion.Bulk.BulkExperiments.JobBatchSize;
+                int thresholdA = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BASE_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 int thresholdB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") ?? threshold0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 int batchB = int.Parse(Environment.GetEnvironmentVariable("AUDIT_AB_BATCH") ?? batch0.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-                csv.Append("#ab,threshold=").Append(thresholdB).Append(",batch=").Append(batchB).Append('\n');
+                csv.Append("#ab,threshold=").Append(thresholdB).Append(",batch=").Append(batchB)
+                    .Append(",base_threshold=").Append(thresholdA).Append(",blocks=64\n");
                 var ta = new List<double>();
                 var tb = new List<double>();
-                for (int bi = 0; bi < 160; bi++)
+                for (int bi = 0; bi < 64; bi++)
                 {
                     bool on = bi % 4 == 1 || bi % 4 == 2;
-                    MeatMotion.Bulk.BulkExperiments.RunThreshold = on ? thresholdB : threshold0;
+                    MeatMotion.Bulk.BulkExperiments.RunThreshold = on ? thresholdB : thresholdA;
                     MeatMotion.Bulk.BulkExperiments.JobBatchSize = on ? batchB : batch0;
                     for (int f = 0; f < 8; f++)
                     {
@@ -1669,7 +1709,13 @@ namespace Audit
                 Row(w.Name, w.N, "ab_A_p95_us", ta[(int)Math.Ceiling(ta.Count * 0.95) - 1]);
                 Row(w.Name, w.N, "ab_B_p95_us", tb[(int)Math.Ceiling(tb.Count * 0.95) - 1]);
                 Row(w.Name, w.N, "ab_B_over_A", mb / ma);
+                int abActive = 0;
+                for (int i = 0; i < w.N; i++) if (lib.Active(i)) abActive++;
+                Row(w.Name, w.N, "ab_active", abActive);
                 Dump(w, "ab");
+#else
+                throw new InvalidOperationException("Scheduling experiments require MEATMOTION_BULK_DIAGNOSTICS.");
+#endif
             }
             Row(w.Name, w.N, "running_managed_B", Managed() - mBase);
             Row(w.Name, w.N, "running_private_B", Private() - pBase);

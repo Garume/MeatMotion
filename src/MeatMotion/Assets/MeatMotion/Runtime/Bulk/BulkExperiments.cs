@@ -1,3 +1,4 @@
+#if MEATMOTION_BULK_DIAGNOSTICS
 namespace MeatMotion.Bulk
 {
     /// <summary>
@@ -18,3 +19,4 @@ namespace MeatMotion.Bulk
         public static int JobBatchSize = 0;
     }
 }
+#endif

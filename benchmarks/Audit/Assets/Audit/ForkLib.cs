@@ -160,6 +160,15 @@ namespace Audit
         static readonly Action<float, MixTarget, Target> Scale = (v, t, s) => t.F = v * s.Value;
         static readonly Action<float, MixTarget, Target, Target> ScaleOffset = (v, t, s, o) => t.F = v * s.Value + o.Value;
 
+        public override void MixCurve(int slot, MixTarget target, AnimationCurve curve, in MixSpec s)
+        {
+            var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(curve);
+            if (!Loop) b = b.WithScheduler(Sched);
+            if (s.Delay > 0) b = b.WithDelay(s.Delay);
+            if (s.Loops != 1) b = b.WithLoops(s.Loops, (LoopType)s.LoopType);
+            handles[slot] = b.Bind(target, MixF);
+        }
+
         public override void MixState(int slot, MixTarget t, Target scale, Target offset, in MixSpec s)
         {
             var b = LMotion.Create(s.From.x, s.To.x, s.Duration).WithEase(MixEases[s.Ease]);

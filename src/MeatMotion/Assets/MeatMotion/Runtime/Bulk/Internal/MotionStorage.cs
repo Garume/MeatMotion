@@ -447,6 +447,14 @@ namespace MeatMotion.Bulk
         {
             layoutVersion++;
             dispatchVersion++;
+            // A whole group often ends on the same frame. In that case there are no
+            // survivors to move, and no output or dispatch flag needs to follow a swap.
+            if (completedIndices.Length == tail)
+            {
+                ClearRows();
+                return;
+            }
+
             var indices = completedIndices.AsArray();
             // Translate every entry before swap removal changes the dense indices.
             for (int i = 0; i < indices.Length; i++)
@@ -863,6 +871,11 @@ namespace MeatMotion.Bulk
             layoutVersion++;
             dispatchVersion++;
             ReleaseUpdateBuffers();
+            ClearRows();
+        }
+
+        void ClearRows()
+        {
             // RemoveAt already clears the unused suffix, including the reference columns.
             sparseSetCore.Reset(tail);
             coreArray.AsSpan(0, tail).Clear();

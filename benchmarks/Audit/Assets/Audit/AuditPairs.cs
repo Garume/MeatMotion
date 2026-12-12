@@ -25,8 +25,12 @@ namespace Audit
             int reverse = int.Parse(Environment.GetEnvironmentVariable("AUDIT_REVERSE") ?? "0", CultureInfo.InvariantCulture);
             if (Environment.GetEnvironmentVariable("AUDIT_AB_THRESHOLD") is string threshold)
             {
+#if MEATMOTION_BULK_DIAGNOSTICS
                 MeatMotion.Bulk.BulkExperiments.RunThreshold = int.Parse(threshold, CultureInfo.InvariantCulture);
                 csv.Append("#threshold,").Append(threshold).Append('\n');
+#else
+                throw new InvalidOperationException("Threshold overrides require MEATMOTION_BULK_DIAGNOSTICS.");
+#endif
             }
             csv.Append("#mix,seed=").Append(MixSeeded.InputSeed).Append(",types=")
                 .Append(Environment.GetEnvironmentVariable("AUDIT_MIX_TYPES") ?? "default")
@@ -45,6 +49,7 @@ namespace Audit
                     "mix50k-run-t3" => new MixSeeded { Types = 3 },
                     "mix-states-2" => new StateMix { States = 2 },
                     "mix-states-3" => new StateMix { States = 3 },
+                    "mix-curves" => new CurveMix(),
                     _ => throw new ArgumentException("Unknown pair workload " + row)
                 };
                 w.N = n;
