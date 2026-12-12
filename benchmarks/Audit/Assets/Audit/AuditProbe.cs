@@ -1522,6 +1522,15 @@ namespace Audit
             w.Cleanup();
         }
 
+        // Written after timing, allocation sampling and teardown. Keep all observations,
+        // including stalls, so the reported medians and nearest ranks can be rechecked.
+        void Samples(string field, double[] values)
+        {
+            csv.Append("#samples_").Append(field);
+            foreach (var x in values) csv.Append(',').Append(x.ToString("R", CultureInfo.InvariantCulture));
+            csv.Append('\n');
+        }
+
         // One workload in a fresh process (AUDIT_SET=mix, AUDIT_COLD), player loop only.
         //   create_cold_us, cold_create_first_us   the process's first creation, and that plus the first update
         // Mix rows (plan 2.3) then cancel everything, run one frame and create the same table again:
@@ -1830,6 +1839,19 @@ namespace Audit
                 Row(w.Name, w.N, "first_repeat_med_us", Median(update, 0, count));
                 Row(w.Name, w.N, "create_first_repeat_med_us", Median(total, 0, count));
                 Row(w.Name, w.N, "create_first_repeat_p95_us", Rank(total, 0, count, 0.95));
+                if (Environment.GetEnvironmentVariable("AUDIT_SAMPLES") != null)
+                {
+                    Samples("create_us", create);
+                    Samples("first_us", update);
+                    Samples("create_first_us", total);
+                }
+            }
+            if (Environment.GetEnvironmentVariable("AUDIT_SAMPLES") != null)
+            {
+                Samples("frame_us", lib_);
+                Samples("update_us", upd);
+                Samples("steady_frame_us", steadyLib);
+                Samples("steady_update_us", steadyUpd);
             }
             w.Cleanup();
         }

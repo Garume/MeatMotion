@@ -44,6 +44,7 @@ def items(text):
 
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
+    p.set_defaults(samples=True)
     p.add_argument("output", type=Path, help="new directory, or an existing run with --verify")
     p.add_argument("--verify", action="store_true", help="recheck raw CSV and snapshots without running a player")
     p.add_argument("--project", type=Path, default=PROJECT, help="Audit project with stamped builds")
@@ -64,7 +65,7 @@ def arguments():
     if a.verify:
         return a
     require(re.fullmatch("[a-zA-Z0-9_-]*", a.tag), "bad tag")
-    require(set(a.backends) <= {"IL2CPP", "CoreCLR"}, "unknown backend")
+    require(set(a.backends) <= {"IL2CPP", "CoreCLR", "Mono2x"}, "unknown backend")
     require(all(x == "default" or (x.isdecimal() and str(int(x)) == x) for x in a.workers), "invalid workers")
     require(all(x.isdecimal() and 0 < int(x) <= 2147483647 and str(int(x)) == x
                 for x in a.seeds + a.counts), "expected positive integer seeds and counts")
@@ -135,6 +136,8 @@ def scenarios(a):
                     args["ALLOC"] = "1"
                 if a.mode == "mix" and a.passes:
                     args["CREATE_PASSES"] = a.passes
+                if mode == "mix" and getattr(a, "samples", False):
+                    args["SAMPLES"] = 1
                 sides = ["fork", "lit"] if index % 2 else ["lit", "fork"]
             calls = {}
             for lib in sides:
@@ -180,6 +183,41 @@ def check_trace(a):
             require(inputs == params, f"unexpected launch parameters for {stem}")
 
 
+def check_samples(headers, values, passes):
+    """Recalculate order statistics from all frames without discarding spikes or ties."""
+    def samples(key, size):
+        xs = [float(x) for x in headers["samples_" + key]]
+        require(len(xs) == size and all(x >= 0 and math.isfinite(x) for x in xs), f"bad samples: {key}")
+        return xs
+
+    def matches(field, actual):
+        require(math.isclose(values[field], actual, rel_tol=1e-12, abs_tol=1e-8), f"inconsistent {field}")
+
+    def p95(xs):
+        return sorted(xs)[math.ceil(len(xs) * 0.95) - 1]
+
+    warm, update = samples("frame_us", 300), samples("update_us", 300)
+    steady, tick = samples("steady_frame_us", 240), samples("steady_update_us", 240)
+    require(all(x >= y for x, y in zip(warm + steady, update + tick)), "update longer than total frame")
+    matches("cold_frame_us", statistics.median(warm[:60]))
+    matches("frame_med_us", statistics.median(warm[60:]))
+    matches("frame_p95_us", p95(warm[60:]))
+    matches("frame_max_us", max(warm[60:]))
+    matches("update_med_us", statistics.median(update[60:]))
+    matches("steady_frame_med_us", statistics.median(steady))
+    matches("steady_frame_p95_us", p95(steady))
+    matches("steady_update_med_us", statistics.median(tick))
+    if passes:
+        create, first = samples("create_us", passes), samples("first_us", passes)
+        total = samples("create_first_us", passes)
+        require(all(math.isclose(x + y, z, abs_tol=1e-8) for x, y, z in zip(create, first, total)),
+                "unmatched creation and first frame")
+        matches("create_repeat_med_us", statistics.median(create))
+        matches("first_repeat_med_us", statistics.median(first))
+        matches("create_first_repeat_med_us", statistics.median(total))
+        matches("create_first_repeat_p95_us", p95(total))
+
+
 def parse(path, args, settings=None):
     headers, rows, dumps = {}, {}, []
     with path.open(encoding="utf-8-sig", newline="") as f:
@@ -190,6 +228,8 @@ def parse(path, args, settings=None):
             if r[0] == "#dump":
                 dumps.append(tuple(r[1:]))
             elif r[0].startswith("#"):
+                if r[0].startswith("#samples_"):
+                    require(r[0][1:] not in headers, f"duplicate raw series {r[0]}")
                 headers[r[0][1:]] = r[1:]
             else:
                 require(len(r) == 6 and r[1] == args["BACKEND"], f"malformed record {r}")
@@ -247,6 +287,8 @@ def parse(path, args, settings=None):
         require(values["frames"] == int(args["FRAMES"]) and values["overlaps"] == 0 and
                 values["frame_mean_us"] > 0 and values["frame_p95_us"] > 0, "incomplete frame series")
     if mode == "mix":
+        if "SAMPLES" in args:
+            check_samples(headers, values, int(args.get("CREATE_PASSES", 0)))
         require(all(values[k] > 0 for k in ("cold_create_first_us", "frame_med_us", "steady_frame_med_us",
                     "steady_frame_p95_us", "create_first_steady_us", "create_steady_us")), "invalid timing")
         require(values["steady_frames_before"] == 330 and values["overlaps"] == values["overlaps_late"] == 0,

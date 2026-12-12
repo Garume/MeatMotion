@@ -11,6 +11,22 @@ import run_bulk as audit
 
 
 class BulkAuditTests(unittest.TestCase):
+    def test_raw_frames_include_outliers_and_match_creation_pairs(self):
+        raw = dict(samples_frame_us=[2] * 60 + [4] * 239 + [100], samples_update_us=[2] * 300,
+                   samples_steady_frame_us=[4] * 228 + [5] * 12, samples_steady_update_us=[2] * 240,
+                   samples_create_us=[1, 7, 2], samples_first_us=[3, 2, 4], samples_create_first_us=[4, 9, 6])
+        values = dict(cold_frame_us=2, frame_med_us=4, frame_p95_us=4, frame_max_us=100, update_med_us=2,
+                      steady_frame_med_us=4, steady_frame_p95_us=4, steady_update_med_us=2,
+                      create_repeat_med_us=2, first_repeat_med_us=3, create_first_repeat_med_us=6,
+                      create_first_repeat_p95_us=9)
+        audit.check_samples(raw, values, 3)
+        for key, wrong in (("frame_max_us", 4), ("steady_frame_p95_us", 5), ("create_first_repeat_med_us", 5)):
+            with self.assertRaises(ValueError):
+                audit.check_samples(raw, {**values, key: wrong}, 3)
+        raw["samples_create_first_us"].reverse()
+        with self.assertRaises(ValueError):
+            audit.check_samples(raw, values, 3)
+
     def test_trace_rejects_tuned_or_missing_runs(self):
         with tempfile.TemporaryDirectory() as dest:
             args = Namespace(mode="mix", backends=["IL2CPP"], rows=["t1"], counts=["12"],
