@@ -196,11 +196,12 @@ namespace MeatMotion.Bulk
             bindingExtraArray[index] = new MotionBindingExtra { State1 = bindData.State1, State2 = bindData.State2 };
         }
 
-        static bool HasCallbackData(in MotionCallbackData c) =>
-            c.CancelOnError || c.OnLoopCompleteAction != null || c.OnCompleteAction != null ||
-            c.OnCancelAction != null
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool HasCallbackData(in MotionBuilder<TValue, TOptions, TAdapter> builder) =>
+            builder.CancelOnError || builder.OnLoopCompleteAction != null || builder.OnCompleteAction != null ||
+            builder.OnCancelAction != null
 #if LITMOTION_DEBUG
-            || c.DebugName != null
+            || builder.DebugName != null
 #endif
             ;
 
@@ -312,27 +313,27 @@ namespace MeatMotion.Bulk
             };
             builder.ReadValues(out var values);
             var options = builder.Options;
-            var binding = new MotionBinding
-            {
-                UpdateAction = bindData.UpdateAction,
-                State0 = bindData.State0,
-            };
-            var callbacks = new MotionCallbackData
+            // A setter can edit the original builder or reset/grow this storage. Snapshot all inputs
+            // before calling it, and acquire the destination row only after it returns. Scalar locals
+            // avoid the extra reference stores IL2CPP emits for a temporary MotionBinding.
+            var action = bindData.UpdateAction;
+            var state0 = bindData.State0;
+            bool hasCallbacks = HasCallbackData(in builder);
+            var callbacks = hasCallbacks ? new MotionCallbackData
             {
                 CancelOnError = builder.CancelOnError,
-                SkipValuesDuringDelay = builder.SkipValuesDuringDelay,
                 OnLoopCompleteAction = builder.OnLoopCompleteAction,
                 OnCancelAction = builder.OnCancelAction,
                 OnCompleteAction = builder.OnCompleteAction,
 #if LITMOTION_DEBUG
                 DebugName = builder.DebugName,
 #endif
-            };
-            parameters.BindingMeta = bindData.UpdateAction != null
+            } : default;
+            parameters.BindingMeta = action != null
                 ? (byte)(MotionBindingMeta.HasUpdateAction | bindData.StateCount)
                 : (byte)0;
             if (builder.SkipValuesDuringDelay) parameters.BindingMeta |= MotionBindingMeta.SkipValuesDuringDelay;
-            var immediateBind = builder.ImmediateBind && bindData.UpdateAction != null;
+            var immediateBind = builder.ImmediateBind && action != null;
             var hasCustomEase = parameters.Ease == Ease.CustomAnimationCurve;
             if (hasCustomEase)
             {
@@ -361,9 +362,13 @@ namespace MeatMotion.Bulk
             coreArray[index].Parameters = parameters;
             valuesArray[index] = values;
             optionsArray[index] = options;
-            bindingArray[index] = binding;
+            ref var binding = ref bindingArray[index];
+            binding.UpdateAction = action;
+            binding.State0 = state0;
             SetBindingExtra(index, in bindData);
-            if (callbackArray != null || HasCallbackData(in callbacks))
+            // As in CreateDefault, RemoveAt and Reset leave empty slots clear, even in a storage
+            // which previously had callbacks. A nested creation can have allocated the column.
+            if (hasCallbacks)
             {
                 if (callbackArray == null) AllocateCallbacks();
                 callbackArray[index] = callbacks;

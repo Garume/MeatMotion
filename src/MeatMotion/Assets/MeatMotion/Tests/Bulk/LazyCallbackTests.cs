@@ -14,6 +14,55 @@ namespace MeatMotion.Bulk.Tests.Runtime
                 => startValue + (endValue - startValue) * context.Progress;
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ImmediateSetterCanChangeBuilderAndReplaceCallbackStorage(bool originalCallback)
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            int original = 0, added = 0, nested = 0, writes = 0;
+            var builder = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler).WithEase(Ease.InQuad);
+            if (originalCallback) builder = builder.WithOnComplete(() => original++);
+            try
+            {
+                var handle = builder.Bind(dispatcher, (value, d) =>
+                {
+                    if (++writes != 1) return;
+                    builder = builder.WithOnComplete(() => added++);
+                    d.Reset();
+                    for (int i = 0; i < 80; i++)
+                        LMotion.Create(0f, 1f, 1f).WithScheduler(d.Scheduler)
+                            .WithOnComplete(() => nested++).RunWithoutBinding();
+                });
+                Assert.That(handle.IsActive(), Is.True);
+                dispatcher.Update(1);
+                Assert.That(writes, Is.EqualTo(2));
+                Assert.That(nested, Is.EqualTo(80));
+                Assert.That(original, Is.EqualTo(originalCallback ? 1 : 0));
+                Assert.That(added, Is.Zero);
+            }
+            finally { dispatcher.Reset(); }
+        }
+
+        [Test]
+        public void ReusedConfiguredSlotDoesNotInheritCallbacks()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            int calls = 0;
+            try
+            {
+                var builder = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler).WithDelay(0.25f);
+                var withCallback = builder;
+                withCallback.WithOnComplete(() => calls++).RunWithoutBinding();
+                dispatcher.Update(1.25);
+                dispatcher.Update(0.1);
+                Assert.That(calls, Is.EqualTo(1));
+                builder.Bind(static _ => { });
+                dispatcher.Update(1.25);
+                Assert.That(calls, Is.EqualTo(1));
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [Test]
         public void ContinuationRegisteredBySetterDuringSeek_FiresOnCompletion()
         {

@@ -153,7 +153,6 @@ namespace MeatMotion.Bulk
     internal struct MotionCallbackData
     {
         public bool CancelOnError;
-        public bool SkipValuesDuringDelay;
         public Action<int> OnLoopCompleteAction;
         public Action OnCompleteAction;
         public Action OnCancelAction;
