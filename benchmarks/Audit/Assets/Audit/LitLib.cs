@@ -7,12 +7,12 @@ using UnityEngine.UI;
 
 namespace Audit
 {
-    public sealed class LitLib : Lib
+    public class LitLib : Lib
     {
         static readonly Action<float, Target> Set = (v, t) => t.Value = v;
-        static readonly Ease[] Eases = { Ease.Linear, Ease.OutQuad, Ease.InOutCubic, Ease.OutBack, Ease.OutElastic, Ease.InOutSine };
+        protected static readonly Ease[] Eases = { Ease.Linear, Ease.OutQuad, Ease.InOutCubic, Ease.OutBack, Ease.OutElastic, Ease.InOutSine };
         ManualMotionDispatcher dispatcher;
-        MotionHandle[] handles = new MotionHandle[0];
+        protected MotionHandle[] handles = new MotionHandle[0];
 
         public override string Name => "lit";
 
@@ -24,7 +24,7 @@ namespace Audit
 
         // The manual dispatcher. With AUDIT_LOOP no scheduler is set, so each library takes the path of
         // its default scheduler (MotionScheduler.Update), as user code that sets none does.
-        IMotionScheduler Sched => dispatcher.Scheduler;
+        protected IMotionScheduler Sched => dispatcher.Scheduler;
 
         public override void Update(double dt)
         {
@@ -154,7 +154,7 @@ namespace Audit
         public override bool Active(int slot) => handles[slot].IsActive();
 
         // ---------- mix set ----------
-        static readonly Ease[] MixEases = Array.ConvertAll(MixEaseNames, n => (Ease)Enum.Parse(typeof(Ease), n));
+        protected static readonly Ease[] MixEases = Array.ConvertAll(MixEaseNames, n => (Ease)Enum.Parse(typeof(Ease), n));
         static readonly Action<float, MixTarget> MixF = (v, t) => t.F = v;
         static readonly Action<float, MixTarget, Target> Scale = (v, t, s) => t.F = v * s.Value;
         static readonly Action<float, MixTarget, Target, Target> ScaleOffset = (v, t, s, o) => t.F = v * s.Value + o.Value;
@@ -268,14 +268,14 @@ namespace Audit
 
         // As a UI script awaits a move and then starts the next (the async method's state machine is the
         // compiler's, in both libraries).
-        static async void AwaitThen(MotionHandle handle, Action onDone)
+        protected static async void AwaitThen(MotionHandle handle, Action onDone)
         {
             await handle;
             onDone();
         }
 
-        static readonly Color PulseFrom = new Color(1f, 1f, 1f, 1f), PulseTo = new Color(1f, .8f, .4f, .7f);
-        static readonly Vector3 ScaleFrom = Vector3.one, ScaleTo = new Vector3(1.1f, 1.1f, 1f);
+        protected static readonly Color PulseFrom = new Color(1f, 1f, 1f, 1f), PulseTo = new Color(1f, .8f, .4f, .7f);
+        protected static readonly Vector3 ScaleFrom = Vector3.one, ScaleTo = new Vector3(1.1f, 1.1f, 1f);
 
         public override void UiPulse(int slot, Component target, int kind, float duration, int ease, float delay)
         {
@@ -295,8 +295,8 @@ namespace Audit
             }
         }
 
-        static readonly Vector2 ScreenHidden = new Vector2(0f, -40f), ScreenShown = Vector2.zero;
-        static readonly Vector3 ScreenSmall = new Vector3(.9f, .9f, 1f);
+        protected static readonly Vector2 ScreenHidden = new Vector2(0f, -40f), ScreenShown = Vector2.zero;
+        protected static readonly Vector3 ScreenSmall = new Vector3(.9f, .9f, 1f);
 
         public override void UiScreen(int slot, Component target, int kind, bool show, float duration, int ease)
         {

@@ -1,6 +1,6 @@
 # MeatMotion.Bulk と LitMotion の比較手順
 
-この比較では、どの件数でも `MeatMotion.Bulk.LMotion` を呼び出します。
+標準の比較では、どの件数でも `MeatMotion.Bulk.LMotion` を呼び出します。
 既存の `MeatMotion.MMotion` を使った測定は別に扱います。
 実装の使い方は[パッケージのガイド](../../src/MeatMotion/Assets/MeatMotion/BULK.md)にあります。
 
@@ -22,7 +22,7 @@ py -B run_bulk.py results-main --verify
 ビルドには同じテストシーンと両方のライブラリを含めます。
 LitMotion は [61a1992](https://github.com/annulusgames/LitMotion/tree/61a199226bffc2aa9645c9d6b266028381b0ac95) に固定しています。
 `run_bulk.py` は、ビルドに記録されたソース、設定、実行ファイルのハッシュを照合し、実験用の定義があるビルドを拒否します。
-測定前に両者の API 呼び出しを行ごとに照合します。
+測定前に、標準の比較で用いる ForkLib と LitLib の API 呼び出しを行ごとに照合します。
 名前空間のインポート、クラス名、結果のラベルをそろえ、空行とコメント行を除いて違いがあれば停止します。
 各測定の出力先には、空白を含まない新しいディレクトリ名を指定します。
 ビルドを別プロジェクトに置いた場合は `--project` でその Audit プロジェクトを指定できます。
@@ -30,6 +30,29 @@ LitMotion は [61a1992](https://github.com/annulusgames/LitMotion/tree/61a199226
 標準の6シードで上のコマンドを実行すると、2バックエンド × 4行 × 3件数 × 6シード × 2ライブラリの288起動になります。
 最初に短時間で動作を確認するには、例えば `py -B run_bulk.py smoke --tag bulk --mode mix --rows run --counts 1000 --seeds 117` を使います。
 同じ端末で同時に複数の測定を走らせると、CPU の競合が結果に影響します。
+
+## ソースジェネレーターを使った場合
+
+`--binding generated` を付けると、Bulk 側は [GeneratedLib.cs](Assets/Audit/GeneratedLib.cs) で宣言した `Play` を使います。
+LitMotion 側の呼び出しは通常の比較と同じです。
+この比較は書き込み先を指定する API が異なります。通常の `Bind` 同士の集計とは分けてください。
+
+```powershell
+py -B check_bulk.py check-generated --tag bulk --binding generated --seeds 117
+py -B run_bulk.py results-generated --tag bulk --binding generated --mode mix --rows run,t3,t1,churn --counts 1000,4096,50000
+py -B run_bulk.py results-generated-ui --tag bulk --binding generated --mode ui --rows ui-fade,ui-move,ui-pulse,ui-screen,ui-move-scale --counts 4,64,256,1000
+py -B report_bulk.py report-generated results-generated results-generated-ui
+```
+
+`mix`、`pairs`、`alloc` では、上の4行と型の番号で構成した行を選べます。
+`ui` の5行に加え、`mem` の3行、`info` と `scale` の数値や Transform を扱う行も使えます。
+`ui-fade` は完了通知、`ui-move` はハンドルの `await` を含みます。
+`ui-move-scale` は同じ RectTransform でワールド座標とローカルスケールを同時に動かします。どちらも `Vector3` で、2種類の書き込み先が交互に並びます。件数は項目数で、1項目当たり2本の Tween が動きます。
+状態を複数渡す行やカスタムカーブなど、専用の呼び出しを用意していない行を選ぶと停止します。
+
+ビルドにはジェネレーターの DLL と Unity のインポート設定のハッシュも記録します。
+生成 API の測定では起動時に選んだ実装を `#binding` に記録します。
+`--verify` は起動記録と実際の実装が対応しているか調べ、`report_bulk.py` は2種類の API が混在する入力を拒否します。
 
 ## 各行の意味
 
@@ -133,6 +156,7 @@ IL2CPP の 0 B は、測定の分解能内で増加がなかったという意�
 
 ```powershell
 py -B check_bulk.py agreement --tag bulk --seeds 117,2341
+py -B check_bulk.py agreement --verify
 ```
 
 この検査では、別々の手動時計で同じ入力を進めます。
@@ -141,6 +165,7 @@ py -B check_bulk.py agreement --tag bulk --seeds 117,2341
 再生成以外の行では一時停止、再生速度の変更、前後へのシーク、キャンセルを挟み、操作直後にも照合します。
 再生成の行では、終了した枠にのみ新しい Tween を作成します。
 この検査の実行時間はベンチマークに含めません。
+`--verify` では記録されたシナリオ、操作回数、起動時の引数、集計、ハッシュを再検査します。全フレームの値の比較はプレイヤーの実行中に行います。
 
 ## 比較グラフを作る
 
@@ -152,6 +177,10 @@ Start-Process .\report\index.html
 複数の測定結果をまとめるには、`results-main` の後に別の出力ディレクトリを並べます。
 集計前に各ディレクトリを再検証し、Runtime のハッシュと同じバックエンドのビルドが一致することを確認します。
 新しい出力先に、単独で開ける `index.html`、全指標を含む `summary.csv`、ビルドと入力の記録 `runs.json` を作成します。
+
+同じ `mem` の測定で複数の件数を指定すると、`memory-delta.csv` も作ります。
+たとえば64,000件と128,000件を測った場合、同じ入力ごとに総量の差を64,000で割り、追加の1件当たりの増分を求めます。
+符号も含めた増分を保存します。分母が正で、分子が0以上のときだけ比を求めます。
 
 グラフの比は、同じ入力での Bulk の値を LitMotion の値で割ったものです。
 点は比の中央値、横線は最小値から最大値までの範囲を示します。

@@ -876,6 +876,38 @@ namespace Audit
             }
         }
 
+        // Animate two different Vector3 properties on every item. This also
+        // exercises interleaved property writers in a single numeric storage.
+        sealed class UiMoveAndScale : UiWork
+        {
+            public override int Slots => 2 * N;
+            protected override void Begin(Lib lib)
+            {
+                for (int i = 0; i < N; i++)
+                {
+                    lib.Pos(2 * i, Rects[i], 0.35f + Hash(i, 60), i % 6, 0.2f * Hash(i, 61), true);
+                    lib.UiPulse(2 * i + 1, Rects[i], 1, 0.4f + 0.8f * Hash(i, 62),
+                        UiEases[i % UiEases.Length], 0.3f * Hash(i, 63));
+                }
+            }
+
+            public override void Dump(BinaryWriter b)
+            {
+                base.Dump(b);
+                foreach (var rect in Rects)
+                {
+                    var p = rect.position;
+                    b.Write(p.x); b.Write(p.y); b.Write(p.z);
+                }
+            }
+
+            public override void Restart()
+            {
+                base.Restart();
+                foreach (var rect in Rects) rect.anchoredPosition3D = Vector3.zero;
+            }
+        }
+
         // A screen transition: every item gets alpha, position and scale tweens at once (0.25-0.4 s); when all have
         // ended the screen stays still for 30 frames, then the reverse is created. Creation frames and idle
         // frames are both in the timed frames.
@@ -1000,7 +1032,8 @@ namespace Audit
             string only = Environment.GetEnvironmentVariable("AUDIT_ONLY");
             string onlyN = Environment.GetEnvironmentVariable("AUDIT_N");
             bool skipPeak = Environment.GetEnvironmentVariable("AUDIT_NOPEAK") != null;
-            Lib lib = libName == "lit" ? new LitLib() : libName == "fork" ? new ForkLib() : libName == "base" ? new BaseLib() : libName == "basew" ? new BaseLib(true) :
+            bool generated = Environment.GetEnvironmentVariable("AUDIT_BINDING") == "generated";
+            Lib lib = libName == "lit" ? new LitLib() : libName == "fork" ? (generated ? new GeneratedLib() : new ForkLib()) : libName == "base" ? new BaseLib() : libName == "basew" ? new BaseLib(true) :
                 libName == "meatw" ? new MeatLib(true) : libName == "tjob" ? new TransformJobLib(true) :
                 libName == "tmain" ? new TransformJobLib(false) : (Lib)new MeatLib();
             PickAllocMode();
@@ -1028,6 +1061,7 @@ namespace Audit
                .Append(",frames=").Append(measureFrames).Append(",gc=").Append(UnityEngine.Scripting.GarbageCollector.GCMode)
                .Append(",loop=").Append(Lib.Loop ? 1 : 0).Append(",set=").Append(Environment.GetEnvironmentVariable("AUDIT_SET") ?? "main")
                .Append(",seed=").Append(Environment.GetEnvironmentVariable("AUDIT_SEED") ?? "1").Append('\n');
+            if (generated) csv.Append("#binding,generated,").Append(lib is GeneratedLib ? "generated" : lib.Name).Append('\n');
             if (Environment.GetEnvironmentVariable("AUDIT_SOURCE") is string source) csv.Append("#source,").Append(source).Append('\n');
 #if ENABLE_CORECLR
             csv.Append("#define,ENABLE_CORECLR\n");
@@ -1237,6 +1271,7 @@ namespace Audit
                 Add(new UiMove(), "ui-move", counts);
                 Add(new UiPulse(), "ui-pulse", counts);
                 Add(new UiScreen(), "ui-screen", counts);
+                if (only == "ui-move-scale") Add(new UiMoveAndScale(), "ui-move-scale", counts);
             }
             else if (Environment.GetEnvironmentVariable("AUDIT_SET") == "mix")
             {

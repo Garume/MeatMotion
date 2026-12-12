@@ -206,7 +206,7 @@ const aliases = new Map([
   ["s2","2状態のバインド"], ["s3","3状態のバインド"], ["2","Vector3"], ["5","Quaternion"],
   ["0000012345","float が半数"], ["222234","Vector3 が約67%"], ["455","Quaternion が約67%"],
   ["curve","カスタムカーブ"], ["partial","カーブが約12.5%"],
-  ["ui-fade","CanvasGroup"], ["ui-move","RectTransform"], ["ui-pulse","画像と拡縮の反復"],
+  ["ui-move-scale","移動と拡縮の同時再生"], ["ui-fade","CanvasGroup"], ["ui-move","RectTransform"], ["ui-pulse","画像と拡縮の反復"],
   ["ui-screen","画面遷移"], ["ui-mixed","UI 混合"], ["transform-roots","独立した Transform"],
   ["transform-shared","親を共有する Transform"], ["transform-mixed","Transform 混合"],
   ["delay-loop-cancel","遅延とループの取消"], ["interactive","個別操作"], ["uniform","同一条件"],
@@ -397,13 +397,13 @@ function draw(unit) {
 }
 function download() {
   const field = metric.value;
-  const header = ["run","mode","be","workers","alias","count","metric","unit","lit","fork","ratio","min_ratio","max_ratio","faster","equal","seeds"];
-  const list = visible.map(r => [r.run,data.plans[r.run].mode,r.be,r.workers,r.alias,r.count,field,unitFor(field),...r.values[field].slice(0,7),r.values[field][7].length]);
+  const header = ["run","binding","mode","be","workers","alias","count","metric","unit","lit","fork","ratio","min_ratio","max_ratio","faster","equal","seeds"];
+  const list = visible.map(r => [r.run,data.binding,data.plans[r.run].mode,r.be,r.workers,r.alias,r.count,field,unitFor(field),...r.values[field].slice(0,7),r.values[field][7].length]);
   const file = [header,...list].map(row=>row.map(v=>'"'+String(v??"").replaceAll('"','""')+'"').join(",")).join("\r\n");
   const href = URL.createObjectURL(new Blob(["\uFEFF",file], {type:"text/csv;charset=utf-8;"}));
   const link = el("a");
   link.href = href;
-  link.download = [mode,engine.value,workers.value,field].join("-") + ".csv";
+  link.download = [data.binding,mode,engine.value,workers.value,field].join("-") + ".csv";
   link.click();
   setTimeout(()=>URL.revokeObjectURL(href), 1500);
 }
@@ -440,6 +440,9 @@ for (const [run,p] of Object.entries(data.plans)) {
   records.append(el("code","checksums.txt　SHA-256　"+p.sha256));
 }
 byId("coverage").textContent = [integer(launches)+"起動",integer(images)+"組の出力を照合",integer(data.rows.length)+"条件"].join("　");
+const label = data.binding === "generated" ? "生成した Play" : "通常の Bind";
+document.querySelector(".brand small").textContent = label + " と LitMotion の比較";
+document.title = "MeatMotion.Bulk ｜ " + label + " と LitMotion の比較";
 byId("version").textContent = "LitMotion " + data.pin.slice(0,10) + "　Bulk " + data.runtime.slice(0,10);
 chooseFilters();
 </script>

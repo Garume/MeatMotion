@@ -52,6 +52,8 @@ def arguments():
     p.add_argument("--project", type=Path, default=PROJECT, help="Audit project with stamped builds")
     p.add_argument("--tag", default="", help="build suffix without the leading hyphen")
     p.add_argument("--mode", default="mix", choices=("mix", "pairs", "alloc", "mem", "info", "ui", "scale", "validation"))
+    p.add_argument("--binding", choices=("standard", "generated"), default="standard",
+                   help="compare ordinary Bind or generated property Play calls")
     p.add_argument("--backends", type=items, default="IL2CPP,CoreCLR")
     p.add_argument("--workers", type=items, default="default")
     p.add_argument("--seeds", type=items, default="69083,858319,1908907,14891,81289,320161")
@@ -76,11 +78,37 @@ def arguments():
     require(a.passes >= 0, "passes cannot be negative")
     if a.mode in ("mix", "pairs", "alloc"):
         require(all(r in MIX or re.fullmatch("[0-5]+", r) for r in a.rows), "unknown mix row")
+    validate_binding(a)
     if a.mode == "mem":
         require(a.workers == ["default"] and set(a.rows) <= {"v3-ui", "ui-mixed", "uniform"},
                 "memory comparisons need a supported memory row and default workers")
     require(re.fullmatch("[a-zA-Z0-9_-]+", a.output.name), "use a plain run name")
     return a
+
+
+def validate_binding(a):
+    binding = getattr(a, "binding", "standard")
+    require(binding in ("standard", "generated"), "unknown binding implementation")
+    if binding == "standard":
+        return
+    # All other scenarios would silently pick up an inherited, ordinary Bind.
+    if a.mode in ("mix", "pairs", "alloc"):
+        valid = all(r in ("run", "t1", "t3", "churn") or re.fullmatch("[0-5]+", r) for r in a.rows)
+    else:
+        valid = set(a.rows) <= {
+            "ui": {"ui-fade", "ui-move", "ui-pulse", "ui-screen", "ui-move-scale"},
+            "info": {"transform-roots", "transform-shared", "uniform", "delay-loop-cancel",
+                     "interactive", "natural-end", "ui-mixed", "v3-ui"},
+            "scale": {"transform-mixed", "ui-mixed", "natural-end", "v3-natural", "color-mixed", "type-natural"},
+            "mem": {"v3-ui", "ui-mixed", "uniform"},
+        }.get(a.mode, set())
+    require(valid, "generated bindings require one-state numeric, UI or Transform workloads")
+
+
+def verify_binding(headers, args):
+    expected = (["generated", "generated" if args["LIB"] == "fork" else "lit"]
+                if args.get("BINDING") == "generated" else None)
+    require(headers.get("binding") == expected, "wrong property binding implementation")
 
 
 def verify_calls(folder):
@@ -93,8 +121,9 @@ def verify_calls(folder):
 
     expected = code(source("LitLib.cs"))
     fork = code(source("ForkLib.cs"))
+    declaration = "public sealed class" if "public sealed class ForkLib : Lib" in fork else "public class"
     rename = {
-        "public sealed class ForkLib : Lib": "public sealed class LitLib : Lib",
+        declaration + " ForkLib : Lib": declaration + " LitLib : Lib",
         'public override string Name => "fork";': 'public override string Name => "lit";',
     }
     actual = [re.sub(r"^using MeatMotion\.Bulk(?=[.;])", "using LitMotion", rename.get(line, line))
@@ -139,6 +168,8 @@ def scenarios(a):
                 "WARM": a.warm, "WARMFRAMES": 32 if pairs else 30, "FRAMES": a.frames,
                 "SOURCE": a.output.name, "NOPEAK": 1,
             }
+            if getattr(a, "binding", "standard") == "generated":
+                args["BINDING"] = "generated"
             if workers != "default":
                 args["WORKERS"] = workers
             if mode in ("mix", "pairs"):
@@ -215,14 +246,16 @@ def launch(exe, out, stem, params):
         f.write(f"{time.strftime('%H:%M:%S')} {stem} {time.monotonic() - start:.2f}s\n")
 
 
-def check_trace(a):
+def check_trace(a, calls=None):
     """Compare every launch in order, including options which have no timing column."""
-    calls = ((stem, params) for _, _, group in scenarios(a) for stem, params in group.items())
+    if calls is None:
+        calls = ((stem, params) for _, _, group in scenarios(a) for stem, params in group.items())
     with (a.output / "runs.jsonl").open(encoding="utf-8") as f:
         for line, call in itertools.zip_longest(f, calls):
             require(line and call, "trace does not cover the planned launches")
             actual = json.loads(line)
             stem, params = call
+            params = dict(params)
             exe = PureWindowsPath(actual["exe"])
             build = "Build-" + params["BACKEND"] + ("-" + a.tag if a.tag else "")
             require(actual["name"] == stem and exe.parent.name == build and exe.name == "Audit.exe",
@@ -287,7 +320,7 @@ def parse(path, args, settings=None):
             if r[0] == "#dump":
                 dumps.append(tuple(r[1:]))
             elif r[0].startswith("#"):
-                if r[0].startswith("#samples_"):
+                if r[0].startswith("#samples_") or r[0] == "#binding":
                     require(r[0][1:] not in headers, f"duplicate raw series {r[0]}")
                 headers[r[0][1:]] = r[1:]
             else:
@@ -306,6 +339,7 @@ def parse(path, args, settings=None):
     require(cfg["set"] == mode and int(cfg["loop"]) == int("LOOP" in args), "unexpected loop")
     require(cfg["seed"] == args["SEED"] and headers["timing"] == ["loop" if "LOOP" in args else "manual"],
             "unexpected seed or timing mode")
+    verify_binding(headers, args)
     require("ab" not in headers and "threshold" not in headers, "unexpected diagnostic settings")
     require(cfg["frames"] == args["FRAMES"] and cfg["warmframes"] == args["WARMFRAMES"] and
             math.isclose(float(cfg["warm_s"]), float(args["WARM"]), rel_tol=1e-6), "timing parameters")
@@ -392,6 +426,9 @@ def verify_snapshots(out, group, entries, mode):
         require((work, n) == (row, count) and int(length) > 0, "unexpected dump")
         if mode == "mix":
             require(int(length) == 18 * int(n), "incomplete mix snapshot")
+        if row in ("ui-fade", "ui-move", "ui-pulse", "ui-screen", "ui-move-scale"):
+            width = 14 if row == "ui-move-scale" else 11
+            require(int(length) == width * int(n), "incomplete UI snapshot")
         data = [(out / ("D-" + group) / f"{lib}_{row}_{n}_{phase}.bin").read_bytes()
                 for lib in ("lit", "fork")]
         require(all(len(x) == 4 * int(length) for x in data), "wrong dump size")
@@ -486,6 +523,7 @@ def main():
     if a.verify:
         stored = json.loads(plan.read_text(encoding="utf-8"))
         a = argparse.Namespace(**stored, output=out, verify=True)
+        validate_binding(a)
         require(all(re.fullmatch("[a-zA-Z0-9_-]+", item)
                     for item in a.backends + a.workers + a.rows + a.counts + a.seeds), "unsafe plan name")
         players = {}
@@ -495,6 +533,11 @@ def main():
         stored = {k: v for k, v in vars(a).items() if k not in ("project", "output", "verify")}
         plan.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
         players = {be: stamp(a.project, a.tag, be, out) for be in a.backends}
+    if getattr(a, "binding", "standard") == "generated":
+        for be in a.backends:
+            info = (out / f"sources-{be}.txt").read_text(encoding="utf-8")
+            require(re.search(r"^generator [a-f0-9]{64} importer [a-f0-9]{64}$", info, re.M),
+                    "generated comparison requires a stamped compiler extension")
     rows, samples, checks = collect(a, players)
     if a.mode == "pairs":
         columns = ["be", "workers", "alias", "threshold", "seed", "count", "rep", "lib", *PAIR_FIELDS]

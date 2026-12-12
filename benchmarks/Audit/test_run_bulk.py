@@ -31,6 +31,48 @@ class BulkAuditTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         agreement.check(*args)
 
+    def test_generated_bindings_only_run_their_own_workloads(self):
+        for mode, rows in (("mix", ["run", "t1", "churn", "00025"]), ("pairs", ["t3"]),
+                           ("alloc", ["run"]), ("info", ["transform-shared", "transform-roots"]),
+                           ("scale", ["transform-mixed", "color-mixed", "type-natural"]),
+                           ("mem", ["uniform", "v3-ui", "ui-mixed"]),
+                           ("ui", ["ui-fade", "ui-move", "ui-screen", "ui-pulse", "ui-move-scale"])):
+            audit.validate_binding(Namespace(binding="generated", mode=mode, rows=rows))
+        for mode, alias in (("mix", "partial"), ("mix", "curve"), ("pairs", "s2"), ("alloc", "s3"),
+                            ("info", "ui-fade"), ("mem", "sequence"), ("ui", "ui-mixed"), ("scale", "sequence")):
+            a = Namespace(binding="generated", mode=mode, rows=[alias])
+            with self.assertRaises(ValueError):
+                audit.validate_binding(a)
+            a.binding = "standard"
+            audit.validate_binding(a)
+
+    def test_generated_measurement_checks_both_sides_and_cannot_mix_in_report(self):
+        args = Namespace(mode="mix", binding="generated", backends=["IL2CPP"], rows=["t1"],
+                         counts=["1229"], workers=["default"], seeds=["7"], frames=240, warm=0.5,
+                         passes=15, output=Path("compare"))
+        ((_, _, calls),) = audit.scenarios(args)
+        self.assertEqual(len(calls), 2)
+        for lib, call in zip(("lit", "fork"), calls.values()):
+            self.assertEqual(call["BINDING"], "generated")
+            self.assertEqual(call["LIB"], lib)
+            expected = ["generated", "lit" if lib == "lit" else "generated"]
+            audit.verify_binding({"binding": expected}, call)
+            with self.assertRaises(ValueError):
+                audit.verify_binding({}, call)
+            with self.assertRaises(ValueError):
+                audit.verify_binding({"binding": ["generated", "fork"]}, call)
+            del call["BINDING"]
+            audit.verify_binding({}, call)
+            with self.assertRaises(ValueError):
+                audit.verify_binding({"binding": expected}, call)
+
+        plans = dict(a={}, b={"binding": "standard"})
+        self.assertEqual(report.binding_for(plans), "standard")
+        generated = {"binding": "generated"}
+        self.assertEqual(report.binding_for(dict(g=generated)), "generated")
+        with self.assertRaises(ValueError):
+            report.binding_for(dict(**plans, g=generated))
+
     def test_adapters_issue_identical_calls(self):
         folder = audit.PROJECT / "Assets" / "Audit"
         audit.verify_calls(folder)
@@ -43,6 +85,18 @@ class BulkAuditTests(unittest.TestCase):
             path.write_text(text.replace("h.Time = time;", "h.Time = time / 2;"), encoding="utf-8")
             with self.assertRaises(ValueError):
                 audit.verify_calls(dest)
+
+    def test_memory_slope_uses_the_same_backend_and_seed(self):
+        a = {19: dict(lit=[6], fork=[4]), 41: dict(lit=[7], fork=[3])}
+        b = {41: dict(lit=[6], fork=[1]), 19: dict(lit=[5], fork=[3])}
+        samples = {("IL2CPP", "default", "v3-ui", n, "mem_managed_per_tween_B"): values
+                   for n, values in ((64, a), (128, b))}
+        first, second = report.memory_changes(samples)
+        self.assertEqual((first["seed"], first["lit"], first["fork"], first["ratio"]), (19, 4, 2, 0.5))
+        self.assertEqual((second["seed"], second["lit"], second["fork"], second["ratio"]), (41, 5, -1, None))
+        del a[19]
+        with self.assertRaises(ValueError):
+            list(report.memory_changes(samples))
 
     def test_report_shows_all_inputs_and_paired_measurements(self):
         data = {

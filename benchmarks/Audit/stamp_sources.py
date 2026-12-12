@@ -65,6 +65,11 @@ def main():
     version = json.load(open(os.path.join(meat, 'package.json'), encoding='utf-8'))['version']
     lines.append('meatmotion %s runtime %s' % (version, tree_hash(meat)))
     lines.append('litmotion %s %s runtime %s' % (lock['version'], lock['hash'], tree_hash(caches[0])))
+    # Generated property assignments become part of the player. Record the
+    # compiler extension and its importer separately from the C# tree hash.
+    analyzer = os.path.join(meat, 'Runtime', 'Bulk', 'Generators', 'MeatMotion.Generator.dll')
+    if os.path.isfile(analyzer) or os.path.isfile(analyzer + '.meta'):
+        lines.append('generator ' + sha(read(analyzer)) + ' importer ' + sha(read(analyzer + '.meta')))
     lines.append('harness ' + files_hash('Assets/Audit/*.cs'))
     lines.append('buildscript ' + files_hash('Assets/Editor/*.cs'))
     # The project settings without the two entries AuditBuild.Build writes for each player (the scripting backend,

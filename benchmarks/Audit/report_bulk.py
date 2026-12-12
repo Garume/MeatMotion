@@ -53,12 +53,43 @@ def paired_details(data):
     return [[seed, *run_bulk.matched(samples["lit"], samples["fork"])] for seed, samples in data.items()]
 
 
+def memory_changes(samples):
+    """Pair the two process sizes within a seed. Preserve negative or zero deltas."""
+    keys = sorted(samples)
+    for be, workers, alias, high, field in keys:
+        if not field.endswith("_per_tween_B"):
+            continue
+        smaller = [n for b, w, a, n, f in keys if (b, w, a, f) == (be, workers, alias, field) and n < high]
+        if not smaller:
+            continue
+        low = max(smaller)
+        a = samples[be, workers, alias, low, field]
+        b = samples[be, workers, alias, high, field]
+        run_bulk.require(a.keys() == b.keys(), "unmatched memory runs")
+        for seed in a:
+            def slope(lib):
+                run_bulk.require(len(b[seed][lib]) == len(a[seed][lib]) == 1, "unexpected memory repeats")
+                delta = high * b[seed][lib][0] - low * a[seed][lib][0]
+                return delta / (high - low)
+            lit, fork, ratio = run_bulk.matched([slope("lit")], [slope("fork")])
+            yield dict(be=be, workers=workers, alias=alias, lower=low, upper=high, metric=field,
+                       seed=seed, lit=lit, fork=fork, ratio=ratio)
+
+
+def binding_for(plans):
+    bindings = {plan.get("binding", "standard") for plan in plans.values()}
+    run_bulk.require(len(bindings) == 1 and bindings <= {"standard", "generated"},
+                     "export standard Bind and generated Play results separately")
+    return bindings.pop()
+
+
 def export(runs, dest):
     plan = {}
     rows = {}
     players = {}
     runtime = None
     plain = []
+    slopes = []
     for base in runs:
         run_bulk.require(re.fullmatch("[a-zA-Z0-9_][a-zA-Z0-9_.-]*", base.name), "invalid run name")
         run_bulk.require(base.name not in plan, "duplicate run name")
@@ -70,6 +101,7 @@ def export(runs, dest):
         settings["snapshots"] = (len((base / "verified.tsv").read_text(encoding="utf-8").splitlines()) - 1
                                  if (base / "verified.tsv").is_file() else 0)
         plan[base.name] = settings
+        binding = binding_for(plan)
         for be in settings["backends"]:
             info = (base / ("sources-" + be + ".txt")).read_text(encoding="utf-8").splitlines()
             run_bulk.require("defines ''" in info and any(x.endswith(run_bulk.PIN + " runtime " + run_bulk.REFERENCE)
@@ -82,9 +114,11 @@ def export(runs, dest):
         metrics = METRICS[category]
         before = len(rows)
         samples = read_rows(base, mode, metrics)
+        if category == "mem":
+            slopes.extend(dict(run=base.name, binding=binding, **r) for r in memory_changes(samples))
         with (base / "summary.csv").open(encoding="utf-8", newline="") as f:
             for r in csv.DictReader(f):
-                plain.append(dict(run=base.name, mode=mode, **r))
+                plain.append(dict(run=base.name, binding=binding, mode=mode, **r))
                 field = r["metric"]
                 if field not in metrics:
                     continue
@@ -98,7 +132,7 @@ def export(runs, dest):
         run_bulk.require(len(rows) > before, "no supported measurements for " + base.name)
     run_bulk.require(rows and plain, "no rows to display")
     payload = json.dumps(dict(plans=plan, metrics=METRICS, rows=list(rows.values()), players=players,
-                              runtime=runtime, pin=run_bulk.PIN), separators=(",", ":"), ensure_ascii=False,
+                              runtime=runtime, binding=binding, pin=run_bulk.PIN), separators=(",", ":"), ensure_ascii=False,
                          allow_nan=False).replace("<", "\\u003c")
     template = (ROOT / "bulk-report.html").read_text(encoding="utf-8")
     run_bulk.require(template.count("__REPORT_DATA__") == 1, "unexpected template")
@@ -108,6 +142,11 @@ def export(runs, dest):
         writer = csv.DictWriter(out, list(plain[0]))
         writer.writeheader()
         writer.writerows(plain)
+    if slopes:
+        with (dest / "memory-delta.csv").open("x", encoding="utf-8-sig", newline="") as out:
+            writer = csv.DictWriter(out, list(slopes[0]))
+            writer.writeheader()
+            writer.writerows(slopes)
     (dest / "runs.json").write_text(json.dumps(dict(plans=plan, players=players), indent=2) + "\n", encoding="utf-8")
     print(f"Exported {len(rows)} conditions from {len(plan)} verified runs into {dest}")
 
