@@ -1,0 +1,80 @@
+"""Fairness and integrity checks for the adaptive tween comparison."""
+from argparse import Namespace
+import json
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import run_bulk as audit
+
+
+class BulkAuditTests(unittest.TestCase):
+    def test_trace_rejects_tuned_or_missing_runs(self):
+        with tempfile.TemporaryDirectory() as dest:
+            args = Namespace(mode="mix", backends=["IL2CPP"], rows=["t1"], counts=["12"],
+                             workers=["2"], seeds=["813"], frames=240, warm=0.5,
+                             passes=15, output=Path(dest), tag="trial")
+            calls = next(audit.scenarios(args))[-1]
+            entries = [dict(name=key, env=params, exe="Build-IL2CPP-trial/Audit.exe")
+                       for key, params in calls.items()]
+            trace = args.output / "runs.jsonl"
+
+            def write(rows):
+                trace.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+            write(entries)
+            audit.check_trace(args)
+            for bad in (entries[::-1], entries[:1], entries + entries[1:]):
+                write(bad)
+                with self.assertRaises(ValueError):
+                    audit.check_trace(args)
+            entries[1]["env"]["AB_THRESHOLD"] = "12"
+            write(entries)
+            with self.assertRaises(ValueError):
+                audit.check_trace(args)
+
+    def test_launch_order_alternates_and_inputs_match(self):
+        args = Namespace(mode="mix", backends=["IL2CPP"], rows=["00024"], counts=["997"],
+                         workers=["default"], seeds=["12", "61"], frames=240, warm=0.5,
+                         passes=15, output=Path("check"))
+        first, second = list(audit.scenarios(args))
+        for run, expected in ((first, ["lit", "fork"]), (second, ["fork", "lit"])):
+            calls = list(run[-1].values())
+            self.assertEqual([c["LIB"] for c in calls], expected)
+            inputs = [{k: v for k, v in c.items() if k not in ("LIB", "CSV")} for c in calls]
+            self.assertEqual(*inputs)
+            self.assertEqual(inputs[0]["MIX_TYPES"], "00024")
+            self.assertEqual(inputs[0]["MIX_SEED"], run[1][-1])
+
+    def test_median_of_matched_ratios_includes_slow_seeds(self):
+        values = {}
+        for i, (a, b) in enumerate([(10, 5), (1, 8), (30, 12)]):
+            values["IL2CPP", "default", "t1", i, "500", "frame"] = {"lit": [a], "fork": [b]}
+        [summary] = audit.summarize(values)
+        self.assertEqual(summary[5:], [3, 10, 8, 0.5, 0.4, 8, 2, 0])
+
+    def test_zero_reference_keeps_absolute_times_and_disables_ratio(self):
+        key = "CoreCLR", "default", "run", "seed", "1", "create"
+        [summary] = audit.summarize({key: {"lit": [0, 1], "fork": [1, 1]}})
+        self.assertEqual(summary[5:11], [1, 0.5, 1, "", "", ""])
+
+    def test_snapshots_are_checked_bit_for_bit(self):
+        dumps = [("work", "1", phase, "1") for phase in ("30", "end")]
+        pair = {lib: ({("work", "1"): {}}, dumps) for lib in ("lit", "fork")}
+        positive = struct.pack("<f", 0.0)
+        for first, second in [(positive, struct.pack("<f", -0.0)), (positive, positive[:3]),
+                              (positive, struct.pack("<f", 1.0)), (struct.pack("<f", float("nan")),) * 2]:
+            with self.subTest(second=second):
+                with patch.object(Path, "read_bytes", side_effect=[first, second]):
+                    with self.assertRaises(ValueError):
+                        audit.verify_snapshots(Path("run"), "data", pair, "ui")
+        with patch.object(Path, "read_bytes", return_value=positive):
+            self.assertEqual(len(audit.verify_snapshots(Path("run"), "data", pair, "ui")), 2)
+        with self.assertRaises(ValueError):
+            audit.verify_snapshots(Path("run"), "data", pair, "mix")
+
+
+if __name__ == "__main__":
+    unittest.main()
