@@ -7,7 +7,6 @@ using MotionArrayPin = System.UInt64;
 #endif
 using System;
 using System.Runtime.CompilerServices;
-using MeatMotion.Bulk.Adapters;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
@@ -87,20 +86,13 @@ namespace MeatMotion.Bulk
         where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
     {
         const int MinBatchSize = 16;
-        static readonly int InlineLimit = GetInlineLimit();
-
-        static int GetInlineLimit()
+        static readonly InlineEvaluation.Kind Adapter = InlineEvaluation.Identify(typeof(MotionUpdateJob<TValue, TOptions, TAdapter>));
+        static readonly int InlineLimit = Adapter switch
         {
-            // Cheap built-in interpolation can finish before handing the work to the job system would pay off.
-            // Custom adapters, strings and curves can do much more work per item.
-            var type = typeof(TAdapter);
-            if (type == typeof(FloatMotionAdapter) || type == typeof(Vector4MotionAdapter)) return 1024;
-            if (type == typeof(Vector2MotionAdapter) || type == typeof(Vector3MotionAdapter) ||
-                type == typeof(ColorMotionAdapter) || type == typeof(RectMotionAdapter) ||
-                type == typeof(QuaternionMotionAdapter) || type == typeof(DoubleMotionAdapter) ||
-                type == typeof(IntMotionAdapter) || type == typeof(LongMotionAdapter)) return 512;
-            return MinBatchSize;
-        }
+            InlineEvaluation.Kind.Other => MinBatchSize,
+            InlineEvaluation.Kind.Float or InlineEvaluation.Kind.Vector4 => 1024,
+            _ => 512
+        };
 
         readonly MotionStorage<TValue, TOptions, TAdapter> storage;
 
@@ -262,6 +254,7 @@ namespace MeatMotion.Bulk
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
                 if (schedule) job.Schedule(count, BatchSize(count, false)).Complete();
+                else if (Adapter != InlineEvaluation.Kind.Other) InlineEvaluation.Run(&job, count, Adapter);
                 else job.Run(count);
             }
 

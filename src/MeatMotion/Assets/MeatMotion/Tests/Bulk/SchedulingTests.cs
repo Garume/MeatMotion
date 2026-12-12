@@ -13,6 +13,46 @@ namespace MeatMotion.Bulk.Tests.Runtime
             public void Complete() => Completions++;
         }
 
+        [Test]
+        public void BuiltInAdaptersProduceTheExpectedValueAndComplete()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            int completed = 0;
+            try
+            {
+                void Check<TValue, TOptions, TAdapter>(MotionBuilder<TValue, TOptions, TAdapter> builder, TValue expected)
+                    where TValue : unmanaged
+                    where TOptions : unmanaged, IMotionOptions
+                    where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+                {
+                    int writes = 0;
+                    TValue current = default;
+                    var handle = builder.WithScheduler(dispatcher.Scheduler).WithImmediateBind(false)
+                        .WithOnComplete(() => completed++).Bind(value => { current = value; writes++; });
+                    dispatcher.Update(0.5);
+                    Assert.That(current, Is.EqualTo(expected));
+                    Assert.That(writes, Is.EqualTo(1));
+                    dispatcher.Update(0.5);
+                    dispatcher.Update(0.125);
+                    Assert.That(writes, Is.EqualTo(2));
+                    Assert.That(handle.IsValid(), Is.False);
+                }
+
+                Check(LMotion.Create(4f, 8f, 1f), 6f);
+                Check(LMotion.Create(-5d, 8d, 1f), 1.5d);
+                Check(LMotion.Create(0, 6, 1f), 3);
+                Check(LMotion.Create(0L, 6000000000L, 1f), 3000000000L);
+                Check(LMotion.Create(Vector2.zero, Vector2.one, 1f), Vector2.one * 0.5f);
+                Check(LMotion.Create(Vector3.zero, Vector3.one, 1f), Vector3.one * 0.5f);
+                Check(LMotion.Create(Vector4.zero, Vector4.one, 1f), Vector4.one * 0.5f);
+                Check(LMotion.Create(Quaternion.identity, Quaternion.identity, 1f), Quaternion.identity);
+                Check(LMotion.Create(Color.black, Color.white, 1f), Color.gray);
+                Check(LMotion.Create(default(Rect), new Rect(2f, 4f, 6f, 8f), 1f), new Rect(1f, 2f, 3f, 4f));
+                Assert.That(completed, Is.EqualTo(10));
+            }
+            finally { dispatcher.Reset(); }
+        }
+
         [TestCase(16)]
         [TestCase(17)]
         [TestCase(511)]
