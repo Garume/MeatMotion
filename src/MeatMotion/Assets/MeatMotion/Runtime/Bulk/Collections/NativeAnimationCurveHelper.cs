@@ -106,8 +106,8 @@ namespace MeatMotion.Bulk.Collections
             float timeDiff = nextKeyframe.time - keyframe.time;
             float t = (time - keyframe.time) / timeDiff;
             const float defaultWeight = 1f / 3f;
-            float outWeight = (int)keyframe.weightedMode >= (int)WeightedMode.Out ? keyframe.outWeight : defaultWeight;
-            float inWeight = (int)nextKeyframe.weightedMode >= (int)WeightedMode.In ? nextKeyframe.inWeight : defaultWeight;
+            float outWeight = (keyframe.weightedMode & WeightedMode.Out) != 0 ? keyframe.outWeight : defaultWeight;
+            float inWeight = (nextKeyframe.weightedMode & WeightedMode.In) != 0 ? nextKeyframe.inWeight : defaultWeight;
 
             // With both weights at one third, the Bezier time coordinate is linear in t.
             if (!(outWeight == defaultWeight && inWeight == defaultWeight &&

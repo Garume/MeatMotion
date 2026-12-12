@@ -175,6 +175,8 @@ namespace MeatMotion.Bulk.Tests.Runtime
         }
 
         [TestCase(WeightedMode.None)]
+        [TestCase(WeightedMode.In)]
+        [TestCase(WeightedMode.Out)]
         [TestCase(WeightedMode.Both)]
         public void Test_CurveEvaluationMatchesUnityAcrossSegments(WeightedMode weightedMode)
         {
