@@ -10,9 +10,27 @@ from unittest.mock import patch
 
 import run_bulk as audit
 import report_bulk as report
+import check_bulk as agreement
 
 
 class BulkAuditTests(unittest.TestCase):
+    def test_agreement_covers_every_scenario_and_rejects_lost_operations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "agreement.csv"
+            header = ("#source,agree\n#built_backend,IL2CPP\n#timing,manual\n#config,set=agreement\n"
+                      "#late_registration,expected=0.25,lit=1,fork=0.25\n")
+            with patch.object(agreement, "CASES", (("t1", 23), ("churn", 29))):
+                first = "#agreement,mix50k-run-t1,23,19,200,5,14\n"
+                second = "#agreement,mix50k-recreate,29,19,200,0,29\n"
+                args = output, "IL2CPP", "19", 200, "agree"
+                output.write_text(header + first + second, encoding="utf-8")
+                self.assertEqual(agreement.check(*args), (52 * 201, 5))
+                for bad in (first, first * 2, first.replace(",5,", ",0,") + second,
+                            first + second + "#error,failed\n", first + second.replace("29,19", "23,19")):
+                    output.write_text(header + bad, encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        agreement.check(*args)
+
     def test_adapters_issue_identical_calls(self):
         folder = audit.PROJECT / "Assets" / "Audit"
         audit.verify_calls(folder)

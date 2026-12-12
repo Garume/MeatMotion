@@ -41,21 +41,7 @@ namespace Audit
             csv.Append("#replacement_types,").Append(row == "mix50k-recreate" ? "registered-at-zero" : "n/a").Append('\n');
             foreach (int n in counts)
             {
-                MixSeeded w = row switch
-                {
-                    "mix50k-run" => new MixSeeded(),
-                    "mix50k-recreate" => new MixSeeded { Recreate = true },
-                    "mix50k-run-t1" => new MixSeeded { Types = 1 },
-                    "mix50k-run-t3" => new MixSeeded { Types = 3 },
-                    "mix-states-2" => new StateMix { States = 2 },
-                    "mix-states-3" => new StateMix { States = 3 },
-                    "mix-curves" => new CurveMix(),
-                    "mix-partial-curves" => new CurveMix { Sparse = true },
-                    _ => throw new ArgumentException("Unknown pair workload " + row)
-                };
-                w.N = n;
-                w.Name = row;
-                w.Prepare();
+                var w = CreatePairWork(row, n);
                 if (w.Recreate) foreach (var side in sides) w.PrepareReplacementTypes(side);
                 var data = new[] { new double[measureFrames], new double[measureFrames] };
                 using var check = new MemoryStream(checked(72 * n));
@@ -117,6 +103,26 @@ namespace Audit
                 w.Cleanup();
             }
             CheckLateRegistration();
+        }
+
+        static MixSeeded CreatePairWork(string row, int n)
+        {
+            MixSeeded w = row switch
+            {
+                "mix50k-run" => new MixSeeded(),
+                "mix50k-recreate" => new MixSeeded { Recreate = true },
+                "mix50k-run-t1" => new MixSeeded { Types = 1 },
+                "mix50k-run-t3" => new MixSeeded { Types = 3 },
+                "mix-states-2" => new StateMix { States = 2 },
+                "mix-states-3" => new StateMix { States = 3 },
+                "mix-curves" => new CurveMix(),
+                "mix-partial-curves" => new CurveMix { Sparse = true },
+                _ => throw new ArgumentException("Unknown pair workload " + row)
+            };
+            w.N = n;
+            w.Name = row;
+            w.Prepare();
+            return w;
         }
 
         // A new type on a nonzero manual clock starts at the time of registration. Upstream

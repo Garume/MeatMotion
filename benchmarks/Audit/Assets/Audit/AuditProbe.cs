@@ -1200,6 +1200,12 @@ namespace Audit
             if (Environment.GetEnvironmentVariable("AUDIT_WORKERS") is string workers)
                 Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = int.Parse(workers, CultureInfo.InvariantCulture);
             csv.Append("#workers,").Append(Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount).AppendLine();
+            if (Environment.GetEnvironmentVariable("AUDIT_SET") == "agreement")
+            {
+                var checks = RunAgreement(lib);
+                while (checks.MoveNext()) yield return null;
+                yield break;
+            }
             if (Environment.GetEnvironmentVariable("AUDIT_SET") == "pairs")
             {
                 var pairs = RunPairs(lib);
