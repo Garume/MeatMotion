@@ -62,6 +62,36 @@ namespace MeatMotion.Bulk.Tests.Runtime
 
         [TestCase(false)]
         [TestCase(true)]
+        public void ForwardedThreeStateBindingKeepsArguments(bool useDefault)
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            var scheduler = new ForwardingScheduler(dispatcher.Scheduler);
+            var previous = MotionScheduler.DefaultScheduler;
+            try
+            {
+                var target = new float[1];
+                var factor = new[] { 2f };
+                var offset = new[] { 3f };
+                var builder = LMotion.Create(1f, 5f, 1f).WithEase(Ease.InQuad);
+                if (useDefault) MotionScheduler.DefaultScheduler = scheduler;
+                else builder = builder.WithScheduler(scheduler);
+                var handle = builder.Bind(target, factor, offset,
+                    static (v, t, f, o) => t[0] = v * f[0] + o[0]);
+                Assert.That(target[0], Is.EqualTo(5f));
+                dispatcher.Update(0.5);
+                Assert.That(target[0], Is.EqualTo(7f));
+                handle.Complete();
+                Assert.That(target[0], Is.EqualTo(13f));
+            }
+            finally
+            {
+                MotionScheduler.DefaultScheduler = previous;
+                dispatcher.Reset();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void Test_RetryWithNullBindingClearsFailedAction(bool forward)
         {
             var dispatcher = new ManualMotionDispatcher();

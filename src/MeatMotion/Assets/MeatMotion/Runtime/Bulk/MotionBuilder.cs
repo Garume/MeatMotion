@@ -26,8 +26,6 @@ namespace MeatMotion.Bulk
     [StructLayout(LayoutKind.Auto)]
     internal struct MotionBindData
     {
-        internal static readonly MotionBindData Empty;
-
         public byte StateCount;
         public object UpdateAction;
         public object State0;
@@ -404,7 +402,7 @@ namespace MeatMotion.Bulk
         public readonly MotionHandle RunWithoutBinding()
         {
             CheckInitialized();
-            return ScheduleMotion(in MotionBindData.Empty);
+            return ScheduleMotion(0, null);
         }
 
         /// <summary>
@@ -416,12 +414,7 @@ namespace MeatMotion.Bulk
         public readonly MotionHandle Bind(Action<TValue> action)
         {
             CheckInitialized();
-            var bindData = new MotionBindData
-            {
-                StateCount = 0,
-                UpdateAction = action,
-            };
-            return ScheduleMotion(in bindData);
+            return ScheduleMotion(0, action);
         }
 
         /// <summary>
@@ -436,13 +429,7 @@ namespace MeatMotion.Bulk
             where TState : class
         {
             CheckInitialized();
-            var bindData = new MotionBindData
-            {
-                StateCount = 1,
-                UpdateAction = action,
-                State0 = state,
-            };
-            return ScheduleMotion(in bindData);
+            return ScheduleMotion(1, action, state);
         }
 
         /// <summary>
@@ -460,14 +447,7 @@ namespace MeatMotion.Bulk
             where TState1 : class
         {
             CheckInitialized();
-            var bindData = new MotionBindData
-            {
-                StateCount = 2,
-                UpdateAction = action,
-                State0 = state0,
-                State1 = state1,
-            };
-            return ScheduleMotion(in bindData);
+            return ScheduleMotion(2, action, state0, state1);
         }
 
         /// <summary>
@@ -488,15 +468,7 @@ namespace MeatMotion.Bulk
             where TState2 : class
         {
             CheckInitialized();
-            var bindData = new MotionBindData
-            {
-                StateCount = 3,
-                UpdateAction = action,
-                State0 = state0,
-                State1 = state1,
-                State2 = state2,
-            };
-            return ScheduleMotion(in bindData);
+            return ScheduleMotion(3, action, state0, state1, state2);
         }
 
         /// <summary>
@@ -535,20 +507,24 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly MotionHandle ScheduleMotion(in MotionBindData bindData)
+        readonly MotionHandle ScheduleMotion(byte stateCount, object action, object state0 = null,
+            object state1 = null, object state2 = null)
         {
             var scheduler = Scheduler;
             MotionHandle handle;
 
 #if UNITY_EDITOR
             if (scheduler == null && !UnityEditor.EditorApplication.isPlaying)
-                handle = EditorMotionDispatcher.Schedule(in this, in bindData);
+                handle = EditorMotionDispatcher.GetStorage<TValue, TOptions, TAdapter>()
+                    .Create(in this, stateCount, action, state0, state1, state2);
             else
 #endif
             if (scheduler == null && MotionScheduler.DefaultScheduler == MotionScheduler.Update)
-                handle = MotionDispatcher.ScheduleUpdate(in this, in bindData);
+                handle = MotionDispatcher.GetUpdateStorage<TValue, TOptions, TAdapter>()
+                    .Create(in this, stateCount, action, state0, state1, state2);
             else
-                handle = ScheduleWithScheduler(scheduler ?? MotionScheduler.DefaultScheduler, in bindData);
+                handle = ScheduleWithScheduler(scheduler ?? MotionScheduler.DefaultScheduler,
+                    stateCount, action, state0, state1, state2);
 
             if (MotionDebugger.Enabled)
             {
@@ -559,15 +535,24 @@ namespace MeatMotion.Bulk
             return handle;
         }
 
-        readonly MotionHandle ScheduleWithScheduler(IMotionScheduler scheduler, in MotionBindData bindData)
+        readonly MotionHandle ScheduleWithScheduler(IMotionScheduler scheduler,
+            byte stateCount, object action, object state0, object state1, object state2)
         {
             if (scheduler is PlayerLoopMotionScheduler playerLoop)
-                return playerLoop.Schedule(in this, in bindData);
+                return playerLoop.GetStorage<TValue, TOptions, TAdapter>()
+                    .Create(in this, stateCount, action, state0, state1, state2, playerLoop.timeKind);
             if (scheduler is ManualMotionDispatcherScheduler manual)
-                return manual.Schedule(in this, in bindData);
+                return manual.GetStorage<TValue, TOptions, TAdapter>()
+                    .Create(in this, stateCount, action, state0, state1, state2);
 
+            // Only the public custom scheduler protocol needs a builder carrying the binding.
+            // Built-in schedulers pass the references directly to their destination columns.
             var builder = this;
-            builder.callbackData = bindData;
+            builder.callbackData.StateCount = stateCount;
+            builder.callbackData.UpdateAction = action;
+            builder.callbackData.State0 = state0;
+            builder.callbackData.State1 = state1;
+            builder.callbackData.State2 = state2;
             return scheduler.Schedule(ref builder);
         }
 

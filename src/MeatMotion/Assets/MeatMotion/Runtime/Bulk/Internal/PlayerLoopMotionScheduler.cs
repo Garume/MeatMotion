@@ -21,22 +21,21 @@ namespace MeatMotion.Bulk
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
             var bindData = builder.GetCallbackData();
-            return Schedule(in builder, in bindData);
+            return GetStorage<TValue, TOptions, TAdapter>().Create(in builder, in bindData, timeKind);
         }
 
-        internal MotionHandle Schedule<TValue, TOptions, TAdapter>(
-            in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData)
+        internal MotionStorage<TValue, TOptions, TAdapter> GetStorage<TValue, TOptions, TAdapter>()
             where TValue : unmanaged
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
 #if UNITY_EDITOR
             if (!EditorApplication.isPlaying)
-                return EditorMotionDispatcher.Schedule(in builder, in bindData, timeKind);
+                return EditorMotionDispatcher.GetStorage<TValue, TOptions, TAdapter>();
 #endif
             if (playerLoopTiming == PlayerLoopTiming.Update)
-                return MotionDispatcher.ScheduleUpdate(in builder, in bindData, timeKind);
-            return MotionDispatcher.Schedule(in builder, playerLoopTiming, in bindData, timeKind);
+                return MotionDispatcher.GetUpdateStorage<TValue, TOptions, TAdapter>();
+            return MotionDispatcher.GetStorage<TValue, TOptions, TAdapter>(playerLoopTiming);
         }
     }
 }

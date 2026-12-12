@@ -22,16 +22,15 @@ namespace MeatMotion.Bulk
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
             var bindData = builder.GetCallbackData();
-            return Schedule(in builder, in bindData);
+            return GetStorage<TValue, TOptions, TAdapter>().Create(in builder, in bindData);
         }
 
-        internal MotionHandle Schedule<TValue, TOptions, TAdapter>(
-            in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData)
+        internal MotionStorage<TValue, TOptions, TAdapter> GetStorage<TValue, TOptions, TAdapter>()
             where TValue : unmanaged
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
-            return dispatcher.GetOrCreateRunner<TValue, TOptions, TAdapter>().Storage.Create(in builder, in bindData);
+            return dispatcher.GetOrCreateRunner<TValue, TOptions, TAdapter>().Storage;
         }
     }
 

@@ -184,11 +184,13 @@ namespace MeatMotion.Bulk
             bindingExtraArray = new MotionBindingExtra[bindingArray.Length];
         }
 
-        void SetBindingExtra(int index, in MotionBindData bindData)
+        void SetBindingExtra(int index, byte stateCount, object state1, object state2)
         {
-            if (bindData.StateCount < 2) return;
+            if (stateCount < 2) return;
             if (bindingExtraArray == null) AllocateBindingExtras();
-            bindingExtraArray[index] = new MotionBindingExtra { State1 = bindData.State1, State2 = bindData.State2 };
+            ref var extra = ref bindingExtraArray[index];
+            extra.State1 = state1;
+            extra.State2 = state2;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -226,18 +228,29 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public MotionHandle Create(in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData, MotionTimeKind timeKind = MotionTimeKind.Time)
+        public MotionHandle Create(in MotionBuilder<TValue, TOptions, TAdapter> builder,
+            in MotionBindData binding, MotionTimeKind timeKind = MotionTimeKind.Time)
         {
-            if (!builder.HasConfiguration && timeKind == MotionTimeKind.Time)
-                return CreateDefault(in builder, in bindData);
-
-            return CreateConfigured(in builder, in bindData, timeKind);
+            return Create(in builder, binding.StateCount, binding.UpdateAction, binding.State0,
+                binding.State1, binding.State2, timeKind);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        MotionHandle CreateDefault(in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData)
+        public MotionHandle Create(in MotionBuilder<TValue, TOptions, TAdapter> builder,
+            byte stateCount, object action, object state0, object state1, object state2,
+            MotionTimeKind timeKind = MotionTimeKind.Time)
         {
-            if (bindData.UpdateAction == null)
+            if (!builder.HasConfiguration && timeKind == MotionTimeKind.Time)
+                return CreateDefault(in builder, stateCount, action, state0, state1, state2);
+
+            return CreateConfigured(in builder, stateCount, action, state0, state1, state2, timeKind);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        MotionHandle CreateDefault(in MotionBuilder<TValue, TOptions, TAdapter> builder,
+            byte stateCount, object action, object state0, object state1, object state2)
+        {
+            if (action == null)
             {
                 var unboundIndex = tail;
                 EnsureCapacity(unboundIndex + 1);
@@ -251,7 +264,7 @@ namespace MeatMotion.Bulk
             if (builder.ImmediateBind)
             {
                 var value = default(TAdapter).Evaluate(ref values.Start, ref values.End, ref options, new MotionEvaluationContext());
-                InvokeBinding(in bindData, in value);
+                InvokeBinding(stateCount, action, state0, state1, state2, in value);
             }
 
             var index = tail;
@@ -259,10 +272,10 @@ namespace MeatMotion.Bulk
             valuesArray[index] = values;
             optionsArray[index] = options;
             ref var binding = ref bindingArray[index];
-            binding.UpdateAction = bindData.UpdateAction;
-            if (bindData.State0 != null) binding.State0 = bindData.State0;
-            SetBindingExtra(index, in bindData);
-            coreArray[index].Parameters.BindingMeta = (byte)(MotionBindingMeta.HasUpdateAction | bindData.StateCount);
+            binding.UpdateAction = action;
+            if (state0 != null) binding.State0 = state0;
+            SetBindingExtra(index, stateCount, state1, state2);
+            coreArray[index].Parameters.BindingMeta = (byte)(MotionBindingMeta.HasUpdateAction | stateCount);
 
             return RegisterDefault(index, duration);
         }
@@ -280,19 +293,19 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static void InvokeBinding(in MotionBindData bindData, in TValue value)
+        static void InvokeBinding(byte stateCount, object action, object state0, object state1, object state2, in TValue value)
         {
-            var action = bindData.UpdateAction;
-            switch (bindData.StateCount)
+            switch (stateCount)
             {
                 case 0: UnsafeUtility.As<object, Action<TValue>>(ref action).Invoke(value); break;
-                case 1: UnsafeUtility.As<object, Action<TValue, object>>(ref action).Invoke(value, bindData.State0); break;
-                case 2: UnsafeUtility.As<object, Action<TValue, object, object>>(ref action).Invoke(value, bindData.State0, bindData.State1); break;
-                case 3: UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref action).Invoke(value, bindData.State0, bindData.State1, bindData.State2); break;
+                case 1: UnsafeUtility.As<object, Action<TValue, object>>(ref action).Invoke(value, state0); break;
+                case 2: UnsafeUtility.As<object, Action<TValue, object, object>>(ref action).Invoke(value, state0, state1); break;
+                case 3: UnsafeUtility.As<object, Action<TValue, object, object, object>>(ref action).Invoke(value, state0, state1, state2); break;
             }
         }
 
-        MotionHandle CreateConfigured(in MotionBuilder<TValue, TOptions, TAdapter> builder, in MotionBindData bindData, MotionTimeKind timeKind)
+        MotionHandle CreateConfigured(in MotionBuilder<TValue, TOptions, TAdapter> builder,
+            byte stateCount, object action, object state0, object state1, object state2, MotionTimeKind timeKind)
         {
             var parameters = new MotionData.MotionParameters
             {
@@ -308,10 +321,7 @@ namespace MeatMotion.Bulk
             builder.ReadValues(out var values);
             var options = builder.Options;
             // A setter can edit the original builder or reset/grow this storage. Snapshot all inputs
-            // before calling it, and acquire the destination row only after it returns. Scalar locals
-            // avoid the extra reference stores IL2CPP emits for a temporary MotionBinding.
-            var action = bindData.UpdateAction;
-            var state0 = bindData.State0;
+            // before calling it, and acquire the destination row only after it returns.
             bool hasCallbacks = HasCallbackData(in builder);
             var callbacks = hasCallbacks ? new MotionCallbackData
             {
@@ -324,7 +334,7 @@ namespace MeatMotion.Bulk
 #endif
             } : default;
             parameters.BindingMeta = action != null
-                ? (byte)(MotionBindingMeta.HasUpdateAction | bindData.StateCount)
+                ? (byte)(MotionBindingMeta.HasUpdateAction | stateCount)
                 : (byte)0;
             if (builder.SkipValuesDuringDelay) parameters.BindingMeta |= MotionBindingMeta.SkipValuesDuringDelay;
             var immediateBind = builder.ImmediateBind && action != null;
@@ -336,7 +346,7 @@ namespace MeatMotion.Bulk
                 {
                     // Keep the curve snapshot valid even if user code rewinds the storage allocator.
                     using var snapshot = new UnsafeAnimationCurve(curve, Allocator.Temp);
-                    InvokeImmediate(in bindData, ref values, ref options, curve.Evaluate(0f));
+                    InvokeImmediate(stateCount, action, state0, state1, state2, ref values, ref options, curve.Evaluate(0f));
                     parameters.AnimationCurve = MotionCurve.Rent(ref freeCurves, GetCurveAllocator());
                     parameters.AnimationCurve.CopyFrom(in snapshot);
                 }
@@ -348,7 +358,7 @@ namespace MeatMotion.Bulk
             }
             else if (immediateBind)
             {
-                InvokeImmediate(in bindData, ref values, ref options, EaseStartValues.Get(parameters.Ease));
+                InvokeImmediate(stateCount, action, state0, state1, state2, ref values, ref options, EaseStartValues.Get(parameters.Ease));
             }
 
             var index = tail;
@@ -360,7 +370,7 @@ namespace MeatMotion.Bulk
             ref var binding = ref bindingArray[index];
             binding.UpdateAction = action;
             binding.State0 = state0;
-            SetBindingExtra(index, in bindData);
+            SetBindingExtra(index, stateCount, state1, state2);
             // As in CreateDefault, RemoveAt and Reset leave empty slots clear, even in a storage
             // which previously had callbacks. A nested creation can have allocated the column.
             if (hasCallbacks)
@@ -372,11 +382,12 @@ namespace MeatMotion.Bulk
             return Register(index);
         }
 
-        static void InvokeImmediate(in MotionBindData bindData, ref MotionValues<TValue> values, ref TOptions options, float progress)
+        static void InvokeImmediate(byte stateCount, object action, object state0, object state1, object state2,
+            ref MotionValues<TValue> values, ref TOptions options, float progress)
         {
             var value = default(TAdapter).Evaluate(ref values.Start, ref values.End, ref options,
                 new MotionEvaluationContext { Progress = progress });
-            InvokeBinding(in bindData, in value);
+            InvokeBinding(stateCount, action, state0, state1, state2, in value);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
