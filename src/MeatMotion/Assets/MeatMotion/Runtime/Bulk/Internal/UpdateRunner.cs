@@ -86,10 +86,21 @@ namespace MeatMotion.Bulk
         where TOptions : unmanaged, IMotionOptions
         where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
     {
-        const int JobBatchSize = 16;
-        const int FloatAndVector4RunThreshold = 1024;
-        static readonly bool IsFloatOrVector4Adapter =
-            typeof(TAdapter) == typeof(FloatMotionAdapter) || typeof(TAdapter) == typeof(Vector4MotionAdapter);
+        const int MinBatchSize = 16;
+        static readonly int InlineLimit = GetInlineLimit();
+
+        static int GetInlineLimit()
+        {
+            // Cheap built-in interpolation can finish before handing the work to the job system would pay off.
+            // Custom adapters, strings and curves can do much more work per item.
+            var type = typeof(TAdapter);
+            if (type == typeof(FloatMotionAdapter) || type == typeof(Vector4MotionAdapter)) return 1024;
+            if (type == typeof(Vector2MotionAdapter) || type == typeof(Vector3MotionAdapter) ||
+                type == typeof(ColorMotionAdapter) || type == typeof(RectMotionAdapter) ||
+                type == typeof(QuaternionMotionAdapter) || type == typeof(DoubleMotionAdapter) ||
+                type == typeof(IntMotionAdapter) || type == typeof(LongMotionAdapter)) return 512;
+            return MinBatchSize;
+        }
 
         readonly MotionStorage<TValue, TOptions, TAdapter> storage;
 
@@ -117,19 +128,20 @@ namespace MeatMotion.Bulk
         public MotionStorage<TValue, TOptions, TAdapter> Storage => storage;
         // BulkExperiments.RunThreshold >= 0: every type runs on the main thread up to that many rows (custom eases
         // included), instead of the rule above.
-        bool RequiresScheduling(int count) => BulkExperiments.RunThreshold >= 0
-            ? count > BulkExperiments.RunThreshold && count > JobBatchSize
-            : count > JobBatchSize && (!IsFloatOrVector4Adapter || count > FloatAndVector4RunThreshold || storage.HasCustomEase);
+        bool RequiresScheduling(int count) => count > MinBatchSize && (BulkExperiments.RunThreshold >= 0
+            ? count > BulkExperiments.RunThreshold
+            : count > InlineLimit || storage.HasCustomEase);
 
-        // Rows per job batch: LitMotion uses 16. Larger batches cut the hand-over cost per batch, which grows with
-        // the number of job workers: with 23 workers 256 rows took 0.86-0.95x the frame on every mix row (q143),
-        // while with 2-8 workers 16 and 256 were within 5% and 64 was the best (q145). BulkExperiments.JobBatchSize
-        // above 0 fixes the size.
-        static int BatchSize()
+        // With only one runner, allow two chunks per worker for load balancing before capping the batch size.
+        // Concurrent runners already offer the workers independent jobs, so avoid splitting those jobs too finely.
+        static int BatchSize(int count, bool canOverlap)
         {
             int b = BulkExperiments.JobBatchSize;
             if (b > 0) return b;
-            return Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount <= 8 ? 64 : 256;
+            int workers = Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount;
+            int cap = workers <= 8 ? 64 : 256;
+            if (canOverlap || workers <= 1) return cap;
+            return Math.Max(MinBatchSize, Math.Min(cap, count / (2 * workers)));
         }
 
         public unsafe JobHandle ScheduleUpdate(in MotionUpdateFrame frame)
@@ -160,7 +172,7 @@ namespace MeatMotion.Bulk
             job.ValuesPtr = (MotionValues<TValue>*)PinArray(storage.ValuesArray, out valuesPin);
             job.OptionsPtr = (TOptions*)PinArray(storage.OptionsArray, out optionsPin);
             job.DispatchFlagsPtr = (byte*)PinArray(storage.DispatchFlagsArray, out dispatchFlagsPin);
-            batchJob = job.Schedule(count, BatchSize());
+            batchJob = job.Schedule(count, BatchSize(count, true));
             return batchJob;
         }
 
@@ -249,7 +261,7 @@ namespace MeatMotion.Bulk
                 job.ValuesPtr = valuesPtr;
                 job.OptionsPtr = optionsPtr;
                 job.DispatchFlagsPtr = dispatchFlagsPtr;
-                if (schedule) job.Schedule(count, BatchSize()).Complete();
+                if (schedule) job.Schedule(count, BatchSize(count, false)).Complete();
                 else job.Run(count);
             }
 
