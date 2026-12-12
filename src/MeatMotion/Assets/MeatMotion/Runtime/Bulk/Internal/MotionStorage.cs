@@ -17,11 +17,6 @@ using MeatMotion.Bulk.Collections;
 using Unity.Collections;
 using Unity.Mathematics;
 using Unity.Collections.LowLevel.Unsafe;
-#if LITMOTION_COLLECTIONS_2_0_OR_NEWER
-using NativeCurve = MeatMotion.Bulk.Collections.NativeAnimationCurve;
-#else
-using NativeCurve = MeatMotion.Bulk.Collections.UnsafeAnimationCurve;
-#endif
 
 namespace MeatMotion.Bulk
 {
@@ -89,6 +84,7 @@ namespace MeatMotion.Bulk
         readonly MotionCallbackData noCallbacks;
         byte[] dispatchFlagsArray = new byte[InitialCapacity];
         AllocatorHelper<RewindableAllocator> allocator;
+        MotionCurve freeCurves;
         NativeArray<TValue> updateOutput;
         NativeList<int> updateCompletedIndices;
         int tail;
@@ -339,14 +335,15 @@ namespace MeatMotion.Bulk
                 if (immediateBind)
                 {
                     // Keep the curve snapshot valid even if user code rewinds the storage allocator.
-                    using var snapshot = new NativeCurve(curve, Allocator.Temp);
+                    using var snapshot = new UnsafeAnimationCurve(curve, Allocator.Temp);
                     InvokeImmediate(in bindData, ref values, ref options, curve.Evaluate(0f));
-                    parameters.AnimationCurve = new NativeCurve(GetCurveAllocator());
+                    parameters.AnimationCurve = MotionCurve.Rent(ref freeCurves, GetCurveAllocator());
                     parameters.AnimationCurve.CopyFrom(in snapshot);
                 }
                 else
                 {
-                    parameters.AnimationCurve = new NativeCurve(curve, GetCurveAllocator());
+                    parameters.AnimationCurve = MotionCurve.Rent(ref freeCurves, GetCurveAllocator());
+                    parameters.AnimationCurve.CopyFrom(curve);
                 }
             }
             else if (immediateBind)
@@ -400,6 +397,7 @@ namespace MeatMotion.Bulk
         {
             if (customEaseCount > 0 && coreArray[denseIndex].Parameters.Ease == Ease.CustomAnimationCurve)
             {
+                coreArray[denseIndex].Parameters.AnimationCurve.Return(ref freeCurves);
                 customEaseCount--;
             }
             tail--;
@@ -865,6 +863,7 @@ namespace MeatMotion.Bulk
             dispatchFlagsArray.AsSpan(0, tail).Clear();
             tail = 0;
             customEaseCount = 0;
+            freeCurves = default;
             if (HasCurveAllocator) allocator.Allocator.Rewind();
         }
 

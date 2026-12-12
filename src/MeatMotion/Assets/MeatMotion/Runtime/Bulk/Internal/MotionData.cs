@@ -30,11 +30,7 @@ namespace MeatMotion.Bulk
         {
             public float Duration;
             public Ease Ease;
-#if LITMOTION_COLLECTIONS_2_0_OR_NEWER
-            public NativeAnimationCurve AnimationCurve;
-#else
-            public UnsafeAnimationCurve AnimationCurve;
-#endif
+            public MotionCurve AnimationCurve;
             public float Delay;
             public int Loops;
             public float PlaybackSpeed;
