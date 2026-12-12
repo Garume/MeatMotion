@@ -42,29 +42,24 @@ namespace MeatMotion.Bulk.Collections
         [BurstCompile]
         public static float Evaluate(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time)
         {
-            int cursor = 0;
-            return EvaluateWithCursor(ptr, length, preWrapMode, postWrapMode, time, ref cursor);
+            return EvaluateCached(ptr, length, preWrapMode, postWrapMode, time, null);
         }
 
         [BurstCompile]
-        internal static float EvaluateWithCursor(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time, ref int cursor)
+        internal static float EvaluateCached(Keyframe* ptr, int length, WrapMode preWrapMode, WrapMode postWrapMode, float time, Segment* cache)
         {
             if (length == 0) return 0f;
             if (length == 1) return ptr[0].value;
             time = WrapTime(ptr, length, preWrapMode, postWrapMode, time);
             // Seek, reverse playback and wrapping can jump anywhere in the curve. At a
             // key, use the same search as a fresh evaluation, even for duplicate times.
-            int index = cursor;
-            if ((uint)(index - 1) >= (uint)(length - 1) ||
-                !(ptr[index - 1].time < time && time < ptr[index].time))
-            {
-                Keyframe keyframe = default;
-                keyframe.time = time;
-                index = math.clamp(GetInsertionIndexForSortedArray(ptr, length, ref keyframe), 1, length - 1);
-                cursor = index;
-            }
+            if (cache != null && cache->Start < time && time < cache->End)
+                return cache->Sample(time);
 
-            return Evaluate(time, ref ptr[index - 1], ref ptr[index]);
+            Keyframe keyframe = default;
+            keyframe.time = time;
+            int index = math.clamp(GetInsertionIndexForSortedArray(ptr, length, ref keyframe), 1, length - 1);
+            return Evaluate(time, ref ptr[index - 1], ref ptr[index], cache);
         }
 
         static int GetInsertionIndexForSortedArray(Keyframe* ptr, int length, ref Keyframe keyframe)
@@ -97,33 +92,54 @@ namespace MeatMotion.Bulk.Collections
             }
         }
 
-        static float Evaluate(float time, ref Keyframe keyframe, ref Keyframe nextKeyframe)
+        const float DefaultWeight = 1f / 3f;
+
+        // Keys are immutable for the lifetime of a bound motion. Within an open
+        // interval the value polynomial is the same even after reversing playback.
+        internal struct Segment
+        {
+            internal float Start, End, OutWeight, InWeight;
+            internal float4 Y;
+
+            internal readonly float Sample(float time)
+            {
+                float duration = End - Start;
+                float t = (time - Start) / duration;
+                // With both weights at one third, Bezier time is linear in t.
+                if (!(OutWeight == DefaultWeight && InWeight == DefaultWeight &&
+                    t >= 0f && t <= 1f && duration > 0f && math.isfinite(duration)))
+                {
+                    float bottom = 0f, top = 1f, diff = float.MaxValue;
+                    float4 x = new(Start, Start + OutWeight * duration, End - InWeight * duration, End);
+                    float4 coefficients = math.mul(curveMatrix, x);
+                    GetTWithNewtonMethod(time, in x, in coefficients, ref t, ref bottom, ref top, ref diff);
+                    GetTWithBisectionMethod(time, in coefficients, ref t, ref bottom, ref top, ref diff);
+                }
+                return CubicBezier(in Y, t);
+            }
+        }
+
+        static float Evaluate(float time, ref Keyframe keyframe, ref Keyframe nextKeyframe, Segment* cache)
         {
             if (!math.isfinite(keyframe.outTangent) || !math.isfinite(nextKeyframe.inTangent))
             {
                 return time >= nextKeyframe.time ? nextKeyframe.value : keyframe.value;
             }
-            float timeDiff = nextKeyframe.time - keyframe.time;
-            float t = (time - keyframe.time) / timeDiff;
-            const float defaultWeight = 1f / 3f;
-            float outWeight = (keyframe.weightedMode & WeightedMode.Out) != 0 ? keyframe.outWeight : defaultWeight;
-            float inWeight = (nextKeyframe.weightedMode & WeightedMode.In) != 0 ? nextKeyframe.inWeight : defaultWeight;
-
-            // With both weights at one third, the Bezier time coordinate is linear in t.
-            if (!(outWeight == defaultWeight && inWeight == defaultWeight &&
-                t >= 0f && t <= 1f && timeDiff > 0f && math.isfinite(timeDiff)))
+            float duration = nextKeyframe.time - keyframe.time;
+            float outWeight = (keyframe.weightedMode & WeightedMode.Out) != 0 ? keyframe.outWeight : DefaultWeight;
+            float inWeight = (nextKeyframe.weightedMode & WeightedMode.In) != 0 ? nextKeyframe.inWeight : DefaultWeight;
+            float4 y = new(keyframe.value, keyframe.value + outWeight * keyframe.outTangent * duration,
+                nextKeyframe.value - inWeight * nextKeyframe.inTangent * duration, nextKeyframe.value);
+            var segment = new Segment
             {
-                float tBottom = 0, tTop = 1;
-                float diff = float.MaxValue;
-                float4 xCoords = new(keyframe.time, keyframe.time + outWeight * timeDiff, nextKeyframe.time - inWeight * timeDiff, nextKeyframe.time);
-                float4 curveXCoords = math.mul(curveMatrix, xCoords);
-                GetTWithNewtonMethod(time, in xCoords, in curveXCoords, ref t, ref tBottom, ref tTop, ref diff);
-                GetTWithBisectionMethod(time, in curveXCoords, ref t, ref tBottom, ref tTop, ref diff);
-            }
-
-            float4 yCoords = new(keyframe.value, keyframe.value + outWeight * keyframe.outTangent * timeDiff, nextKeyframe.value - inWeight * nextKeyframe.inTangent * timeDiff, nextKeyframe.value);
-            float4 curveYCoords = math.mul(curveMatrix, yCoords);
-            return CubicBezier(in curveYCoords, t);
+                Start = keyframe.time,
+                End = nextKeyframe.time,
+                OutWeight = outWeight,
+                InWeight = inWeight,
+                Y = math.mul(curveMatrix, y)
+            };
+            if (cache != null && duration > 0f && math.isfinite(duration)) *cache = segment;
+            return segment.Sample(time);
         }
 
         static float CubicBezier(in float4 curveMatrix, float t)
@@ -170,7 +186,8 @@ namespace MeatMotion.Bulk.Collections
                 float x;
                 float newT = UseNewtonMethod(curveXCoords, time, t, curvePrimeCoords, primePrimeCoords, out x);
                 float newDiff = math.abs(x - time);
-                if (newT < 0 || newT > 1 || newDiff > diff)
+                // Non-finite steps also fall back to the bounded search.
+                if (!(newT >= 0f && newT <= 1f) || newDiff > diff)
                 {
                     break;
                 }
@@ -183,6 +200,9 @@ namespace MeatMotion.Bulk.Collections
         static float UseNewtonMethod(float4 curveCoords, float coord, float t, float3 curvePrimeCoords, float2 primePrimeCoords, out float coordAtT)
         {
             coordAtT = CubicBezier(in curveCoords, t);
+            // At an exact root with a stationary time derivative, Newton's
+            // correction would be 0/0 (endpoint weight 0, or both weights 1).
+            if (coordAtT == coord) return t;
             float coordPrimeAtT = CubicBezier(in curvePrimeCoords, t);
             float coordPrimePrimeAtT = (1f - t) * primePrimeCoords.x + t * primePrimeCoords.y;
             float coordAtTMinusCoord = coordAtT - coord;

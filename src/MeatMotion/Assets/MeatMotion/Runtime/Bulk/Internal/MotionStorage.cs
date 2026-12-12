@@ -348,16 +348,11 @@ namespace MeatMotion.Bulk
                 var curve = builder.AnimationCurve;
                 if (immediateBind)
                 {
-                    // Keep the curve snapshot valid even if user code rewinds the storage allocator.
-                    using var snapshot = new UnsafeAnimationCurve(curve, Allocator.Temp);
-                    InvokeImmediate(stateCount, action, state0, state1, state2, ref values, ref options, curve.Evaluate(0f));
-                    parameters.AnimationCurve = MotionCurve.Rent(ref freeCurves, GetCurveAllocator());
-                    parameters.AnimationCurve.CopyFrom(in snapshot);
+                    parameters.AnimationCurve = BindCurve(curve, stateCount, action, state0, state1, state2, ref values, ref options);
                 }
                 else
                 {
-                    parameters.AnimationCurve = MotionCurve.Rent(ref freeCurves, GetCurveAllocator());
-                    parameters.AnimationCurve.CopyFrom(curve);
+                    parameters.AnimationCurve = MotionCurve.Create(ref freeCurves, GetCurveAllocator(), curve);
                 }
             }
             else if (immediateBind)
@@ -432,6 +427,28 @@ namespace MeatMotion.Bulk
             return Register(index, PropertyWriter<TTarget, TValue, TWriter>.Instance);
         }
 
+        // Snapshot the keys before invoking user code, which can edit the curve or
+        // reset the entire dispatcher. Small key sets fit in a bounded stack buffer.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        MotionCurve BindCurve(UnityEngine.AnimationCurve curve, byte stateCount, object action,
+            object state0, object state1, object state2, ref MotionValues<TValue> values, ref TOptions options)
+        {
+            var count = curve.length;
+            if (count > 16)
+            {
+                using var snapshot = new UnsafeAnimationCurve(curve, Allocator.Temp);
+                InvokeImmediate(stateCount, action, state0, state1, state2, ref values, ref options, curve.Evaluate(0f));
+                return MotionCurve.Create(ref freeCurves, GetCurveAllocator(), in snapshot);
+            }
+
+            Span<UnityEngine.Keyframe> keys = stackalloc UnityEngine.Keyframe[count];
+            if (count > 0) curve.GetKeys(keys);
+            var pre = curve.preWrapMode;
+            var post = curve.postWrapMode;
+            InvokeImmediate(stateCount, action, state0, state1, state2, ref values, ref options, curve.Evaluate(0f));
+            return MotionCurve.Create(ref freeCurves, GetCurveAllocator(), keys, pre, post);
+        }
+
         static void InvokeImmediate(byte stateCount, object action, object state0, object state1, object state2,
             ref MotionValues<TValue> values, ref TOptions options, float progress)
         {
@@ -445,8 +462,21 @@ namespace MeatMotion.Bulk
         {
             // One writer can handle the whole group only while every row agrees.
             // On a mix, fall back to ordinary per-row bindings until the group empties.
-            if (index == 0) UniformWriter = writer;
-            else if (UniformWriter != null && UniformWriter != writer) UniformWriter = null;
+            if (index == 0)
+            {
+                UniformWriter = writer;
+                if (writer == null && (coreArray[0].Parameters.BindingMeta & MotionDispatchFlags.SetterMask)
+                    == (MotionDispatchFlags.InvokeSetter | 1))
+                    UniformWriter = CommonSetter<TValue>.Instance;
+            }
+            else if (UniformWriter != null && UniformWriter != writer)
+            {
+                // A generated writer is identified by its closed generic type.
+                // Ordinary one-state bindings may share only the same delegate object.
+                if (writer != null || UniformWriter != CommonSetter<TValue>.Instance ||
+                    !ReferenceEquals(bindingArray[index].UpdateAction, bindingArray[0].UpdateAction))
+                    UniformWriter = null;
+            }
             var sparseIndex = sparseSetCore.Alloc(index);
             tail = index + 1;
             return new MotionHandle

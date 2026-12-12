@@ -69,7 +69,7 @@ namespace MeatMotion.Bulk.Tests.Runtime
         {
             MotionCurve free = default;
             var rng = new System.Random(191);
-            foreach (var count in new[] { 25, 2, 1, 0, 11 })
+            foreach (var count in new[] { 0, 1, 2, 25, 2, 1, 0, 11, 50, 51, 74 })
             {
                 var keys = new Keyframe[count];
                 for (int i = 0; i < count; ++i)
@@ -83,9 +83,9 @@ namespace MeatMotion.Bulk.Tests.Runtime
                 }
                 var curve = new AnimationCurve(keys) { preWrapMode = wrap, postWrapMode = wrap };
                 using var direct = new UnsafeAnimationCurve(curve, Allocator.Temp);
-                var cached = MotionCurve.Rent(ref free, Allocator.Temp);
-                if ((count & 1) == 0) cached.CopyFrom(curve);
-                else cached.CopyFrom(in direct);
+                var cached = (count & 1) == 0
+                    ? MotionCurve.Create(ref free, Allocator.Temp, curve)
+                    : MotionCurve.Create(ref free, Allocator.Temp, in direct);
                 void Check(float time)
                 {
                     float x = direct.Evaluate(time);
@@ -113,6 +113,91 @@ namespace MeatMotion.Bulk.Tests.Runtime
                     Assert.That(raw.Evaluate(t), Is.EqualTo(curve.Evaluate(t)));
                 }
             }
+        }
+
+        [TestCase(0f, 1f / 3f)]
+        [TestCase(1f / 3f, 0f)]
+        [TestCase(0f, 0f)]
+        [TestCase(1f, 1f)]
+        public void StationaryBezierTimeStillHasAFiniteValue(float outgoing, float incoming)
+        {
+            // Tangents with zero weight may put both x and dx exactly at the
+            // target at an endpoint. Two unit weights do the same at t = 0.5.
+            var curve = new AnimationCurve(
+                new Keyframe(0f, -1f, 0f, 1.5f) { weightedMode = WeightedMode.Out, outWeight = outgoing },
+                new Keyframe(1f, 2f, -0.5f, 0f) { weightedMode = WeightedMode.In, inWeight = incoming })
+            {
+                preWrapMode = WrapMode.ClampForever,
+                postWrapMode = WrapMode.ClampForever
+            };
+            using var raw = new UnsafeAnimationCurve(curve, Allocator.Temp);
+            using var native = new NativeAnimationCurve(curve, Allocator.Temp);
+            var dispatcher = new ManualMotionDispatcher();
+            try
+            {
+                float bound = float.NaN;
+                var handle = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler)
+                    .WithEase(curve).WithLoops(-1, LoopType.Incremental).Bind(v => bound = v);
+                foreach (float t in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f, 0.5f, 0f })
+                {
+                    float expected = curve.Evaluate(t);
+                    Assert.That(raw.Evaluate(t), Is.EqualTo(expected).Within(0.00001f), $"Unsafe at {t}");
+                    Assert.That(native.Evaluate(t), Is.EqualTo(expected).Within(0.00001f), $"Native at {t}");
+                    handle.Time = t;
+                    // At a boundary an incremental loop adds the new first value.
+                    if (t == 1f) expected += curve.Evaluate(0f);
+                    Assert.That(bound, Is.EqualTo(expected).Within(0.00001f), $"Bound at {t}");
+                }
+            }
+            finally { dispatcher.Reset(); }
+        }
+
+        [Test]
+        public void ReusedCurvesHaveIndependentSegmentsAndIncrementalEndpoints()
+        {
+            var dispatcher = new ManualMotionDispatcher();
+            try
+            {
+                // Keep the storage alive while every other snapshot is freed,
+                // resized or replaced by a curve with the same key times.
+                LMotion.Create(0f, 1f, 1000f).WithScheduler(dispatcher.Scheduler).RunWithoutBinding();
+                var handles = new MotionHandle[23];
+                var values = new float[handles.Length];
+                var curves = new AnimationCurve[handles.Length];
+
+                for (int pass = 0; pass < 9; ++pass)
+                {
+                    for (int i = 0; i < handles.Length; ++i)
+                    {
+                        int count = pass % 3 == 0 ? 3 : 2 + (i * 7 + pass * 3) % 41;
+                        var keys = new Keyframe[count];
+                        for (int k = 0; k < count; ++k)
+                        {
+                            float t = (float)k / (count - 1);
+                            float y = (i - pass) * 0.125f + t * (1 + pass);
+                            keys[k] = new Keyframe(t, y, 0.5f, -0.25f);
+                        }
+                        if ((i + pass) % 4 == 0) keys[count - 1].value = 0f;
+                        var curve = curves[i] = new AnimationCurve(keys) { postWrapMode = WrapMode.ClampForever };
+                        int index = i;
+                        handles[i] = LMotion.Create(0f, 1f, 1f).WithScheduler(dispatcher.Scheduler)
+                            .WithEase(curve).WithImmediateBind((i & 1) == 0)
+                            .WithLoops(-1, LoopType.Incremental).Bind(x => values[index] = x);
+                    }
+
+                    dispatcher.Update(0.375);
+                    dispatcher.Update(1.0);
+                    dispatcher.Update(1.0);
+                    for (int i = 0; i < handles.Length; ++i)
+                    {
+                        float expected = 2 * curves[i].Evaluate(1f) + curves[i].Evaluate(0.375f);
+                        Assert.That(values[i], Is.EqualTo(expected).Within(0.0001f), $"Pass {pass}, motion {i}");
+                        handles[i].Cancel();
+                    }
+                    dispatcher.Update(0.125);
+                }
+            }
+            finally { dispatcher.Reset(); }
         }
 
         [Test]
