@@ -50,6 +50,7 @@ namespace Audit
                     "mix-states-2" => new StateMix { States = 2 },
                     "mix-states-3" => new StateMix { States = 3 },
                     "mix-curves" => new CurveMix(),
+                    "mix-partial-curves" => new CurveMix { Sparse = true },
                     _ => throw new ArgumentException("Unknown pair workload " + row)
                 };
                 w.N = n;

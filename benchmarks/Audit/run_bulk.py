@@ -26,6 +26,7 @@ REFERENCE = "6eb1214e27bba17e59965fe3a2e0c3a157e0316ec3c8ef5d4a28365292a3690d"
 MIX = {
     "run": "mix50k-run", "t3": "mix50k-run-t3", "t1": "mix50k-run-t1",
     "curve": "mix-curves", "churn": "mix50k-recreate", "s2": "mix-states-2", "s3": "mix-states-3",
+    "partial": "mix-partial-curves",
 }
 PAIR_FIELDS = ("frame", "mean", "p95", "create", "first")
 PLAYER_TIMEOUT = 240

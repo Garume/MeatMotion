@@ -708,6 +708,8 @@ namespace Audit
         sealed class CurveMix : MixSeeded
         {
             AnimationCurve[] curves;
+            bool[] useCurve;
+            public bool Sparse;
             public CurveMix() => Types = 1;
 
             public override void Prepare()
@@ -716,6 +718,13 @@ namespace Audit
                 // Take real managed curve snapshots when binding. Prepare the source assets
                 // outside the timer, just as a component reuses curves set in the inspector.
                 var rng = new System.Random(InputSeed);
+                if (Sparse)
+                {
+                    // Generate the mask once, independently of the table and of the curve keys.
+                    var mask = new System.Random(InputSeed ^ 0x57a13f);
+                    useCurve = new bool[N];
+                    for (int i = 0; i < N; ++i) useCurve[i] = mask.Next(8) == 0;
+                }
                 curves = new AnimationCurve[31];
                 for (int i = 0; i < curves.Length; i++)
                 {
@@ -736,7 +745,11 @@ namespace Audit
 
             public override void Create(Lib lib)
             {
-                for (int i = 0; i < N; i++) lib.MixCurve(i, M[i], curves[table[i].Ease % curves.Length], in table[i]);
+                for (int i = 0; i < N; i++)
+                {
+                    if (useCurve == null || useCurve[i]) lib.MixCurve(i, M[i], curves[table[i].Ease % curves.Length], in table[i]);
+                    else lib.Mix(i, M[i], in table[i]);
+                }
             }
         }
 
@@ -1178,6 +1191,7 @@ namespace Audit
                     if (w is NaturalEx ne) ((NaturalEx)copy).Flags = ne.Flags;
                     if (w is UiEx ue) ((UiEx)copy).Flags = ue.Flags;
                     if (w is MixSeeded ms) { ((MixSeeded)copy).Types = ms.Types; ((MixSeeded)copy).Recreate = ms.Recreate; }
+                    if (w is CurveMix cm) ((CurveMix)copy).Sparse = cm.Sparse;
                     if (w is StateMix sm) ((StateMix)copy).States = sm.States;
                     copy.Name = name; copy.N = n; plan.Add(copy);
                 }
@@ -1233,6 +1247,7 @@ namespace Audit
                 Add(new StateMix { States = 2 }, "mix-states-2", mixN);
                 Add(new StateMix { States = 3 }, "mix-states-3", mixN);
                 Add(new CurveMix(), "mix-curves", mixN);
+                Add(new CurveMix { Sparse = true }, "mix-partial-curves", mixN);
                 // Disclosed only (not in run.sh): the recreating row with one type (float) or three (float, Vector3,
                 // Color), to tell which types a cost of the recreating row comes from.
                 Add(new MixSeeded { Types = 3, Recreate = true }, "mix50k-recreate-t3", mixN);

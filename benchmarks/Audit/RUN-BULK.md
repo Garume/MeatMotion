@@ -39,6 +39,7 @@ LitMotion は [61a1992](https://github.com/annulusgames/LitMotion/tree/61a199226
 | `churn` | 6型の混合で、終了した Tween の枠に別の Tween を作成 |
 | `s2` と `s3` | float のバインドにそれぞれ2つ、3つの状態を渡す |
 | `curve` | float に、重み付きのキーを含む AnimationCurve を指定 |
+| `partial` | float の各 Tween に1/8の確率で AnimationCurve を指定し、残りには標準のイージングを使う |
 | 数字の列 | `0` から `5` が順に6型を表す。`00024` なら float が60%、Vector3 と Color が各20%の確率で選ばれる |
 
 `run`、`t3`、`t1` では31種類のイージング、4種類のループ、開始値、終了値、遅延、再生時間を入力ごとに変えます。
