@@ -598,6 +598,23 @@ namespace Audit
                 picks = new int[N]; // at most every slot ends in one frame
             }
 
+            // In a warm manual comparison, all replacement types must start from the same clock.
+            // The late-registration behavior itself is recorded separately by AuditPairs.
+            public void PrepareReplacementTypes(Lib lib)
+            {
+                int seen = 0;
+                var target = new MixTarget();
+                foreach (ref readonly var spec in table.AsSpan())
+                {
+                    int bit = 1 << spec.Type;
+                    if ((seen & bit) != 0) continue;
+                    seen |= bit;
+                    lib.Mix(spec.Type, target, in spec);
+                    if (seen == 63) break;
+                }
+                lib.Reset();
+            }
+
             // The input seed is independent of the driver's run order. Keep the historical table by default.
             public static readonly int InputSeed = int.Parse(Environment.GetEnvironmentVariable("AUDIT_MIX_SEED") ?? "12345", CultureInfo.InvariantCulture);
             public static readonly byte[] DrawTypes = ParseTypes(Environment.GetEnvironmentVariable("AUDIT_MIX_TYPES"));

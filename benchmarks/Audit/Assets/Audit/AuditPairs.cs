@@ -34,6 +34,7 @@ namespace Audit
             var reference = new LitLib();
             Lib[] sides = { reference, candidate };
             foreach (var side in sides) side.Init(Math.Max(64000, counts.Max()));
+            csv.Append("#replacement_types,").Append(row == "mix50k-recreate" ? "registered-at-zero" : "n/a").Append('\n');
             foreach (int n in counts)
             {
                 MixSeeded w = row switch
@@ -49,6 +50,7 @@ namespace Audit
                 w.N = n;
                 w.Name = row;
                 w.Prepare();
+                if (w.Recreate) foreach (var side in sides) w.PrepareReplacementTypes(side);
                 var data = new[] { new double[measureFrames], new double[measureFrames] };
                 using var check = new MemoryStream(checked(72 * n));
                 using var writer = new BinaryWriter(check);
@@ -108,6 +110,27 @@ namespace Audit
                 foreach (var side in sides) side.Reset();
                 w.Cleanup();
             }
+            CheckLateRegistration();
+        }
+
+        // A new type on a nonzero manual clock starts at the time of registration. Upstream
+        // 61a1992 charges it for the previous second. Show both values outside the timings.
+        void CheckLateRegistration()
+        {
+            var lit = new global::LitMotion.ManualMotionDispatcher();
+            var fork = new MeatMotion.Bulk.ManualMotionDispatcher();
+            float a = -1f, b = -1f;
+            lit.Update(1.0);
+            fork.Update(1.0);
+            global::LitMotion.LMotion.Create(0f, 1f, 1f).WithScheduler(lit.Scheduler).Bind(x => a = x);
+            MeatMotion.Bulk.LMotion.Create(0f, 1f, 1f).WithScheduler(fork.Scheduler).Bind(x => b = x);
+            lit.Update(0.25);
+            fork.Update(0.25);
+            lit.Reset();
+            fork.Reset();
+            csv.Append("#late_registration,expected=0.25,lit=").Append(a.ToString("R", CultureInfo.InvariantCulture))
+                .Append(",fork=").Append(b.ToString("R", CultureInfo.InvariantCulture)).Append('\n');
+            if (b != 0.25f) throw new InvalidOperationException("New manual motion inherited time before registration.");
         }
     }
 }
