@@ -5,6 +5,9 @@
 >
 > **Please do not use MeatMotion. The benchmark figures in this repository and on the site, and every claim that it is faster than LitMotion or other libraries, cannot be relied on.**
 
+This checkout also contains [MeatMotion.Bulk](src/MeatMotion/Assets/MeatMotion/BULK.md), an experimental fork of LitMotion.
+The `MMotion` examples and historical measurements below cover the original runtime.
+
 **Seekable tweens for Unity, with a LitMotion-compatible API.**
 
 [![OpenUPM version](https://img.shields.io/openupm/v/com.garume.meat-motion?label=openupm&color=blue)](https://openupm.com/packages/com.garume.meat-motion/)
@@ -18,7 +21,7 @@ v0.2.0 · [MIT License](LICENSE) · English · [日本語](README_JA.md) · [API
 
 <img src="docs/assets/sequence-seek.gif" alt="A sequence of a move, a fade and a scale is played once, then scrubbed back and forth by setting sequence.Time on its single handle. A timeline shows the Append, Join and Insert intervals and the current time." width="100%">
 
-MeatMotion is a tween library for Unity 6.3 and later. Combine a menu slide and fade into one sequence, then set the parent handle’s `Time` to preview any point in the animation. The runtime is implemented independently of LitMotion.
+MeatMotion is a tween library for Unity 6.3 and later. Combine a menu slide and fade into one sequence, then set the parent handle’s `Time` to preview any point in the animation.
 
 ## Why MeatMotion
 
@@ -155,6 +158,9 @@ Issues and pull requests are welcome. [Open an issue](https://github.com/Garume/
 ## Acknowledgements
 
 MeatMotion's API follows [LitMotion](https://github.com/annulusgames/LitMotion) by annulusgames, and its compatibility tests are ported from LitMotion's own tests (MIT). The comparison project builds on [annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance). Thanks to the LitMotion author and contributors.
+
+The `Runtime/Bulk` directory contains a fork of LitMotion by annulusgames.
+See the [included copyright notice and MIT license](src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/LICENSE-LitMotion.md).
 
 ## License
 

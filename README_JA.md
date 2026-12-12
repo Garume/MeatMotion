@@ -5,6 +5,9 @@
 >
 > **MeatMotionは使用しないでください。このリポジトリとサイトに載せているベンチマークの数値、およびLitMotionなどより速いという主張は、どれも信頼できません。**
 
+この作業ブランチには、LitMotion を基にした実験版 [MeatMotion.Bulk](src/MeatMotion/Assets/MeatMotion/BULK.md) が含まれます。
+以下の `MMotion` の例と従来の測定値は、別の実装を対象にしています。
+
 **LitMotion互換のAPIで書ける、シークできるUnity用Tweenライブラリ。**
 
 [![OpenUPM version](https://img.shields.io/openupm/v/com.garume.meat-motion?label=openupm&color=blue)](https://openupm.com/packages/com.garume.meat-motion/)
@@ -18,7 +21,8 @@ v0.2.0 · [MITライセンス](LICENSE) · [English](README.md) · 日本語 · 
 
 <img src="docs/assets/sequence-seek.gif" alt="移動・フェード・縮小のシーケンスを一度再生したあと、1つのハンドルの sequence.Time を設定して前後にシークする様子。タイムラインにAppend・Join・Insertの区間と現在の時刻が表示される。" width="100%">
 
-MeatMotionはUnity 6.3以降向けの独立したTweenライブラリです。たとえばメニューの移動とフェードを重ね、親ハンドルの `Time` を指定して、演出の途中の状態を確認できます。
+MeatMotionはUnity 6.3以降向けのTweenライブラリです。
+メニューの移動とフェードを重ね、親ハンドルの `Time` を指定して演出の途中の状態を確認できます。
 
 ## MeatMotionを選ぶ理由
 
@@ -155,6 +159,9 @@ IssueとPull Requestを歓迎します。不具合や不足しているバイン
 ## 謝辞
 
 MeatMotionのAPIはannulusgamesの[LitMotion](https://github.com/annulusgames/LitMotion)にならっており、互換性のテストはLitMotion自身のテスト（MIT）を移植したものです。比較プロジェクトは[annulusgames/TweenPerformance](https://github.com/annulusgames/TweenPerformance)をもとにしています。LitMotionの作者とコントリビューターに感謝します。
+
+このブランチの `Runtime/Bulk` は annulusgames の LitMotion から派生しています。
+[同梱の著作権表示と MIT ライセンス](src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/LICENSE-LitMotion.md)をご覧ください。
 
 ## ライセンス
 
