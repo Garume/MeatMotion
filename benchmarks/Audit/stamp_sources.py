@@ -6,6 +6,7 @@ if anything cannot be read: a partial stamp is never written.
   py stamp_sources.py --artifact <build directory>     the sha256 of every file of a build but sources.txt
 """
 import glob, hashlib, json, os, re, sys
+from pathlib import Path
 
 
 def fail(message):
@@ -26,6 +27,46 @@ def tree_hash(root):
     """sha256 over 'sha256 path' lines of Runtime/**/*.cs, sorted by path (separators as /)."""
     files = sorted(os.path.relpath(p, root).replace(os.sep, '/') for p in glob.glob(os.path.join(root, 'Runtime', '**', '*.cs'), recursive=True))
     if not files: fail('no Runtime/**/*.cs under ' + root)
+    return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
+
+
+def runtime_manifest(root):
+    """Canonical list for comparing Git blobs with the Unity package cache on Windows."""
+    paths = sorted(p for p in Path(root, "Runtime").rglob("*") if p.is_file())
+    if not paths: fail("empty runtime under " + str(root))
+    return {p.relative_to(root).as_posix(): canonical(p.read_bytes()) for p in paths}
+
+
+def canonical(data):
+    # The pinned LitMotion Runtime tree contains only text sources, .tt, .asmdef and .meta.
+    return sha(data if b'\0' in data else data.replace(b'\r\n', b'\n'))
+
+
+def manifest_hash(manifest):
+    return sha(''.join('%s  %s\n' % (manifest[p], p) for p in sorted(manifest)).encode())
+
+
+def import_settings(meat, lit):
+    """Assembly boundaries, response files, project-level Burst overrides and package versions."""
+    result = {}
+    for prefix, root in (("meat", Path(meat, "Runtime")), ("lit", Path(lit, "Runtime")), ("audit", Path("Assets"))):
+        for p in root.rglob("*"):
+            if p.is_file() and p.name.endswith((".asmdef", ".asmref", ".rsp", ".asmdef.meta", ".asmref.meta")):
+                result[prefix + "/" + p.relative_to(root).as_posix()] = sha(p.read_bytes())
+    settings = {p.as_posix(): sha(p.read_bytes()) for p in Path("ProjectSettings").rglob("*")
+                if p.is_file() and "burst" in p.as_posix().lower()}
+    deps = json.loads(read("Packages/packages-lock.json").decode("utf-8-sig"))["dependencies"]
+    return ["assemblies " + manifest_hash(result),
+            "packages " + sha(read("Packages/packages-lock.json")),
+            "burst " + deps["com.unity.burst"]["version"] + " project " +
+            (manifest_hash(settings) if settings else "no-override-file")]
+
+
+def bulk_hash(root):
+    """Same byte-for-byte file list as the standalone UPM package, including Unity import settings."""
+    files = sorted(os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+                   for d, _, fs in os.walk(os.path.join(root, 'Runtime', 'Bulk')) for f in fs)
+    if not files: fail('empty Bulk runtime')
     return sha(''.join('%s  %s\n' % (sha(read(os.path.join(root, f))), f) for f in files).encode())
 
 
@@ -65,6 +106,15 @@ def main():
     version = json.load(open(os.path.join(meat, 'package.json'), encoding='utf-8'))['version']
     lines.append('meatmotion %s runtime %s' % (version, tree_hash(meat)))
     lines.append('litmotion %s %s runtime %s' % (lock['version'], lock['hash'], tree_hash(caches[0])))
+    lines.append('litmotionfiles ' + manifest_hash(runtime_manifest(caches[0])))
+    lines.extend(import_settings(meat, caches[0]))
+    # Generated property assignments become part of the player. Record the
+    # compiler extension and its importer separately from the C# tree hash.
+    analyzer = os.path.join(meat, 'Runtime', 'Bulk', 'Generators', 'MeatMotion.Generator.dll')
+    if os.path.isfile(analyzer) or os.path.isfile(analyzer + '.meta'):
+        lines.append('generator ' + sha(read(analyzer)) + ' importer ' + sha(read(analyzer + '.meta')))
+    if os.path.isdir(os.path.join(meat, 'Runtime', 'Bulk')):
+        lines.append('bulk ' + bulk_hash(meat))
     lines.append('harness ' + files_hash('Assets/Audit/*.cs'))
     lines.append('buildscript ' + files_hash('Assets/Editor/*.cs'))
     # The project settings without the two entries AuditBuild.Build writes for each player (the scripting backend,
@@ -80,4 +130,5 @@ def main():
     sys.stdout.buffer.write(('\n'.join(lines) + '\n').encode())  # LF on Windows too
 
 
-main()
+if __name__ == '__main__':
+    main()

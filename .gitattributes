@@ -1,3 +1,20 @@
 # Detect text files and normalize their line endings in the repository.
 * text=auto
 *.sh text eol=lf
+
+# The standalone UPM version and its player stamp cover the exact file bytes.
+src/MeatMotion/Assets/MeatMotion/BULK.md text eol=lf
+src/MeatMotion/Assets/MeatMotion/BULK.md.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/LICENSE.md text eol=crlf
+src/MeatMotion/Assets/MeatMotion/LICENSE.md.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/package.json.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/**/*.asmdef text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/**/*.cs text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/**/*.md text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/**/*.meta text eol=crlf
+src/MeatMotion/Assets/MeatMotion/Runtime/Bulk/**/*.dll binary
+src/MeatMotion.Generator/**/*.cs text eol=crlf
+src/MeatMotion.Generator/**/*.csproj text eol=crlf
+src/MeatMotion.Generator/AnalyzerReleases.*.md text eol=crlf
