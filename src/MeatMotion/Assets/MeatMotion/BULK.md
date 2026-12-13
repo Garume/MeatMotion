@@ -131,11 +131,63 @@ Unity の Update で再生する場合、いずれも対象への書き込みは
 | `MMT002` | 対象のクラスと、書き込み可能なインスタンスメンバーの名前やアクセス範囲を確認します。 |
 | `MMT003` | 書き込み先の値が対応する型か確認します。 |
 
+## 再生前に対象の配列を確保する
+
+多くの Tween を同時に作り直す場合は、シーンの読み込み中に必要な容量を確保できます。次の例では `TweenStorage.Prepare()` を呼んだときに、Update で使う `float` の配列を確保します。
+
+```csharp
+using MeatMotion.Bulk;
+using MeatMotion.Bulk.Adapters;
+
+public static class TweenStorage
+{
+    public static void Prepare()
+    {
+        MotionScheduler.Update.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(1200);
+    }
+}
+```
+
+件数には、次の更新で取り除かれる終了済みの分も含めます。上の例は、1,000 件を動かしながら最大 200 件を入れ替える場合の目安です。実際の配列は指定した件数以上の大きさになります。小さい数を指定しても縮みません。
+
+通常の Bind と生成した Play は同じ配列を使います。再生中は Update と UpdateIgnoreTimeScale、UpdateRealtime が共用し、FixedUpdate は別です。手動更新では `clock.Scheduler` を指定します。独自のスケジューラーを使う場合は、内部で処理を渡す先に容量を指定してください。
+
+この呼び出しはメインスレッドで行います。通常の時間、値、書き込み先の配列を先に確保できます。初回の JIT コンパイルやジョブ用の領域、初めてコールバックや複数の状態を使うときの追加配列の確保は別に発生します。
+
 ## 初回の負荷を確認する
 
 CoreCLR では、作成処理と、同じデリゲートや生成コードで値を書き込むループを初回から最適化してコンパイルします。
 新しい型の組み合わせを初めて使うときは、コンパイルに時間がかかることがあります。
 短い演出では、アプリを起動して初めて再生するときと、繰り返し再生するときの両方で負荷を確認してください。
+
+## 独自スケジューラーの移行
+
+`IMotionScheduler.Schedule` の引数を `ref MotionBuilder<…>` から `ref MotionScheduleRequest<…>` に変更しました。独自実装や、`Schedule` を直接呼ぶコードは書き換えが必要です。通常の `Bind`、生成した `Play`、`WithScheduler` の呼び出し方は変わりません。
+
+新しい引数にはビルダーと書き込み先が入っています。設定を変える場合は `request.Builder` に変更を反映し、呼び出し中にリクエスト全体を次のスケジューラーへ渡します。次の例はイージングを変更します。
+
+```csharp
+using MeatMotion.Bulk;
+
+public sealed class EaseScheduler : IMotionScheduler
+{
+    readonly IMotionScheduler inner;
+
+    public EaseScheduler(IMotionScheduler inner) => this.inner = inner;
+
+    public MotionHandle Schedule<TValue, TOptions, TAdapter>(
+        ref MotionScheduleRequest<TValue, TOptions, TAdapter> request)
+        where TValue : unmanaged
+        where TOptions : unmanaged, IMotionOptions
+        where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+    {
+        request.Builder = request.Builder.WithEase(Ease.OutQuad);
+        return inner.Schedule(ref request);
+    }
+}
+```
+
+`new EaseScheduler(MotionScheduler.Update)` を `WithScheduler` に渡して使います。書き込み先や引数は `request` に付随するため、ビルダーだけを別に登録すると引き継げません。プールから借りた値の有効期間は登録中に限られるため、後で実行する目的でリクエストを保存しないでください。
 
 ## 既存コードとの関係
 
@@ -162,6 +214,11 @@ The package includes the compiler extension.
 A generated call accepts the target, start and end values and either a duration or a `TweenTiming`.
 It returns a normal `MotionHandle` and supports cancellation, seeking, completion callbacks and `await`.
 Use the builder for custom curves, adapters or loop callbacks.
+
+Custom schedulers now receive `ref MotionScheduleRequest<TValue, TOptions, TAdapter>` in `IMotionScheduler.Schedule`.
+Update `request.Builder` to change settings, then pass the entire request to `inner.Schedule(ref request)` before returning.
+Do not store a request for later playback. See the `EaseScheduler` example above.
+Ordinary calls to `Bind`, `Play` and `WithScheduler` are unchanged.
 
 On CoreCLR, Bulk requests full optimization on the first call to the creation methods and the shared write loop.
 Measure the first playback as well as repeated playback, especially for short animations.

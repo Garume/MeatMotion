@@ -20,67 +20,6 @@ namespace MeatMotion.Bulk
             Other, Float, Double, Int, Long, Vector2, Vector3, Vector4, Quaternion, Color, Rect
         }
 
-        // Only built-in numeric adapters get here. Group the arithmetic by ease to
-        // reduce branch misses, keeping results and all user callbacks in dense order.
-        internal struct EaseOrder
-        {
-            // Small contiguous loops save too little to pay for an index lookup.
-            const int MinimumRows = 384;
-            const int BinCount = (int)Ease.CustomAnimationCurve + 1;
-
-            ushort[] indices;
-            int lastCount;
-            int lastLayout;
-            bool checkedLayout;
-            bool grouped;
-
-            internal void Reset() => lastCount = 0;
-
-            internal ushort[] Get(MotionData* rows, int count, int layout)
-            {
-                if (count < MinimumRows || count > ushort.MaxValue) return null;
-                if (lastCount != count || lastLayout != layout)
-                {
-                    bool first = lastCount == 0;
-                    lastCount = count;
-                    lastLayout = layout;
-                    checkedLayout = false;
-                    // Build on the first evaluation. After removals or growth,
-                    // wait for stable rows so continuous churn does not sort every tick.
-                    if (!first) return null;
-                }
-                if (!checkedLayout)
-                {
-                    grouped = Build(rows, count);
-                    checkedLayout = true;
-                }
-                return grouped ? indices : null;
-            }
-
-            static int Key(Ease ease) => (uint)ease < BinCount ? (int)ease : 0;
-
-            bool Build(MotionData* rows, int count)
-            {
-                Span<int> offsets = stackalloc int[BinCount];
-                offsets.Clear();
-                for (int i = 0; i < count; i++) offsets[Key(rows[i].Parameters.Ease)]++;
-                if (offsets[Key(rows[0].Parameters.Ease)] == count) return false;
-
-                int sum = 0;
-                for (int i = 0; i < offsets.Length; i++)
-                {
-                    int size = offsets[i];
-                    offsets[i] = sum;
-                    sum += size;
-                }
-                if (indices == null || indices.Length < count)
-                    indices = new ushort[math.ceilpow2(count)];
-                for (int i = 0; i < count; i++)
-                    indices[offsets[Key(rows[i].Parameters.Ease)]++] = (ushort)i;
-                return true;
-            }
-        }
-
         internal static Kind Identify(Type job)
         {
             if (job == typeof(MotionUpdateJob<float, NoOptions, FloatMotionAdapter>)) return Kind.Float;
@@ -99,41 +38,35 @@ namespace MeatMotion.Bulk
         // The caller supplies the exact closed job type checked by Identify. The job lives
         // on the stack and the arrays remain pinned for the entire synchronous call.
         [BurstCompile]
-        internal static void Run(void* job, int count, Kind kind, ushort* order)
+        internal static void Run(void* job, int count, Kind kind)
         {
-            RunRange(job, 0, count, kind, order);
+            RunRange(job, 0, count, kind);
         }
 
-        internal static void RunRange(void* job, int start, int end, Kind kind, ushort* order)
+        internal static void RunRange(void* job, int start, int end, Kind kind)
         {
             switch (kind)
             {
-                case Kind.Float: Evaluate((MotionUpdateJob<float, NoOptions, FloatMotionAdapter>*)job, start, end, order); break;
-                case Kind.Double: Evaluate((MotionUpdateJob<double, NoOptions, DoubleMotionAdapter>*)job, start, end, order); break;
-                case Kind.Int: Evaluate((MotionUpdateJob<int, IntegerOptions, IntMotionAdapter>*)job, start, end, order); break;
-                case Kind.Long: Evaluate((MotionUpdateJob<long, IntegerOptions, LongMotionAdapter>*)job, start, end, order); break;
-                case Kind.Vector2: Evaluate((MotionUpdateJob<Vector2, NoOptions, Vector2MotionAdapter>*)job, start, end, order); break;
-                case Kind.Vector3: Evaluate((MotionUpdateJob<Vector3, NoOptions, Vector3MotionAdapter>*)job, start, end, order); break;
-                case Kind.Vector4: Evaluate((MotionUpdateJob<Vector4, NoOptions, Vector4MotionAdapter>*)job, start, end, order); break;
-                case Kind.Quaternion: Evaluate((MotionUpdateJob<Quaternion, NoOptions, QuaternionMotionAdapter>*)job, start, end, order); break;
-                case Kind.Color: Evaluate((MotionUpdateJob<Color, NoOptions, ColorMotionAdapter>*)job, start, end, order); break;
-                case Kind.Rect: Evaluate((MotionUpdateJob<Rect, NoOptions, RectMotionAdapter>*)job, start, end, order); break;
+                case Kind.Float: Evaluate((MotionUpdateJob<float, NoOptions, FloatMotionAdapter>*)job, start, end); break;
+                case Kind.Double: Evaluate((MotionUpdateJob<double, NoOptions, DoubleMotionAdapter>*)job, start, end); break;
+                case Kind.Int: Evaluate((MotionUpdateJob<int, IntegerOptions, IntMotionAdapter>*)job, start, end); break;
+                case Kind.Long: Evaluate((MotionUpdateJob<long, IntegerOptions, LongMotionAdapter>*)job, start, end); break;
+                case Kind.Vector2: Evaluate((MotionUpdateJob<Vector2, NoOptions, Vector2MotionAdapter>*)job, start, end); break;
+                case Kind.Vector3: Evaluate((MotionUpdateJob<Vector3, NoOptions, Vector3MotionAdapter>*)job, start, end); break;
+                case Kind.Vector4: Evaluate((MotionUpdateJob<Vector4, NoOptions, Vector4MotionAdapter>*)job, start, end); break;
+                case Kind.Quaternion: Evaluate((MotionUpdateJob<Quaternion, NoOptions, QuaternionMotionAdapter>*)job, start, end); break;
+                case Kind.Color: Evaluate((MotionUpdateJob<Color, NoOptions, ColorMotionAdapter>*)job, start, end); break;
+                case Kind.Rect: Evaluate((MotionUpdateJob<Rect, NoOptions, RectMotionAdapter>*)job, start, end); break;
             }
         }
 
-        static void Evaluate<TValue, TOptions, TAdapter>(MotionUpdateJob<TValue, TOptions, TAdapter>* job, int start, int end, ushort* order)
+        static void Evaluate<TValue, TOptions, TAdapter>(MotionUpdateJob<TValue, TOptions, TAdapter>* job, int start, int end)
             where TValue : unmanaged
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
-            if (order == null)
-            {
-                for (int i = start; i < end; ++i) job->Execute(i);
-            }
-            else
-            {
-                for (int i = start; i < end; ++i) job->Execute(order[i]);
-            }
+            // Adjacent rows keep the clocks and the typed values streaming together.
+            for (int i = start; i < end; ++i) job->Execute(i);
         }
     }
 
@@ -207,7 +140,7 @@ namespace MeatMotion.Bulk
                     }
 
                     int amount = math.min(left, item.Length - start);
-                    InlineEvaluation.RunRange(item.Job, start, start + amount, item.Kind, null);
+                    InlineEvaluation.RunRange(item.Job, start, start + amount, item.Kind);
                     left -= amount;
                     if (left == 0) return;
                     start = 0;

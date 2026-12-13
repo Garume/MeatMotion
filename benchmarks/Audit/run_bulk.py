@@ -404,6 +404,12 @@ def verify_warm_series(args, values):
     expected = {"warm_ticks", "warm_cleanup_ticks", "warm_simulated_s", "warm_wall_us",
                 "warm_check", "warm_overlaps"}
     active = args.get("SETTLE") in WARMED
+    # The initial JIT probe recorded only wall time. Later probes also used
+    # the frame timers during active preparation. Keep both archives verifiable.
+    if "warm_work_us" in values:
+        expected.add("warm_work_us")
+        require(active and "warm_wall_us" in values and 0 < values["warm_work_us"] <= values["warm_wall_us"],
+                "unexpected active warm workload time")
     require({k for k in values if k.startswith("warm_")} == (expected if active else set()),
             "unexpected active warm series")
     if active:

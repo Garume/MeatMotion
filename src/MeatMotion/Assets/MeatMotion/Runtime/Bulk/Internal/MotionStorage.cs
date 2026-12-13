@@ -92,7 +92,6 @@ namespace MeatMotion.Bulk
         int customEaseCount;
         int resetVersion;
         int layoutVersion;
-        internal int LayoutVersion => layoutVersion;
         int dispatchVersion;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -250,7 +249,11 @@ namespace MeatMotion.Bulk
             return CreateConfigured(in builder, stateCount, action, state0, state1, state2, timeKind);
         }
 
+        // Let CoreCLR decide whether to inline this path. Forcing it can also
+        // increase code size at call sites with non-default settings.
+#if !ENABLE_CORECLR
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         MotionHandle CreateDefault(in MotionBuilder<TValue, TOptions, TAdapter> builder,
             byte stateCount, object action, object state0, object state1, object state2)
         {

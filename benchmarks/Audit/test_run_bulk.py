@@ -449,6 +449,11 @@ class BulkAuditTests(unittest.TestCase):
                           warm_check=42, warm_overlaps=0)
             for call in calls.values():
                 audit.verify_settle(headers, call, values)
+                measured = dict(values, warm_work_us=78000)
+                audit.verify_settle(headers, call, measured)
+                for invalid in (-1, 0, 1400001, float("nan"), float("inf")):
+                    self.assertRaises(ValueError, audit.verify_settle, headers, call,
+                                      dict(measured, warm_work_us=invalid))
                 for k, wrong in (("warm_ticks", 4095), ("warm_cleanup_ticks", 9), ("warm_simulated_s", 0),
                                  ("warm_wall_us", 1000000), ("warm_wall_us", 2600000), ("warm_overlaps", 1),
                                  ("steady_ticks_before", 4426), ("steady_paused_frames", 1)):

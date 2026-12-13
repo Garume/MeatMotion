@@ -33,7 +33,8 @@ The generated code lives in the assembly containing the declaration, so access r
 The runtime stores a regular binding for each handle. When an entire group shares the same writer,
 it calls that writer for runs of ordinary updates. Event boundaries use the normal callback dispatch.
 A different writer or an ordinary binding returns the group to individual dispatch until it empties.
-Custom schedulers receive a normal builder with the same target, timing and completion action.
+A custom scheduler receives a `MotionScheduleRequest` containing both the builder and the binding.
+It can adjust `request.Builder` and must forward the entire request synchronously via `inner.Schedule(ref request)`.
 
 The console checks compile generated source against a small test API and check invalid declarations.
 [GeneratedTweenTests](../MeatMotion/Assets/MeatMotion/Tests/Bulk/GeneratedTweenTests.cs) exercises the actual runtime in Unity.

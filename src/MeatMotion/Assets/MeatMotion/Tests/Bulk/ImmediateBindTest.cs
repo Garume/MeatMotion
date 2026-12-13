@@ -80,6 +80,66 @@ namespace MeatMotion.Bulk.Tests.Runtime
             }
         }
 
+        sealed class AdjustingScheduler : IMotionScheduler
+        {
+            readonly IMotionScheduler inner;
+            public Action BeforeForward;
+
+            public AdjustingScheduler(IMotionScheduler inner) => this.inner = inner;
+
+            public MotionHandle Schedule<TValue, TOptions, TAdapter>(
+                ref MotionScheduleRequest<TValue, TOptions, TAdapter> request)
+                where TValue : unmanaged
+                where TOptions : unmanaged, IMotionOptions
+                where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+            {
+                var nested = BeforeForward;
+                BeforeForward = null;
+                request.Builder = request.Builder.WithEase(Ease.InQuad).WithImmediateBind(false);
+                nested?.Invoke();
+                return inner.Schedule(ref request);
+            }
+        }
+
+        [Test]
+        public void NestedSchedulerForwardsIndependentTargetsAndSettings()
+        {
+            var clock = new ManualMotionDispatcher();
+            try
+            {
+                var scheduler = new AdjustingScheduler(clock.Scheduler);
+                var outer = new[] { -1f };
+                var inner = new[] { -1f };
+                var builder = LMotion.Create(0f, 4f, 1f).WithScheduler(scheduler);
+                MotionHandle first = default;
+                scheduler.BeforeForward = () =>
+                {
+                    first = LMotion.Create(0f, 8f, 1f).WithScheduler(scheduler)
+                        .Bind(inner, static (value, state) => state[0] = value);
+                };
+                int completed = 0;
+                var second = builder.WithOnComplete(() => completed++)
+                    .Bind(outer, static (value, state) => state[0] = value);
+
+                Assert.That(first.IsActive() && second.IsActive(), Is.True);
+                Assert.That(outer[0], Is.EqualTo(-1f));
+                Assert.That(inner[0], Is.EqualTo(-1f));
+                Assert.That(builder.ToMotionSettings().ImmediateBind, Is.True);
+                clock.Update(0.5);
+                Assert.That(inner[0], Is.EqualTo(2f));
+                Assert.That(outer[0], Is.EqualTo(1f));
+                first.Cancel();
+                clock.Update(0.5);
+                Assert.That(inner[0], Is.EqualTo(2f));
+                Assert.That(outer[0], Is.EqualTo(4f));
+                Assert.That(completed, Is.EqualTo(1));
+            }
+            finally
+            {
+                clock.Reset();
+            }
+        }
+
         sealed class ForwardingScheduler : IMotionScheduler
         {
             readonly IMotionScheduler scheduler;
@@ -89,12 +149,12 @@ namespace MeatMotion.Bulk.Tests.Runtime
                 this.scheduler = scheduler;
             }
 
-            public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionBuilder<TValue, TOptions, TAdapter> builder)
+            public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionScheduleRequest<TValue, TOptions, TAdapter> request)
                 where TValue : unmanaged
                 where TOptions : unmanaged, IMotionOptions
                 where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
             {
-                return scheduler.Schedule(ref builder);
+                return scheduler.Schedule(ref request);
             }
         }
 

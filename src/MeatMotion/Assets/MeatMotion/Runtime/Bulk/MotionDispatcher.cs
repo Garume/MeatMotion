@@ -212,6 +212,50 @@ namespace MeatMotion.Bulk
         }
 
         /// <summary>
+        /// Reserve managed storage for one value type and one built-in scheduler.
+        /// PlayerLoop clocks at the same timing share their storage. A manual clock
+        /// has its own storage. Call on the main thread before creating a batch.
+        /// </summary>
+        /// <remarks>
+        /// Count motions that can overlap before the next cleanup. This does not
+        /// allocate optional callback columns, warm the JIT or reserve job buffers.
+        /// </remarks>
+        /// <param name="scheduler">A built-in PlayerLoop or manual scheduler.</param>
+        /// <param name="capacity">Minimum number of rows, including pending removals.</param>
+        /// <exception cref="ArgumentNullException">No scheduler was supplied.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">The requested capacity is negative.</exception>
+        /// <exception cref="NotSupportedException">A custom scheduler owns its own storage.</exception>
+        public static void EnsureStorageCapacity<TValue, TOptions, TAdapter>(this IMotionScheduler scheduler, int capacity)
+            where TValue : unmanaged
+            where TOptions : unmanaged, IMotionOptions
+            where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
+        {
+            if (scheduler == null) throw new ArgumentNullException(nameof(scheduler));
+            if (capacity < 0) throw new ArgumentOutOfRangeException(nameof(capacity));
+            if (scheduler is PlayerLoopMotionScheduler loop)
+            {
+                if (capacity == 0) return;
+#if UNITY_EDITOR
+                if (!EditorApplication.isPlaying)
+                {
+                    EditorMotionDispatcher.EnsureStorageCapacity<TValue, TOptions, TAdapter>(capacity);
+                    return;
+                }
+#endif
+                // Do not add an update runner just to reserve an array.
+                StorageCache<TValue, TOptions, TAdapter>.GetOrCreate(loop.playerLoopTiming).EnsureCapacity(capacity);
+            }
+            else if (scheduler is ManualMotionDispatcherScheduler manual)
+            {
+                if (capacity != 0) manual.GetStorage<TValue, TOptions, TAdapter>().EnsureCapacity(capacity);
+            }
+            else
+            {
+                throw new NotSupportedException("Reserve capacity on the underlying clock of a custom scheduler.");
+            }
+        }
+
+        /// <summary>
         /// Ensures the storage capacity until it reaches at least `capacity`.
         /// </summary>
         /// <param name="capacity">The minimum capacity to ensure.</param>
@@ -302,15 +346,6 @@ namespace MeatMotion.Bulk
         }
 
         static FastListCore<IUpdateRunner> updateRunners;
-
-        public static MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionBuilder<TValue, TOptions, TAdapter> builder)
-            where TValue : unmanaged
-            where TOptions : unmanaged, IMotionOptions
-            where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
-        {
-            var bindData = builder.GetCallbackData();
-            return GetStorage<TValue, TOptions, TAdapter>().Create(in builder, in bindData);
-        }
 
         internal static MotionStorage<TValue, TOptions, TAdapter> GetStorage<TValue, TOptions, TAdapter>()
             where TValue : unmanaged

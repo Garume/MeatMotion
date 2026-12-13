@@ -37,7 +37,7 @@ py -B ../../tools/pack_bulk.py dist --stamp Build-IL2CPP-bulk/sources.txt --stam
 ```
 
 計測用プレイヤーには従来の MMotion も含まれます。Bulk と LitMotion の両方で MMotion の起動時の準備が終わるのを待ちます。
-単体版では従来の MMotion を読み込みません。単体版だけを組み込んだゲームの起動時間は、この測定では分かりません。
+単体版を使った比較では従来の MMotion を読み込みません。ゲームの起動時間全体は測定しません。
 
 測定前に、標準の比較で用いる ForkLib と LitLib の API 呼び出しを行ごとに照合します。
 名前空間のインポート、クラス名、結果のラベルをそろえ、空行とコメント行を除いて違いがあれば停止します。
@@ -47,6 +47,35 @@ py -B ../../tools/pack_bulk.py dist --stamp Build-IL2CPP-bulk/sources.txt --stam
 標準の6シードで上のコマンドを実行すると、2バックエンド × 4行 × 3件数 × 6シード × 2ライブラリの288起動になります。
 最初に短時間で動作を確認するには、例えば `py -B run_bulk.py smoke --tag bulk --mode mix --rows run --counts 1000 --seeds 117` を使います。
 同じ端末で同時に複数の測定を走らせると、CPU の競合が結果に影響します。
+
+## 単体版だけを入れたプレイヤーを作る
+
+従来の MMotion の初期化がない状態でも、同じ入力で両ライブラリを比べられます。
+`benchmarks/Audit` から次の例を実行します。`$editor` は上と同じです。出力先には新しい短いパスを使います。
+
+```powershell
+$workspace = 'C:\Temp\bulk-player'
+$project = Join-Path $workspace 'benchmarks\Audit'
+$package = py -B ../../tools/pack_bulk.py dist-standalone | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw 'Package build failed' }
+py -B stage_standalone.py $workspace $package.path
+if ($LASTEXITCODE -ne 0) { throw 'Staging failed' }
+& "$project\build.ps1" -Editor $editor -Backends IL2CPP,CoreCLR -Suffix '-solo'
+py -B stage_standalone.py $workspace $package.path --verify
+if ($LASTEXITCODE -ne 0) { throw 'Unexpected staged file' }
+py -B ../../tools/pack_bulk.py $package.path --verify --stamp "$project\Build-IL2CPP-solo\sources.txt" --stamp "$project\Build-CoreCLR-solo\sources.txt"
+if ($LASTEXITCODE -ne 0) { throw 'Package and player differ' }
+py -B check_bulk.py solo-check --project $project --tag solo --player-loop --seeds 117,2341
+if ($LASTEXITCODE -ne 0) { throw 'Agreement check failed' }
+py -B run_bulk.py solo-fixed --project $project --tag solo --mode mix --rows run,t3,t1,churn,two --counts 1000 --settle fixed
+py -B run_bulk.py solo-fixed --verify
+```
+
+既に作成済みのアーカイブを検査する場合、`$package` を読み込む行で `py -B ../../tools/pack_bulk.py <アーカイブのパス> --verify` の出力を `ConvertFrom-Json` に渡します。
+[準備スクリプト](stage_standalone.py) はチェックアウトしたファイルとアーカイブの全内容を照合します。一致したファイルを Unity のローカルパッケージとして配置し、テストプロジェクトの依存先を切り替えます。
+`MeatLib.cs` を外し、計測コードから従来のライブラリを選ぶ処理と初期化の参照だけを取り除きます。計測区間と出力の照合手順は変わりません。
+両ライブラリの全起動で `#warmup,nothread,wait_frames=0` になることを確認します。このプレイヤーでは従来の MMotion の比較は行えません。
+計測前の追加更新や16 ms の休止を試す場合は、後述の `--settle` を変えて新しい出力先で実行します。
 
 ## ソースジェネレーターを使った場合
 
@@ -101,7 +130,7 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 
 ### 補間順と書き込み
 
-- 数値の同期計算で1グループが384件以上、65,535件以下なら、イージングごとのインデックスを使うことがあります。イージングが1種類のときは作りません。行の追加や削除が続く間は再作成を抑えます。
+- 数値をメインスレッドで補間するときは、時刻、値、書き込みフラグを配列順に読み書きします。イージングによる並べ替えは行いません。
 - 同じフレームの出力をそろえてから、元の格納順に値を渡します。1状態の `Bind` で全件のデリゲートが同じオブジェクトなら、その参照をまとめて読みます。生成した `Play` では全件が同じ書き込み先の宣言なら、その処理をまとめて呼び出せます。どちらも対象ごとに値を渡します。
 - カスタムカーブは登録時にキーを複製します。同じ区間の中では補間の係数を再利用します。シークやループで区間を出ると再びキーを探します。
 - 完了通知などの列は、使い始めた時点でその型のストレージに確保します。1件の通知登録で全件分の列を持つ場合があるので、通知のない行と `events` を別に確認します。
@@ -183,6 +212,8 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 32回ごとに10 ms 休止し、全体で1秒を超えるようにします。各回の再生時間は通常と同じ1/60秒です。
 実測した更新回数、整理の回数、再生時間、実時間を `warm_ticks`、`warm_cleanup_ticks`、
 `warm_simulated_s`、`warm_wall_us` に記録します。最後の512回が終わった時点でも全要素の値を保存して照合します。
+準備中も両ライブラリに本計測と同じ計時処理を通し、4,096回分の処理時間の合計を `warm_work_us` に記録します。
+時間を変換する処理などが定常更新の途中で初めて最適化される影響を抑えるためです。追加の準備をしない手順にはこの値はありません。
 その後に作り直し、`fixed` と同じ330回の更新と240回の計測を行います。
 最初の作成から2秒という下限には、この追加処理の時間も含まれます。
 `--settle warmed-paced` の場合は、作り直した後に `paced` と同じ間隔を空けます。
@@ -210,6 +241,7 @@ py -B report_bulk.py report-generated results-generated results-generated-ui
 ゼロ除算になる場合などは比を空欄にして、絶対値を残します。
 
 CoreCLR では、`CreateConfigured`、`CreateProperty`、`WriteBlock` に `MethodImplOptions.AggressiveOptimization` を指定しています。
+既定の設定で作成する `CreateDefault` を呼び出し元に展開するかどうかは、CoreCLR の JIT に任せます。
 初回から最適化したコードを使うため、JIT コンパイルに時間がかかる場合があります。
 初回の `cold_create_first_us` と、定常後の `create_first_steady_us`、繰り返したときの `create_first_repeat_med_us` をそれぞれ確認してください。
 この属性は IL2CPP と Mono 用のビルドには入りません。

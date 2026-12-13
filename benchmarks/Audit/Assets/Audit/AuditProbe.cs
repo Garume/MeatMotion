@@ -1696,7 +1696,7 @@ namespace Audit
         IEnumerator WarmSeries(Lib lib, Work w)
         {
             long start = Stopwatch.GetTimestamp(), active = 0, cleanup = 0;
-            double simulated = 0;
+            double simulated = 0, workUs = 0;
             const int Batches = 8;
             for (int batch = 0; batch < Batches; batch++)
             {
@@ -1712,7 +1712,14 @@ namespace Audit
                     double dt = Time.deltaTime;
                     if (!(Math.Abs(dt - Dt) <= 1e-6)) throw new InvalidOperationException("Unexpected warm delta");
                     simulated += dt;
+                    // Use the same timer helpers as the timed series. Otherwise
+                    // they can first reach optimized code during its last 240 updates.
+                    long tick = TickSince(lib, before);
+                    long calls = w.CallTicks;
+                    long begin = Stopwatch.GetTimestamp();
                     w.Frame(lib, f);
+                    long end = Stopwatch.GetTimestamp();
+                    workUs += Us((w.TimesCalls ? w.CallTicks - calls : end - begin) + tick);
                 }
                 if (batch + 1 == Batches)
                 {
@@ -1728,6 +1735,7 @@ namespace Audit
             Row(w.Name, w.N, "warm_ticks", active);
             Row(w.Name, w.N, "warm_cleanup_ticks", cleanup);
             Row(w.Name, w.N, "warm_simulated_s", simulated);
+            Row(w.Name, w.N, "warm_work_us", workUs);
             Row(w.Name, w.N, "warm_wall_us", Us(Stopwatch.GetTimestamp() - start));
             ReportOverlaps(lib, w, "warm_overlaps");
         }

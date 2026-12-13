@@ -16,13 +16,13 @@ namespace MeatMotion.Bulk
             this.dispatcher = dispatcher;
         }
 
-        public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionBuilder<TValue, TOptions, TAdapter> builder)
+        public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionScheduleRequest<TValue, TOptions, TAdapter> request)
             where TValue : unmanaged
             where TOptions : unmanaged, IMotionOptions
             where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
         {
-            var bindData = builder.GetCallbackData();
-            return GetStorage<TValue, TOptions, TAdapter>().Create(in builder, in bindData);
+            request.Builder.CheckInitialized();
+            return GetStorage<TValue, TOptions, TAdapter>().Create(in request.Builder, in request.Binding);
         }
 
         internal MotionStorage<TValue, TOptions, TAdapter> GetStorage<TValue, TOptions, TAdapter>()

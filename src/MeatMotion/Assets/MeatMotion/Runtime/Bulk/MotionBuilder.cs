@@ -109,7 +109,6 @@ namespace MeatMotion.Bulk
         readonly int valuesVersion;
         InlineValues inlineValues;
         readonly PooledValues pooledValues;
-        MotionBindData callbackData;
 
         internal TOptions Options;
         internal float Duration;
@@ -500,13 +499,6 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal readonly MotionBindData GetCallbackData()
-        {
-            CheckInitialized();
-            return callbackData;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         readonly MotionHandle ScheduleMotion(byte stateCount, object action, object state0 = null,
             object state1 = null, object state2 = null)
         {
@@ -545,15 +537,21 @@ namespace MeatMotion.Bulk
                 return manual.GetStorage<TValue, TOptions, TAdapter>()
                     .Create(in this, stateCount, action, state0, state1, state2);
 
-            // Only the public custom scheduler protocol needs a builder carrying the binding.
-            // Built-in schedulers pass the references directly to their destination columns.
-            var builder = this;
-            builder.callbackData.StateCount = stateCount;
-            builder.callbackData.UpdateAction = action;
-            builder.callbackData.State0 = state0;
-            builder.callbackData.State1 = state1;
-            builder.callbackData.State2 = state2;
-            return scheduler.Schedule(ref builder);
+            // Carry target references only while forwarding a bound motion.
+            // Each nested call owns its request, including all three optional states.
+            var request = new MotionScheduleRequest<TValue, TOptions, TAdapter>
+            {
+                Builder = this,
+                Binding = new MotionBindData
+                {
+                    StateCount = stateCount,
+                    UpdateAction = action,
+                    State0 = state0,
+                    State1 = state1,
+                    State2 = state2,
+                }
+            };
+            return scheduler.Schedule(ref request);
         }
 
         /// <summary>
@@ -567,7 +565,7 @@ namespace MeatMotion.Bulk
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        readonly void CheckInitialized()
+        internal readonly void CheckInitialized()
         {
             if (valuesVersion == 0 || (UsesPooledValues && pooledValues.Version != valuesVersion))
                 ThrowUninitialized();

@@ -82,6 +82,182 @@ namespace MeatMotion.Bulk.Tests.Runtime
         [TearDown]
         public void ResetClock() => clock.Reset();
 
+        [Test]
+        public void GeneratedSetterCanMoveStorageAndEditPendingRowsWithMixedEases()
+        {
+            const int count = 709, seek = 347, complete = 528, cancel = count - 2;
+            var targets = new GeneratedTarget[count];
+            var handles = new MotionHandle[count];
+            for (int i = 0; i < count; i++)
+            {
+                var timing = new TweenTiming(1 << (i % 3), i % 2 == 0 ? Ease.Linear : Ease.InQuad,
+                    immediateBind: false);
+                targets[i] = new GeneratedTarget();
+                handles[i] = WriteValue.Play(targets[i], 0f, i + 1, in timing, Scheduler);
+            }
+
+            var original = Floats.CoreArray;
+            var appended = new GeneratedTarget();
+            targets[0].OnWrite = _ =>
+            {
+                targets[0].OnWrite = null;
+                Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(original.Length + 1);
+                handles[seek].Time = 0.5;
+                handles[complete].Complete();
+                handles[cancel].Cancel();
+                LMotion.Create(0f, 8f, 1f).WithScheduler(Scheduler).WithImmediateBind(false)
+                    .Bind(appended, static (value, target) => target.Value = value);
+            };
+
+            // The first pass must use the pending generated writes. The next
+            // uses mixed bindings after removing the two retired motions.
+            for (int frame = 0; frame < 2; frame++)
+            {
+                clock.Update(frame == 0 ? 0.25 : 0.125);
+                Assert.AreNotSame(original, Floats.CoreArray);
+                Assert.That(appended.Writes, Is.EqualTo(frame));
+                Assert.That(appended.Value, Is.EqualTo((float)frame));
+                Assert.That(targets[cancel].Writes, Is.Zero);
+                Assert.That(targets[complete].Writes, Is.EqualTo(1));
+                Assert.That(targets[complete].Value, Is.EqualTo(complete + 1f));
+                for (int i = 0; i < count; i++)
+                {
+                    if (i == cancel || i == complete) continue;
+                    float time = (i == seek ? 0.5f : 0.25f) + frame * 0.125f;
+                    float t = time / (1 << (i % 3));
+                    float expected = (i % 2 == 0 ? t : t * t) * (i + 1);
+                    if (targets[i].Writes != frame + 1 || targets[i].Value != expected || handles[i].Time != time)
+                        Assert.Fail($"Frame {frame}, row {i}: writes {targets[i].Writes}, " +
+                            $"value {targets[i].Value:R}/{expected:R}, time {handles[i].Time:R}/{time:R}");
+                }
+            }
+            Assert.IsFalse(handles[complete].IsValid());
+            Assert.IsFalse(handles[cancel].IsValid());
+        }
+
+        [Test]
+        public void ReserveManagedRowsForOneManualClock()
+        {
+            var second = new ManualMotionDispatcher();
+            try
+            {
+                var other = second.GetOrCreateRunner<float, NoOptions, FloatMotionAdapter>().Storage;
+                var untouched = other.CoreArray;
+                const int count = 1003;
+                Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(count);
+                var core = Floats.CoreArray;
+                var bindings = Floats.BindingArray;
+                var values = Floats.ValuesArray;
+                Assert.That(Floats.Count, Is.Zero);
+                Assert.That(core.Length, Is.GreaterThanOrEqualTo(count));
+                Assert.That(bindings.Length, Is.GreaterThanOrEqualTo(count));
+                Assert.That(values.Length, Is.GreaterThanOrEqualTo(count));
+                Assert.AreSame(untouched, other.CoreArray);
+
+                var target = new GeneratedTarget();
+                var timing = new TweenTiming(1f);
+                for (int i = 0; i < count; i++)
+                    WriteValue.Play(target, 0f, i, in timing, Scheduler);
+                var before = target.Writes;
+                clock.Update(0.5);
+                Assert.That(target.Writes - before, Is.EqualTo(count));
+                Assert.That(target.Value, Is.EqualTo((count - 1) * 0.5f));
+                Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(0);
+                Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(1);
+                Assert.AreSame(core, Floats.CoreArray);
+                Assert.AreSame(bindings, Floats.BindingArray);
+                Assert.AreSame(values, Floats.ValuesArray);
+            }
+            finally { second.Reset(); }
+        }
+
+        [Test]
+        public void ReserveIncludesRowsWaitingForRemoval()
+        {
+            const int active = 993, replace = 64;
+            Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(active + replace);
+            var rows = Floats.CoreArray;
+            var targets = new GeneratedTarget[active];
+            var handles = new MotionHandle[active];
+            var timing = new TweenTiming(8f);
+            for (int i = 0; i < active; i++)
+            {
+                targets[i] = new GeneratedTarget();
+                handles[i] = WriteValue.Play(targets[i], 0f, 8f, in timing, Scheduler);
+            }
+            for (int batch = 0; batch < 20; batch++)
+            {
+                clock.Update(0.125);
+                Assert.AreEqual(active, Floats.Count);
+                for (int j = 0; j < replace; j++)
+                {
+                    var index = (batch * replace + j) % active;
+                    var old = handles[index];
+                    old.Cancel();
+                    handles[index] = LMotion.Create(1f, 9f, 8f)
+                        .WithScheduler(Scheduler).Bind(targets[index], static (v, t) => t.Value = v);
+                    Assert.IsFalse(old.IsActive());
+                }
+                Assert.That(Floats.Count, Is.LessThanOrEqualTo(active + replace));
+                Assert.AreSame(rows, Floats.CoreArray);
+            }
+            clock.Update(0.125);
+            Assert.AreEqual(active, Floats.Count);
+            Assert.AreSame(rows, Floats.CoreArray);
+            foreach (var h in handles) Assert.IsTrue(h.IsActive());
+        }
+
+        [Test]
+        public void ReserveWhileWritingKeepsRemainingTargetsAndHandles()
+        {
+            var first = new GeneratedTarget();
+            var second = new GeneratedTarget();
+            var timing = new TweenTiming(1f);
+            var a = WriteValue.Play(first, 0f, 2f, in timing, Scheduler);
+            var b = WriteValue.Play(second, 0f, 4f, in timing, Scheduler);
+            var before = Floats.CoreArray;
+            first.OnWrite = _ => Scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(before.Length + 1);
+            clock.Update(0.25);
+            Assert.AreNotSame(before, Floats.CoreArray);
+            Assert.That(first.Value, Is.EqualTo(0.5f));
+            Assert.That(second.Value, Is.EqualTo(1f));
+            Assert.IsTrue(a.IsActive());
+            Assert.IsTrue(b.IsActive());
+            b.Cancel();
+            clock.Update(0.25);
+            Assert.That(first.Value, Is.EqualTo(1f));
+            Assert.That(second.Value, Is.EqualTo(1f));
+            Assert.IsFalse(b.IsActive());
+        }
+
+        [Test]
+        public void ReserveForOnePlayerLoopTimingIncludesAllTimeKinds()
+        {
+            var update = ((PlayerLoopMotionScheduler)MotionScheduler.Update).GetStorage<float, NoOptions, FloatMotionAdapter>();
+            var other = ((PlayerLoopMotionScheduler)MotionScheduler.FixedUpdate).GetStorage<float, NoOptions, FloatMotionAdapter>();
+            var original = other.CoreArray;
+            var minimum = update.CoreArray.Length + 1;
+            MotionScheduler.UpdateRealtime.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(minimum);
+            Assert.That(update.CoreArray.Length, Is.GreaterThanOrEqualTo(minimum));
+            Assert.AreSame(update, ((PlayerLoopMotionScheduler)MotionScheduler.UpdateIgnoreTimeScale)
+                .GetStorage<float, NoOptions, FloatMotionAdapter>());
+            if (Application.isPlaying)
+            {
+                Assert.AreNotSame(update, other);
+                Assert.AreSame(original, other.CoreArray);
+            }
+        }
+
+        [Test]
+        public void ReserveRejectsUnknownClocksAndNegativeCounts()
+        {
+            static void Reserve(IMotionScheduler scheduler, int size) =>
+                scheduler.EnsureStorageCapacity<float, NoOptions, FloatMotionAdapter>(size);
+            Assert.Throws<ArgumentNullException>(() => Reserve(null, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Reserve(Scheduler, -1));
+            Assert.Throws<NotSupportedException>(() => Reserve(new Forwarder(Scheduler), 32));
+        }
+
         [TestCase(1)]
         [TestCase(419)]
         public void AllNumericWritersUseTheSameClock(int count)
@@ -381,19 +557,29 @@ namespace MeatMotion.Bulk.Tests.Runtime
             Assert.That(completed, Is.Zero);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void BuiltInSchedulersRejectRequestsWithoutAnInitializedBuilder(bool playerLoop)
+        {
+            var scheduler = playerLoop ? MotionScheduler.Update : Scheduler;
+            var request = default(MotionScheduleRequest<float, NoOptions, FloatMotionAdapter>);
+            Assert.Throws<InvalidOperationException>(() => scheduler.Schedule(ref request));
+            Assert.That(Floats.Count, Is.Zero);
+        }
+
         sealed class Forwarder : IMotionScheduler
         {
             readonly IMotionScheduler inner;
             public Forwarder(IMotionScheduler inner) => this.inner = inner;
             public int Calls;
 
-            public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionBuilder<TValue, TOptions, TAdapter> builder)
+            public MotionHandle Schedule<TValue, TOptions, TAdapter>(ref MotionScheduleRequest<TValue, TOptions, TAdapter> request)
                 where TValue : unmanaged
                 where TOptions : unmanaged, IMotionOptions
                 where TAdapter : unmanaged, IMotionAdapter<TValue, TOptions>
             {
                 Calls++;
-                return inner.Schedule(ref builder);
+                return inner.Schedule(ref request);
             }
         }
 

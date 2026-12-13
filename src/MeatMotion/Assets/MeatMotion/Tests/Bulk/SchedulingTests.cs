@@ -5,6 +5,228 @@ namespace MeatMotion.Bulk.Tests.Runtime
 {
     public class SchedulingTests
     {
+        sealed class TimelineTarget
+        {
+            public MotionHandle Handle;
+            float value;
+            int writes, loops, completions, cancellations;
+
+            public TimelineTarget(ManualMotionDispatcher clock, int id, AnimationCurve curve)
+            {
+                // The editor may switch from managed code to Burst between the
+                // two updates. Use binary time steps and polynomial curves so an
+                // exact comparison tests the scheduler on either backend.
+                float duration = (1 << ((id / 5) % 3)) / 2f;
+                var builder = LMotion.Create(0f, (id + 1) / 64f, duration)
+                    .WithScheduler(clock.Scheduler).WithImmediateBind(false)
+                    .WithDelay((id % 5) / 32f, (DelayType)(id % 2), id % 3 == 0)
+                    .WithLoops(id % 13 == 0 ? -1 : 1 + id % 4, (LoopType)((id / 3) % 4))
+                    .WithOnLoopComplete(n => loops += n)
+                    .WithOnComplete(() => completions++)
+                    .WithOnCancel(() => cancellations++);
+                if (id % 31 == 0) builder = builder.WithEase(curve);
+                else builder = builder.WithEase(((id * 3 + id / 7) % 7) switch
+                {
+                    1 => Ease.InQuad,
+                    2 => Ease.OutQuad,
+                    3 => Ease.InOutQuad,
+                    4 => Ease.InCubic,
+                    5 => Ease.OutCubic,
+                    6 => Ease.InOutCubic,
+                    _ => Ease.Linear
+                });
+                Handle = builder.Bind(x => { value = x; writes++; });
+                if (id % 7 == 0) Handle.Preserve();
+            }
+
+            public void Compare(TimelineTarget other, int index, int frame)
+            {
+                var a = Handle;
+                var b = other.Handle;
+                if (!value.Equals(other.value) || writes != other.writes || loops != other.loops ||
+                    completions != other.completions || cancellations != other.cancellations ||
+                    a.IsValid() != b.IsValid() || a.IsActive() != b.IsActive() || a.IsPlaying() != b.IsPlaying())
+                    Assert.Fail($"Target {index}, frame {frame}: values {value:R}/{other.value:R}, " +
+                        $"writes {writes}/{other.writes}, loops {loops}/{other.loops}, " +
+                        $"completed {completions}/{other.completions}, canceled {cancellations}/{other.cancellations}, " +
+                        $"valid {a.IsValid()}/{b.IsValid()}, active {a.IsActive()}/{b.IsActive()}, " +
+                        $"playing {a.IsPlaying()}/{b.IsPlaying()}");
+                if (a.IsValid() && (a.Time != b.Time || a.Delay != b.Delay || a.Duration != b.Duration ||
+                    a.CompletedLoops != b.CompletedLoops || a.PlaybackSpeed != b.PlaybackSpeed))
+                    Assert.Fail($"Different handle state for target {index} at frame {frame}");
+            }
+        }
+
+        [Test]
+        public void MixedTimelinesMatchSmallGroupsAcrossGrowthRemovalAndJobScheduling()
+        {
+            var group = new ManualMotionDispatcher();
+            var small = new ManualMotionDispatcher[8];
+            for (int i = 0; i < small.Length; ++i) small[i] = new ManualMotionDispatcher();
+            try
+            {
+                var curve = AnimationCurve.EaseInOut(0, -0.25f, 1, 0.75f);
+                var items = new TimelineTarget[811];
+                var references = new TimelineTarget[items.Length];
+                int size = 0;
+
+                void Add(int until)
+                {
+                    for (; size < until; ++size)
+                    {
+                        items[size] = new TimelineTarget(group, size, curve);
+                        references[size] = new TimelineTarget(small[size % small.Length], size, curve);
+                    }
+                }
+
+                Add(733);
+                for (int frame = 0; frame < 48; ++frame)
+                {
+                    if (frame == 2)
+                    {
+                        for (int i = 1; i < size; i += 5)
+                        {
+                            items[i].Handle.PlaybackSpeed = references[i].Handle.PlaybackSpeed = (i % 6 + 1) * 0.5f;
+                            items[i].Handle.Time = references[i].Handle.Time = (i % 15) / 32.0;
+                        }
+                        for (int i = 3; i < size; i += 11)
+                        {
+                            items[i].Handle.Cancel();
+                            references[i].Handle.Cancel();
+                        }
+                        Add(items.Length);
+                    }
+                    if (frame == 4)
+                    {
+                        // Force the same storage past the inline work budget, then let
+                        // it shrink below the budget and compare the surviving handles.
+                        for (int i = 0; i < 3571; i++)
+                            LMotion.Create(1f, 0f, 0.125f).WithScheduler(group.Scheduler).RunWithoutBinding();
+                    }
+                    if (frame == 12)
+                    {
+                        for (int i = 0; i < size; i += 7)
+                        {
+                            if (!references[i].Handle.IsActive()) continue;
+                            items[i].Handle.Time = references[i].Handle.Time = 0.25;
+                        }
+                    }
+                    group.Update(0.0625);
+                    foreach (var clock in small) clock.Update(0.0625);
+                    for (int i = 0; i < size; i++) items[i].Compare(references[i], i, frame);
+                }
+            }
+            finally
+            {
+                group.Reset();
+                foreach (var clock in small) clock.Reset();
+            }
+        }
+
+        [Test]
+        public void EarlierSetterCanCancelAndSeekAcrossAnEaseGroup()
+        {
+            var clock = new ManualMotionDispatcher();
+            const int count = 637, seek = 331, cancel = 612;
+            var handles = new MotionHandle[count];
+            var written = new int[count];
+            var values = new float[count];
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int id = i;
+                    var ease = id == seek ? Ease.Linear : (Ease)(id * 13 % (int)Ease.CustomAnimationCurve);
+                    handles[id] = LMotion.Create(0f, 4f, 1f).WithEase(ease)
+                        .WithScheduler(clock.Scheduler).WithImmediateBind(false).Bind(x =>
+                        {
+                            values[id] = x;
+                            if (++written[id] == 1 && id == 0)
+                            {
+                                handles[cancel].Cancel();
+                                handles[seek].Time = 0.75;
+                            }
+                        });
+                }
+                clock.Update(0.25);
+                Assert.That(written[seek], Is.EqualTo(1));
+                Assert.That(values[seek], Is.EqualTo(3f));
+                Assert.That(written[cancel], Is.Zero);
+                clock.Update(0.125);
+                Assert.That(written[seek], Is.EqualTo(2));
+                Assert.That(values[seek], Is.EqualTo(3.5f));
+                Assert.That(handles[cancel].IsValid(), Is.False);
+            }
+            finally { clock.Reset(); }
+        }
+
+        [TestCase(121)]
+        [TestCase(2351)]
+        public void EachCurveFollowsItsTargetAcrossCompactionAndReuse(int count)
+        {
+            var clock = new ManualMotionDispatcher();
+            var curves = new[]
+            {
+                AnimationCurve.Linear(0, 0.25f, 1, 0.75f),
+                AnimationCurve.Linear(0, 1f, 1, -0.5f),
+                AnimationCurve.Linear(0, -0.25f, 1, 1.5f)
+            };
+            var handles = new MotionHandle[count];
+            var output = new float[count];
+
+            void Add(int id, int wave)
+            {
+                var b = LMotion.Create(0f, 1f, 1f).WithScheduler(clock.Scheduler);
+                if ((id + wave) % 3 == 0) b = b.WithEase(curves[(id / 3 + wave) % curves.Length]);
+                handles[id] = b.Bind(x => output[id] = x);
+            }
+
+            void Check(int id, int wave, float time)
+            {
+                float expected = (id + wave) % 3 == 0 ? curves[(id / 3 + wave) % curves.Length].Evaluate(time) : time;
+                if (!(Mathf.Abs(output[id] - expected) < 0.00001f))
+                    Assert.Fail($"Target {id} in wave {wave} wrote {output[id]} instead of {expected}");
+            }
+
+            try
+            {
+                for (int i = 0; i < count; ++i) Add(i, 0);
+                // Force separate job payloads in the larger case.
+                for (int i = 0; i < count / 2; ++i)
+                    LMotion.Create(Vector3.zero, Vector3.one, 1f).WithScheduler(clock.Scheduler)
+                        .WithEase(curves[i % curves.Length]).Bind(static _ => { });
+                clock.Update(0.125);
+                for (int i = 0; i < count; i += 4) handles[i].Cancel();
+                clock.Update(0.125);
+                for (int i = 0; i < count; ++i)
+                {
+                    if (i % 4 == 0)
+                    {
+                        Assert.That(handles[i].IsValid(), Is.False);
+                        Add(i, 1);
+                    }
+                    else Check(i, 0, 0.25f);
+                }
+
+                clock.Update(0.125);
+                for (int i = 0; i < count; ++i)
+                {
+                    int wave = i % 4 == 0 ? 1 : 0;
+                    Check(i, wave, wave == 0 ? 0.375f : 0.125f);
+                    handles[i].Time = 0.625;
+                    Check(i, wave, 0.625f);
+                    handles[i].Complete();
+                    Check(i, wave, 1f);
+                }
+
+                clock.Update(0.125);
+                for (int i = 0; i < count; ++i) Add(i, 2);
+                clock.Update(0.25);
+                for (int i = 0; i < count; ++i) Check(i, 2, 0.25f);
+            }
+            finally { clock.Reset(); }
+        }
+
         sealed class Item
         {
             public int Writes;
