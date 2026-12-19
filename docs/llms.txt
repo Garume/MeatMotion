@@ -14,6 +14,7 @@
 - [Frequently asked questions](https://meatmotion.garume.work/en/faq/): performance, Unity version, binding and manual scheduling.
 - [Waiting and cancellation](https://meatmotion.garume.work/en/await/): direct await, ValueTask, Unity Awaitable and the effect of canceling a wait token.
 - [Update phases and clocks](https://meatmotion.garume.work/en/clocks/): time scale, fixed steps, independent worlds and per-type manual storage.
+- [Time scale, pause and manual clocks](https://meatmotion.garume.work/en/pause/): Time.timeScale, unscaled UI, pausing one handle with PlaybackSpeed, fixed-delta manual updates and handle time while paused.
 
 ## API reference
 

@@ -48,6 +48,7 @@ GUIDES = {
     "sequence": ("sequence/", "en/sequence/"), "migration": ("migration/", "en/migration/"),
     "benchmark": ("benchmark/", "en/benchmark/"), "faq": ("faq/", "en/faq/"),
     "await": ("await/", "en/await/"), "clocks": ("clocks/", "en/clocks/"),
+    "pause": ("pause/", "en/pause/"),
 }
 parser = MarkdownIt("commonmark", {"html": True, "highlight": lambda code, lang, attrs: code_html(code, lang) if lang else ""}).enable("table")
 

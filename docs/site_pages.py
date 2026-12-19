@@ -35,11 +35,13 @@ def anchor(href, label, attrs=""):
 GITHUB = "https://github.com/Garume/MeatMotion"
 SIDEBAR = {
     "en": [("Get started", [("en/", "Overview"), ("english/", "Get started"), ("en/faq/", "FAQ")]),
-           ("Guides", [("en/sequence/", "Build a sequence"), ("en/await/", "Await and cancel"), ("en/clocks/", "Update phase and clocks")]),
+           ("Guides", [("en/sequence/", "Build a sequence"), ("en/await/", "Await and cancel"), ("en/clocks/", "Update phase and clocks"),
+                        ("en/pause/", "Time scale and pause")]),
            ("Migrate", [("en/migration/", "From LitMotion 2.0.2")]),
            ("Reference", [("en/api/", "API reference"), ("en/benchmark/", "Benchmarks")])],
     "ja": [("はじめに", [("", "概要"), ("start/", "Unityで動かす"), ("faq/", "よくある質問")]),
-           ("ガイド", [("sequence/", "シーケンスを組む"), ("await/", "完了待ちとキャンセル"), ("clocks/", "更新タイミングと手動時計")]),
+           ("ガイド", [("sequence/", "シーケンスを組む"), ("await/", "完了待ちとキャンセル"), ("clocks/", "更新タイミングと手動時計"),
+                     ("pause/", "タイムスケールとポーズ")]),
            ("移行", [("migration/", "LitMotionからの移行")]),
            ("リファレンス", [("api/", "APIリファレンス"), ("benchmark/", "ベンチマーク")])],
 }
