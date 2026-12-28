@@ -22,6 +22,10 @@ Binding normally writes the start value immediately. When a later child writes t
 
 Use WithScheduler(MotionScheduler.UpdateIgnoreTimeScale) to update with unscaled time in the Update phase. For a clock you advance yourself, use ManualMotionDispatcher. [Scheduler choices](api:MotionScheduler) · [Manual dispatcher](api:ManualMotionDispatcher)
 
+## How do I pause one tween, or advance time by hand?
+
+Set PlaybackSpeed to 0 on its handle, or on the parent handle of a sequence, and back to 1 to resume. Time.timeScale = 0 stops every tween on a scaled scheduler such as the default MotionScheduler.Update. For replays and tests, schedule on a ManualMotionDispatcher and call Update with a fixed delta. [Time scale, pause and manual clocks](pause.md) · [PlaybackSpeed](api:MotionHandle#PlaybackSpeed)
+
 ## How do I stop a sequence at its current value?
 
 Call Cancel on the parent handle returned by Run. Complete seeks a finite sequence to its end. If it might have already stopped, TryCancel and TryComplete report whether the operation succeeded. [MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)

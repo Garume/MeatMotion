@@ -22,6 +22,10 @@ Unityへの導入、LitMotionとの性能差、シーケンスの挙動を、測
 
 ビルダーにWithScheduler(MotionScheduler.UpdateIgnoreTimeScale)を指定します。Updateフェーズで、Time.timeScaleの影響を受けない経過時間を使用します。手動の時計でテストしたい場合はManualMotionDispatcherを使えます。[スケジューラ一覧](api:MotionScheduler) · [手動更新API](api:ManualMotionDispatcher)
 
+## 1つのTweenだけ止めたり、時刻を手動で進めたりするには？
+
+ハンドル（シーケンスでは親ハンドル）のPlaybackSpeedを0にすると止まり、1に戻すと再開します。Time.timeScale = 0にすると、既定のMotionScheduler.Updateなどスケール時間のスケジューラのTweenがすべて止まります。リプレイやテストでは、ManualMotionDispatcherに登録して固定の刻みでUpdateを呼びます。[タイムスケールとポーズ、手動時計](pause.md) · [PlaybackSpeed](api:MotionHandle#PlaybackSpeed)
+
 ## シーケンスを今の値で止めるには？
 
 再生中のシーケンス全体を現在の値で止めるには、Runが返す親ハンドルのCancelを呼びます。有限のシーケンスを終端まで進める操作はCompleteです。既に止まっている可能性がある場合はTryCancelかTryCompleteの戻り値で結果を確認できます。[MotionHandle.Cancel](api:MotionHandle#Cancel) · [MotionHandle.TryComplete](api:MotionHandle#TryComplete)
